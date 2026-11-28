@@ -108,9 +108,9 @@ jobs:
       - name: Checkout shared core
         uses: actions/checkout@v7
         with:
-          repository: sfqy211/DeskRadio-Core
+          repository: sfqy211/DanmakuKit
           ref: ${{ steps.core.outputs.revision }}
-          path: DeskRadio-Core
+          path: DanmakuKit
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -119,7 +119,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             DeskRadio/package-lock.json
-            DeskRadio-Core/package-lock.json
+            DanmakuKit/package-lock.json
 
       - name: Install Linux build dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -149,11 +149,11 @@ jobs:
         run: rm -rf src-tauri/target/sherpa-onnx-prebuilt
 
       - name: Install shared frontend dependencies
-        working-directory: DeskRadio-Core
+        working-directory: DanmakuKit
         run: npm ci
 
       - name: Build shared frontend
-        working-directory: DeskRadio-Core
+        working-directory: DanmakuKit
         run: npm run build
 
       - name: Install frontend dependencies

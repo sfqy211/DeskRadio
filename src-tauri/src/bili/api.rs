@@ -1208,9 +1208,9 @@ impl BiliApiClient {
     ) -> Result<StreamInfo, String> {
         let keys = self.get_or_fetch_wbi_keys().await?;
 
-        // 请求参数与响应解析都放在 danmaku-core：桌面与服务端共用同一份
+        // 请求参数与响应解析都放在 danmaku-kit：桌面与服务端共用同一份
         // `playurl_info` 导航路径，网页端后端接同样的 crate 即可。
-        let params = danmaku_core::live::room_play_info_params(room_id, only_audio);
+        let params = danmaku_kit::live::room_play_info_params(room_id, only_audio);
         let signed = sign_wbi(params, &keys.mixin_key());
 
         let response = self
@@ -1222,7 +1222,7 @@ impl BiliApiClient {
 
         ensure_success(&response)?;
 
-        let parsed = danmaku_core::live::parse_room_play_info(&response)?;
+        let parsed = danmaku_kit::live::parse_room_play_info(&response)?;
         Ok(StreamInfo {
             current_qn: parsed.current_qn,
             accept_qn: parsed.accept_qn,
@@ -1247,7 +1247,7 @@ impl BiliApiClient {
     pub async fn get_room_keyframe(
         &self,
         room_id: u64,
-    ) -> Result<danmaku_core::live::RoomKeyframeInfo, String> {
+    ) -> Result<danmaku_kit::live::RoomKeyframeInfo, String> {
         let response = self
             .get_json(
                 "https://api.live.bilibili.com/room/v1/Room/get_info",
@@ -1256,7 +1256,7 @@ impl BiliApiClient {
             .await?;
 
         ensure_success(&response)?;
-        danmaku_core::live::parse_room_keyframe(&response)
+        danmaku_kit::live::parse_room_keyframe(&response)
     }
 
     /// 获取开播时间戳（Unix 秒），未开播返回 None

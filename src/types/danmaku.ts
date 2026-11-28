@@ -1,1 +1,1 @@
-export type * from "@danmaku-core/ui/types";
+export type * from "@danmaku-kit/ui/types";

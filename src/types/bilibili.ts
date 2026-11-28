@@ -1,4 +1,4 @@
-import type { PriceColors } from "@danmaku-core/ui/types";
+import type { PriceColors } from "@danmaku-kit/ui/types";
 import type { Locale } from "@/i18n/languages";
 
 export type SearchRoomMode = "name" | "roomId" | "link" | "uid";
@@ -314,7 +314,7 @@ export interface DanmakuWindowStyle {
   dockIndicator?: boolean;
 }
 
-export type { PriceColors } from "@danmaku-core/ui/types";
+export type { PriceColors } from "@danmaku-kit/ui/types";
 
 /** 弹幕窗口标题栏按钮显隐（false = 从标题栏移除） */
 export interface TitleBarButtons {

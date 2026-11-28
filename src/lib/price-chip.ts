@@ -1,1 +1,1 @@
-export * from "@danmaku-core/ui/price-chip";
+export * from "@danmaku-kit/ui/price-chip";

@@ -761,7 +761,7 @@ async fn fetch_keyframe(
     Ok(KeyframeImage {
         image_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
         title: info.title,
-        captured_at: danmaku_core::live::keyframe_captured_at(&url),
+        captured_at: danmaku_kit::live::keyframe_captured_at(&url),
     })
 }
 

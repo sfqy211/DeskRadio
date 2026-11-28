@@ -319,7 +319,7 @@ dependencies = [
  "bytes",
  "bzip2 0.6.1",
  "chrono",
- "danmaku-core",
+ "danmaku-kit",
  "futures-util",
  "http-body-util",
  "hyper",
@@ -928,9 +928,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "danmaku-core"
+name = "danmaku-kit"
 version = "0.1.0"
-source = "git+https://github.com/sfqy211/DeskRadio-Core.git?rev=a29e4176026c4ed7b667302aee398fecf405d8c0#a29e4176026c4ed7b667302aee398fecf405d8c0"
+source = "git+https://github.com/sfqy211/DanmakuKit.git?rev=54370236fed99153cd8aceeccc7599b6da0631b0#54370236fed99153cd8aceeccc7599b6da0631b0"
 dependencies = [
  "base64 0.22.1",
  "brotli 7.0.0",

@@ -18,15 +18,15 @@
 
 ### 方式二：从源码构建（开发者）
 
-前端 UI 与 Rust 协议层依赖同级的公共仓库 `danmaku-core`，先把它放到客户端同级目录，再安装依赖：
+前端 UI 与 Rust 协议层依赖同级的公共仓库 `danmaku-kit`，先把它放到客户端同级目录，再安装依赖：
 
 ```bash
 git clone https://github.com/sfqy211/bilidanmu.git
 cd bilidanmu
-git clone https://github.com/sfqy211/danmaku-core.git ../danmaku-core
-git -C ../danmaku-core checkout --detach "$(node scripts/shared-core-revision.mjs)"
-npm --prefix ../danmaku-core ci
-npm --prefix ../danmaku-core run build
+git clone https://github.com/sfqy211/danmaku-kit.git ../danmaku-kit
+git -C ../danmaku-kit checkout --detach "$(node scripts/shared-core-revision.mjs)"
+npm --prefix ../danmaku-kit ci
+npm --prefix ../danmaku-kit run build
 npm ci
 ```
 
@@ -57,7 +57,7 @@ npm ci
 
 该命令会按锁文件安装前端依赖。Rust 依赖在首次 `tauri dev` / `tauri build` 时由 Cargo 自动下载编译。
 
-前置条件是同级目录已有 `danmaku-core`（见上节）。之后 `typecheck`、`dev:renderer`、`build:renderer` 会自动重新构建共享 UI，Cargo 也会按锁文件拉取固定修订的公共核心，无需手动更新。
+前置条件是同级目录已有 `danmaku-kit`（见上节）。之后 `typecheck`、`dev:renderer`、`build:renderer` 会自动重新构建共享 UI，Cargo 也会按锁文件拉取固定修订的公共核心，无需手动更新。
 
 ## 启动开发
 

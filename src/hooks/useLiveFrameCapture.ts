@@ -1,12 +1,12 @@
 import { useRef } from "react";
 import Mpegts from "mpegts.js";
-import { captureLiveFrame, type MpegtsLike } from "@danmaku-core/ui";
+import { captureLiveFrame, type MpegtsLike } from "@danmaku-kit/ui";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { tauriCommands } from "@/lib/tauri";
 
 /**
  * AI 抓帧请求。Rust 侧已把视频流注册到本地代理，前端只负责用隐藏 video
- * 解码一帧并回传；真正的解码/截帧逻辑在共享包 @danmaku-core/ui 里，
+ * 解码一帧并回传；真正的解码/截帧逻辑在共享包 @danmaku-kit/ui 里，
  * 未来的网页端可以复用同一条实现。
  */
 interface LiveFrameRequest {

@@ -3,7 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   DanmakuMessageItem as SharedDanmakuMessageItem,
   type DanmakuMessageItemProps,
-} from "@danmaku-core/ui";
+} from "@danmaku-kit/ui";
 import { ProxiedImage } from "@/components/ui/ProxiedImage";
 import { useDanmakuStore } from "@/stores/danmaku-store";
 import { useSettingsStore } from "@/stores/settings-store";

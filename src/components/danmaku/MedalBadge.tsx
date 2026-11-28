@@ -1,1 +1,1 @@
-export { MedalBadge } from "@danmaku-core/ui";
+export { MedalBadge } from "@danmaku-kit/ui";

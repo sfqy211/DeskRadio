@@ -68,15 +68,15 @@
 - 处理用户可采取行动的错误时，用稳定错误码映射应用文案。例如登录过期、发送频率过高、字幕加载失败。复用已有错误码，新增结构化字段时维持现有消费者的兼容性。通用错误可显示本地化摘要，详细的第三方返回与日志保留原文。MCP 工具名、参数、权限枚举和协议事件名沿用现有接口。
 - 日期、数值和时长分别按用途处理。日期和普通数字使用 `Intl` 与已解析语言。复数使用 `count` 和目标语言规则。视频时间轴继续用便于定位的 `mm:ss` 或 `hh:mm:ss`。金额使用业务币种，按语言格式化显示。固定 B 站术语，例如中文「弹幕」对应英文 `Danmaku`、「醒目留言」对应 `Super Chat`。[i18next 复数规则](https://www.i18next.com/translation-function/plurals)
 
-### 2. 适配共享 `danmaku-core` UI
+### 2. 适配共享 `danmaku-kit` UI
 
-1. 在同级仓库 `../danmaku-core/packages/ui/src/DanmakuMessageItem.tsx` 为组件自身生成的菜单项、提示和无障碍名称提供可选文案参数。对含等级数字等内容的词条使用格式化回调。缺省值采用现有中文，且公共组件只依赖传入的数据和文案。
+1. 在同级仓库 `../danmaku-kit/packages/ui/src/DanmakuMessageItem.tsx` 为组件自身生成的菜单项、提示和无障碍名称提供可选文案参数。对含等级数字等内容的词条使用格式化回调。缺省值采用现有中文，且公共组件只依赖传入的数据和文案。
 2. 在 [应用侧 DanmakuMessageItem](../../src/components/danmaku/DanmakuMessageItem.tsx) 组装当前语言的标签与回调，并传给共享组件。顺手验证 memo 或虚拟列表中的已存在条目也会更新语言。
 3. 先在共享仓库跑 `npm test`，确认未传入文案的消费方与传入英文的消费方都能工作。共享改动可被客户端 CI 拉取后，更新客户端 `src-tauri/Cargo.toml` 的共享 Git revision 及 `src-tauri/Cargo.lock`。核对 `node scripts/shared-core-revision.mjs` 输出对应 SHA，再跑客户端与文档站构建。
 
 ### 第二批验收与发布
 
-- 客户端在开发版提供 English。共享弹幕组件的双语参数需要进入客户端固定的 `danmaku-core` 修订后，干净检出的构建才能包含这部分文案。更新修订后还需完成原生托盘与三平台冒烟，再打开正式版入口。
+- 客户端在开发版提供 English。共享弹幕组件的双语参数需要进入客户端固定的 `danmaku-kit` 修订后，干净检出的构建才能包含这部分文案。更新修订后还需完成原生托盘与三平台冒烟，再打开正式版入口。
 - 新增词条检查，可放在 `tests/check-locales.mjs` 并接入 CI。以中文基准检查英文业务键和插值参数，按目标语言规则校验复数形式，另检查 Rust 托盘这类原生固定文案是否同时覆盖两种语言。运行时保留中文回退，正式发布以核心流程不存在缺失英文词条为准。
 - 使用虚拟直播间验证开播、下播和断线重连。用带中文昵称及正文的测试消息验证切语言后原始内容仍可读取。用视频夹具覆盖切换期间的播放进度、队列和焦点。分别检查直播窗 48px 紧凑栏、弹幕窗吸附收起和图标栏，以及主窗口最小尺寸下的设置页。
 - 在 Windows、macOS、Linux 的原生构建做语言、托盘和重启冒烟检查。通过后在正式构建显示入口，同步更新用户指南。若把多语言列为正式功能，同步修改 README、功能指南和网站首页功能清单。
@@ -91,7 +91,7 @@
 
 ## 执行检查
 
-先读 [测试手册](../../tests/README.md)，确认同级 `danmaku-core` 的 HEAD 与 `node scripts/shared-core-revision.mjs` 一致。两批实现都从客户端仓库根目录执行以下检查。
+先读 [测试手册](../../tests/README.md)，确认同级 `danmaku-kit` 的 HEAD 与 `node scripts/shared-core-revision.mjs` 一致。两批实现都从客户端仓库根目录执行以下检查。
 
 ```powershell
 npm run typecheck
@@ -109,4 +109,4 @@ curl.exe -X POST http://127.0.0.1:23331/preparing
 curl.exe -X POST http://127.0.0.1:23331/kick
 ```
 
-共享 UI 有变更时运行 `npm --prefix ../danmaku-core test`。涉及共享协议或 Rust 模型时运行 `cargo test --manifest-path ../danmaku-core/Cargo.toml --workspace --locked`。需要跑客户端 mock 端到端测试时，先关闭 `dev:mock` 释放端口，再从 `src-tauri/` 运行 `cargo test --lib bili::mock`。
+共享 UI 有变更时运行 `npm --prefix ../danmaku-kit test`。涉及共享协议或 Rust 模型时运行 `cargo test --manifest-path ../danmaku-kit/Cargo.toml --workspace --locked`。需要跑客户端 mock 端到端测试时，先关闭 `dev:mock` 释放端口，再从 `src-tauri/` 运行 `cargo test --lib bili::mock`。

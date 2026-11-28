@@ -114,7 +114,7 @@ function FixtureTheme({ children }: { children: import("react").ReactNode }) {
 }
 useAuthStore.setState({ activeAccountId: "test", accounts: [{ accountId: "test", username: "测试账号" } as any] });
 await import("../src/index.css");
-await import("@danmaku-core/ui/styles.css");
+await import("@danmaku-kit/ui/styles.css");
 const root = createRoot(document.getElementById("root")!);
 let player: any;
 if (surface === "settings") {

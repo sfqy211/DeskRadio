@@ -3,7 +3,7 @@
 DeskRadio 的发布页，基于 **Astro 7 + AstroWind（MIT）** 搭建。
 
 - 发布页：`src/pages/index.astro`，区块在 `src/components/landing/`，视觉样式在 `src/assets/styles/landing.css`
-- 文档：[DeskRadio-Docs](https://sfqy211.github.io/DeskRadio-Docs/docs/) 独立维护。
+- 文档：[LiveLoom-Docs](https://sfqy211.github.io/LiveLoom-Docs/deskradio/) 独立维护。
 - 站点配置：`src/config.yaml`（站点名、SEO、主题）、`src/navigation.ts`（导航/页脚）
 - 品牌令牌：`src/components/CustomStyles.astro`
 - 产品截图：`src/assets/images/bilidanmu/`（弹幕窗、设置面板截图来自 `BILIDANMU_MOCK=1` 的虚拟直播间，内容为虚构）

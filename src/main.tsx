@@ -14,7 +14,7 @@ import { useSettingsStore } from "@/stores/settings-store";
 import { useRoomStore } from "@/stores/room-store";
 import { clampSidebarWidth, useUiStore } from "@/stores/ui-store";
 import "./index.css";
-import "@danmaku-core/ui/styles.css";
+import "@danmaku-kit/ui/styles.css";
 
 async function bootstrap() {
   if (window.location.pathname === "/danmaku-input-overlay") {
