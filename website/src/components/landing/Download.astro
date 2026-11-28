@@ -1,4 +1,5 @@
 ---
+import { docsUrl } from '~/utils/docs-url';
 import { Icon } from 'astro-icon/components';
 
 const VERSION = '0.5.6';
@@ -84,7 +85,7 @@ const platforms = [
           }
           <div class="lp-panel-subtle mt-1 flex items-center justify-between text-[11px]">
             <a class="lp-panel-link" href={RELEASES} target="_blank" rel="noopener noreferrer"> 全部版本与更新记录 </a>
-            <a class="lp-panel-link" href="./docs/guide/quick-start/"> 安装说明 </a>
+            <a class="lp-panel-link" href={docsUrl('guide/quick-start/')}> 安装说明 </a>
           </div>
         </div>
       </div>

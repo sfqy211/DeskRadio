@@ -6,10 +6,7 @@ import { defineConfig } from 'astro/config';
 import { unified } from '@astrojs/markdown-remark';
 
 import sitemap from '@astrojs/sitemap';
-import starlight from '@astrojs/starlight';
-import mermaid from 'astro-mermaid';
 import tailwindcss from '@tailwindcss/vite';
-import mdx from '@astrojs/mdx';
 import partytown from '@astrojs/partytown';
 import icon from 'astro-icon';
 import compress from 'astro-compress';
@@ -30,36 +27,6 @@ export default defineConfig({
   site: 'https://sfqy211.github.io',
   base: '/DeskRadio',
   trailingSlash: 'always',
-  redirects: {
-    '/guide/quick-start': '/DeskRadio/docs/guide/quick-start/',
-    '/guide/start': '/DeskRadio/docs/guide/start/',
-    '/guide/install': '/DeskRadio/docs/guide/install/',
-    '/guide/features': '/DeskRadio/docs/guide/features/',
-    '/guide/account': '/DeskRadio/docs/guide/account/',
-    '/guide/room': '/DeskRadio/docs/guide/room/',
-    '/guide/danmaku': '/DeskRadio/docs/guide/danmaku/',
-    '/guide/auto': '/DeskRadio/docs/guide/auto/',
-    '/guide/live': '/DeskRadio/docs/guide/live/',
-    '/guide/listen': '/DeskRadio/docs/guide/listen/',
-    '/guide/stt': '/DeskRadio/docs/guide/stt/',
-    '/guide/ai': '/DeskRadio/docs/guide/ai/',
-    '/guide/window': '/DeskRadio/docs/guide/window/',
-    '/guide/template': '/DeskRadio/docs/guide/template/',
-    '/guide/proxy': '/DeskRadio/docs/guide/proxy/',
-    '/architecture/overview': '/DeskRadio/docs/architecture/overview/',
-    '/architecture/structure': '/DeskRadio/docs/architecture/structure/',
-    '/architecture/dataflow': '/DeskRadio/docs/architecture/dataflow/',
-    '/architecture/frontend': '/DeskRadio/docs/architecture/frontend/',
-    '/architecture/backend': '/DeskRadio/docs/architecture/backend/',
-    '/api/bili': '/DeskRadio/docs/api/bili/',
-    '/api/ipc': '/DeskRadio/docs/api/ipc/',
-    '/api/events': '/DeskRadio/docs/api/events/',
-    '/api/mcp': '/DeskRadio/docs/api/mcp/',
-    '/research/notes': '/DeskRadio/docs/research/notes/',
-    '/docs/quick-start': '/DeskRadio/docs/guide/quick-start/',
-    '/docs/features': '/DeskRadio/docs/guide/features/',
-  },
-
   // Prefetch links as they enter the viewport for snappier navigations
   // (works together with <ClientRouter />, which enables prefetch by default).
   prefetch: {
@@ -69,79 +36,6 @@ export default defineConfig({
 
   integrations: [
     sitemap(),
-    starlight({
-      title: 'DeskRadio（工位电台）文档',
-      description: 'DeskRadio（工位电台）的使用文档。',
-      locales: {
-        root: { label: '简体中文', lang: 'zh-CN' },
-      },
-      sidebar: [
-        {
-          label: '快速开始',
-          items: [
-            { label: '快速开始', link: 'docs/guide/quick-start/' },
-            { label: '首次启动', link: 'docs/guide/start/' },
-            { label: '安装与更新', link: 'docs/guide/install/' },
-            { label: '功能总览', link: 'docs/guide/features/' },
-          ],
-        },
-        {
-          label: '核心功能',
-          items: [
-            { label: '账号', link: 'docs/guide/account/' },
-            { label: '直播间', link: 'docs/guide/room/' },
-            { label: '弹幕收发', link: 'docs/guide/danmaku/' },
-            { label: '自动发送', link: 'docs/guide/auto/' },
-            { label: '直播音频', link: 'docs/guide/live/' },
-            { label: '听视频', link: 'docs/guide/listen/' },
-            { label: '语音转字幕', link: 'docs/guide/stt/' },
-            { label: 'AI 接入', link: 'docs/guide/ai/' },
-            { label: '窗口', link: 'docs/guide/window/' },
-            { label: '消息模板', link: 'docs/guide/template/' },
-            { label: '网络代理', link: 'docs/guide/proxy/' },
-          ],
-        },
-        {
-          label: '技术架构',
-          items: [
-            { label: '架构总览', link: 'docs/architecture/overview/' },
-            { label: '项目结构', link: 'docs/architecture/structure/' },
-            { label: '数据流', link: 'docs/architecture/dataflow/' },
-            { label: '前端', link: 'docs/architecture/frontend/' },
-            { label: '后端', link: 'docs/architecture/backend/' },
-          ],
-        },
-        {
-          label: 'API 参考',
-          items: [
-            { label: 'B 站接口', link: 'docs/api/bili/' },
-            { label: 'IPC 命令', link: 'docs/api/ipc/' },
-            { label: '事件', link: 'docs/api/events/' },
-            { label: 'MCP', link: 'docs/api/mcp/' },
-          ],
-        },
-        {
-          label: '技术调研',
-          collapsed: true,
-          items: [{ label: '技术调研笔记', link: 'docs/research/notes/' }],
-        },
-        { label: '常见问题', link: 'docs/faq/' },
-      ],
-      social: [
-        { icon: 'github', label: 'GitHub', href: 'https://github.com/sfqy211/DeskRadio' },
-      ],
-      customCss: ['./src/assets/styles/starlight.css'],
-      components: {
-        SiteTitle: './src/components/starlight/SiteTitle.astro',
-      },
-      disable404Route: true,
-      credits: false,
-    }),
-    mermaid({
-      theme: 'neutral',
-      autoTheme: true,
-    }),
-    mdx(),
     icon({
       // Local SVG icons (used as <Icon name="file-name" />) live next to the other assets.
       iconDir: 'src/assets/icons',

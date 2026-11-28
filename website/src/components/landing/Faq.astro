@@ -1,4 +1,5 @@
 ---
+import { docsUrl } from '~/utils/docs-url';
 import { Icon } from 'astro-icon/components';
 
 const faqs = [
@@ -39,7 +40,7 @@ const faqs = [
           <Icon name="tabler:arrow-up-right" class="h-4 w-4" />
         </a>
         <a
-          href="./docs/guide/quick-start/"
+          href={docsUrl('guide/quick-start/')}
           class="inline-flex items-center gap-1.5 text-sm font-semibold"
           style="color: var(--lp-muted)"
         >

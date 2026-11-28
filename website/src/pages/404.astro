@@ -1,6 +1,7 @@
 ---
 import Layout from '~/layouts/Layout.astro';
 import { getPermalink } from '~/utils/permalinks';
+import { docsUrl } from '~/utils/docs-url';
 
 const title = '页面不存在';
 ---
@@ -19,7 +20,7 @@ const title = '页面不存在';
         </p>
         <div class="flex flex-col sm:flex-row gap-3 justify-center">
           <a href={getPermalink('/')} class="btn btn-primary">回到首页</a>
-          <a href={getPermalink('/docs/')} class="btn">查看文档</a>
+          <a href={docsUrl()} class="btn">查看文档</a>
         </div>
       </div>
     </div>

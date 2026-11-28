@@ -1,7 +1,6 @@
 name: Deploy Site
 
-# 发布页 + 文档站（Astro + AstroWind + Starlight）自动部署到 GitHub Pages。
-# 站点是纯静态构建，不再依赖主应用的共享前端或 Docusaurus。
+# 发布官网到 GitHub Pages，并保留指向独立文档站的旧路径。
 
 on:
   push:

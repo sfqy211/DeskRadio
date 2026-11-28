@@ -1,5 +1,5 @@
 import { SITE } from 'astrowind:config';
-import { getPermalink } from './utils/permalinks';
+import { docsUrl } from './utils/docs-url';
 
 const REPOSITORY = 'https://github.com/sfqy211/DeskRadio';
 const RELEASES = `${REPOSITORY}/releases/latest`;
@@ -11,7 +11,7 @@ export const headerData = {
   links: [
     { text: '功能', href: hashLink('features') },
     { text: '演示', href: hashLink('film') },
-    { text: '文档', href: getPermalink('/docs/') },
+    { text: '文档', href: docsUrl() },
     { text: 'GitHub', href: REPOSITORY },
   ],
   actions: [{ text: '下载', href: RELEASES, target: '_blank' }],
@@ -30,9 +30,9 @@ export const footerData = {
     {
       title: '文档',
       links: [
-        { text: '快速开始', href: getPermalink('/docs/guide/quick-start/') },
-        { text: '功能一览', href: getPermalink('/docs/guide/features/') },
-        { text: '常见问题', href: getPermalink('/docs/faq/') },
+        { text: '快速开始', href: docsUrl('guide/quick-start/') },
+        { text: '功能一览', href: docsUrl('guide/features/') },
+        { text: '常见问题', href: docsUrl('faq/') },
       ],
     },
     {

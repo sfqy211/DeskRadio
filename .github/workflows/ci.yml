@@ -122,7 +122,7 @@ jobs:
         working-directory: DeskRadio/src-tauri
         run: cargo build --locked
 
-  docs:
+  website:
     name: Website build
     runs-on: ubuntu-latest
     defaults:

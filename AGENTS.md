@@ -16,7 +16,7 @@
 - Frontend verification: `npm run typecheck`.
 - Rust verification: `cargo check` from `src-tauri/`.
 - Build release: `npm run build` (gift build: `npm run build:gift`).
-- Docs site verification: `npm run build` + `npm run check:astro` from `website/` (Astro + Starlight).
+- Website verification: `npm run build` + `npm run check:astro` from `website/` (Astro + AstroWind). Run the same checks in the sibling `DeskRadio-Docs` project for public documentation changes.
 - After changing `src-tauri/icons/`: `touch src-tauri/build.rs` before rebuilding (cargo fingerprints don't watch icon files, so the embedded icon stays stale), then `ie4uinit.exe -show` to flush the Windows taskbar icon cache.
 - Version bump: `.\scripts\bump-version.ps1 <version>` (also rewrites `VERSION` in `website/src/components/landing/Download.astro`; keep that in sync or the homepage download links 404).
 - No lite build variant — STT is always compiled in, toggled at runtime via settings. There is no built-in LLM: `src/pages/AIPage.tsx` is the MCP management page (service status/token, 三档权限). AI capability lives in external MCP clients, not in this app.
@@ -26,7 +26,7 @@
 ## Required verification after code changes
 - Default expectation: run `npm run typecheck` and `cargo check`.
 - If you touched STT code, verify it still compiles.
-- If you touched `website/`, run `npm run build` and `npm run check:astro` in `website/`; the docs are content-checked by the same build.
+- If you touched `website/`, run `npm run build` and `npm run check:astro` in `website/`.
 - Shared core: run `cargo test --manifest-path ../DeskRadio-Core/Cargo.toml --workspace --locked` for protocol/Rust changes and `npm test` in `../DeskRadio-Core` for shared UI changes.
 - Window interaction regression: `npm run dev:renderer`, then `./tests/test-video-window.ps1` (needs `agent-browser`); details and coverage are in `tests/README.md`.
 
@@ -40,7 +40,7 @@
 - `.github/workflows/publish-tauri.yml`: pushing to `main` with a change to `src-tauri/tauri.conf.json` publishes a GitHub release tagged `app-v<version>` (skipped if the tag already exists). Treat version bumps as release triggers. Matrix: Windows x64, macOS universal, Linux x64 (Ubuntu 22.04).
 - Release changelog is parsed from conventional commit subjects (`feat:` / `fix:` / `refactor:`); anything else lands in "其他".
 - CI gates on `npm run typecheck` and `cargo check` (in `src-tauri/`) before building, and deletes `src-tauri/target/sherpa-onnx-prebuilt` first (rust-cache leaves empty dirs that defeat sherpa-onnx-sys's "download if dir exists" check).
-- `.github/workflows/deploy-docs.yml`: pushing to `main` with changes under `website/**` builds the Astro site (`website/`) and deploys it to GitHub Pages. The old `docs/` Docusaurus site is legacy and no longer deployed.
+- `.github/workflows/deploy-docs.yml`: pushing to `main` with changes under `website/**` builds the landing page (`website/`) and deploys it to GitHub Pages. Public documentation is deployed separately by `DeskRadio-Docs`. The old `docs/` Docusaurus site is legacy and no longer deployed.
 
 ## Repo shape
 - 产品显示名是 **DeskRadio**，中文名「工位电台」只出现在首页、发布页、文档和关于页等介绍性文案里。GitHub 仓库名和本地目录是 `DeskRadio`；共享核心仓库名和本地目录是 `DeskRadio-Core`（npm 包 `@danmaku-core/ui` 与 Rust crate `danmaku-core` 保留旧名）。npm 包名、Cargo crate、`bilidanmu.db`、`BILIDANMU_MOCK`、`bilidanmu-theme` 存储键和 AppData 目录（由 identifier `com.sfqy.bilidanmu` 决定）保留旧标识——改这些会丢用户数据。
@@ -48,7 +48,8 @@
 - `src-tauri/` is the Tauri/Rust app. `tauri.conf.json` starts the renderer with `beforeDevCommand: npm run dev:renderer` and builds it with `beforeBuildCommand: npm run build:renderer`.
 - Path alias `@/*` points to `src/*`.
 - 本地参考项目在 `D:\AHEU\code\reference`（bilibili-API-collect 协议文档、live-moyu 悬浮输入框/紧凑窗、JLiverTool 协议解析/SEND_GIFT_V2、BilibiliApis 送礼接口等）；遇到协议或接口问题先查本地参考项目，再联网搜索。
-- `website/` is the Astro site: AstroWind landing in `website/src/pages/index.astro` + `website/src/components/landing/`, Starlight docs in `website/src/content/docs/docs/` (served at `/docs/...`), site config in `website/src/config.yaml` + `website/astro.config.ts`. Run `npm run dev` in `website/` (http://localhost:4321/DeskRadio/).
+- `website/` is the Astro site: AstroWind landing in `website/src/pages/index.astro` + `website/src/components/landing/`, site config in `website/src/config.yaml` + `website/astro.config.ts`. Run `npm run dev` in `website/` (http://localhost:4321/DeskRadio/).
+- `../DeskRadio-Docs/src/content/docs/docs/` contains the active Starlight documentation.
 - `docs/` is the legacy Docusaurus site, kept for reference only; it is no longer deployed. `docs/design/` holds per-feature design records.
 
 ## Routes and navigation
@@ -97,8 +98,8 @@
 
 ## Docs conventions
 - Guide pages must describe the UI that actually exists, using the exact on-screen labels. When a feature is absent (e.g. subtitle focus/cover toggle, drawer windows, mode switch), delete the claim rather than softening it.
-- Feature lists in `README.md`, `website/src/content/docs/docs/guide/features.md` and the landing page (`website/src/pages/index.astro` + `website/src/components/landing/`) describe the same product — keep them consistent with each other and with the code.
-- `website/src/content/docs/docs/api/{ipc,events,mcp}.md` must stay complete: every registered command and every emitted event name should be listed with payload fields matching the Rust/TS definitions; MCP tools are documented in `mcp.md` and their specs live (single source of truth) in `src-tauri/src/ai/registry.rs`.
+- Feature lists in `README.md`, `../DeskRadio-Docs/src/content/docs/docs/guide/features.md` and the landing page (`website/src/pages/index.astro` + `website/src/components/landing/`) describe the same product — keep them consistent with each other and with the code.
+- `../DeskRadio-Docs/src/content/docs/docs/api/{ipc,events,mcp}.md` must stay complete: every registered command and every emitted event name should be listed with payload fields matching the Rust/TS definitions; MCP tools are documented in `mcp.md` and their specs live (single source of truth) in `src-tauri/src/ai/registry.rs`.
 
 ## CSS conventions for danmaku window
 - `[data-transparent]` on html element makes body background transparent.

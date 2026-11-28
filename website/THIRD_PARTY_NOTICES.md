@@ -13,15 +13,6 @@ licensed under AGPL-3.0; these notices apply to the third-party components.
 The marketing page layout, widgets and configuration loader are adapted from
 AstroWind. Template demo content and images have been removed.
 
-## Starlight
-
-- Source: https://github.com/withastro/starlight
-- License: MIT
-- Copyright © withastro contributors
-
-The `/docs` documentation site uses Starlight for routing, sidebar, search
-(Pagefind), i18n and the default docs theme.
-
 ## Astro
 
 - Source: https://github.com/withastro/astro
@@ -33,13 +24,6 @@ The `/docs` documentation site uses Starlight for routing, sidebar, search
 - Source: https://github.com/tailwindlabs/tailwindcss
 - License: MIT
 - Copyright © Tailwind Labs, Inc.
-
-## astro-mermaid / Mermaid
-
-- Sources: https://github.com/joesaby/astro-mermaid, https://github.com/mermaid-js/mermaid
-- License: MIT
-
-Mermaid diagrams in the documentation are rendered by `astro-mermaid`.
 
 ## Icons
 
