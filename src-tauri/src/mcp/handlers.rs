@@ -6,7 +6,7 @@ use crate::ai::registry;
 use crate::mcp::jsonrpc::{IncomingMessage, OutgoingResponse};
 use crate::mcp::server;
 
-const SERVER_NAME: &str = "bilidanmu";
+const SERVER_NAME: &str = "deskradio";
 const DEFAULT_VERSION: &str = "2025-06-18";
 
 /// 处理一条 JSON-RPC 消息。返回 None 表示这是通知、无需响应体。
@@ -39,10 +39,10 @@ pub async fn handle_message(
                 },
                 "serverInfo": {
                     "name": SERVER_NAME,
-                    "title": "BiliDanmu 直播助手",
+                    "title": "DeskRadio",
                     "version": env!("CARGO_PKG_VERSION"),
                 },
-                "instructions": "BiliDanmu 是一个 B 站直播间弹幕客户端。\
+                "instructions": "DeskRadio 是一个 B 站直播间弹幕客户端。\
 能力折叠成 9 个域工具：app / live / memory / room / danmaku / gift / video / account / settings，\
 统一用 { action, params } 调用；参数不确定时先调 mcp_describe(domain, action) 查完整 schema。\
 开始任务前先 app{action:status} 了解登录态与当前房间；理解直播间用 live{action:get_context}；\

@@ -3,7 +3,7 @@ title: "后端架构"
 sidebar:
   order: 5
 ---
-BiliDanmu 的后端基于 **Rust** 构建，通过 Tauri 提供 IPC 命令与事件机制与前端通信。
+DeskRadio（工位电台）的后端基于 **Rust** 构建，通过 Tauri 提供 IPC 命令与事件机制与前端通信。
 
 ## 技术选型
 
@@ -23,7 +23,7 @@ BiliDanmu 的后端基于 **Rust** 构建，通过 Tauri 提供 IPC 命令与事
 
 ```mermaid
 graph TB
-    subgraph BiliDanmu["src-tauri/src"]
+    subgraph DesktopApp["src-tauri/src"]
         lib["lib.rs<br/>AppState + 入口"]
         commands["commands/<br/>IPC 命令处理"]
         bili["bili/<br/>B 站协议实现"]

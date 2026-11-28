@@ -3,7 +3,7 @@ title: "数据流设计"
 sidebar:
   order: 3
 ---
-BiliDanmu 的数据流遵循 **单向数据流** 原则，前端通过 Tauri IPC 调用后端，后端通过事件（Event）向前端推送数据。
+DeskRadio（工位电台）的数据流遵循 **单向数据流** 原则，前端通过 Tauri IPC 调用后端，后端通过事件（Event）向前端推送数据。
 
 ## 整体数据流
 

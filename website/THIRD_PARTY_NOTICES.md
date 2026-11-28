@@ -1,7 +1,7 @@
 # Third-party notices
 
 This website is built with open-source projects. Their licenses and copyright
-notices are reproduced or referenced below. The BiliDanmu project itself is
+notices are reproduced or referenced below. The DeskRadio project itself is
 licensed under AGPL-3.0; these notices apply to the third-party components.
 
 ## AstroWind
@@ -49,5 +49,5 @@ Mermaid diagrams in the documentation are rendered by `astro-mermaid`.
 ## Images
 
 All product screenshots under `src/assets/images/bilidanmu/` are created for
-BiliDanmu and are distributed with the project. AstroWind's Unsplash demo
+DeskRadio and are distributed with the project. AstroWind's Unsplash demo
 images have been removed and are not part of this repository.

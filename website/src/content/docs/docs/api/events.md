@@ -3,7 +3,7 @@ title: "事件列表"
 sidebar:
   order: 3
 ---
-后端通过 Tauri 的事件机制向前端推送实时数据。前端使用 `listen`（或封装好的 `useTauriEvent`）订阅。
+DeskRadio（工位电台）的后端通过 Tauri 的事件机制向前端推送实时数据。前端使用 `listen`（或封装好的 `useTauriEvent`）订阅。
 
 ## 监听方式
 
@@ -242,7 +242,7 @@ interface SttModelDownloadEvent {
 
 | 事件 | 载荷 | 说明 |
 | --- | --- | --- |
-| `video-playback` | `PlaybackSnapshot`，字段见 [IPC 视频弹幕窗口命令](/bilidanmu/docs/api/ipc/#视频弹幕窗口命令-videowindow) | Rust → `video-danmaku`，更新播放状态、当前分 P、进度和队列 |
+| `video-playback` | `PlaybackSnapshot`，字段见 [IPC 视频弹幕窗口命令](/DeskRadio/docs/api/ipc/#视频弹幕窗口命令-videowindow) | Rust → `video-danmaku`，更新播放状态、当前分 P、进度和队列 |
 | `video-playback-control` | `{ bvid: string \| null, cid: number \| null, control: { action: 'togglePlay' } \| { action: 'seek' \| 'volume', value: number } \| { action: 'selectTrack', value: string } }` | Rust → 主窗口，主窗口核对视频身份后操作唯一音轨 |
 
 ## 事件一览

@@ -3,7 +3,7 @@ title: "技术调研"
 sidebar:
   order: 1
 ---
-本章记录 BiliDanmu 开发过程中的技术调研与方案选型。
+本章记录DeskRadio（工位电台）开发过程中的技术调研与方案选型。
 
 ## 弹幕协议调研
 
@@ -24,7 +24,7 @@ B 站直播弹幕基于 WebSocket 协议，使用自定义二进制帧格式：
 
 ```mermaid
 sequenceDiagram
-    participant App as BiliDanmu
+    participant App as 工位电台
     participant WS as B 站 WebSocket
 
     App->>WS: 连接
@@ -45,7 +45,7 @@ sequenceDiagram
 | 2 | zlib 压缩，内部可能嵌套多个包 |
 | 3 | Brotli 压缩，内部可能嵌套多个包 |
 
-BiliDanmu 请求 `protover=3`，并递归解析嵌套包。
+工位电台请求 `protover=3`，并递归解析嵌套包。
 
 ### 消息类型
 
@@ -83,7 +83,7 @@ BiliDanmu 请求 `protover=3`，并递归解析嵌套包。
 | hls.js | HLS 专用 | 仅支持 HLS |
 | mpegts.js | FLV/TS/fMP4 全支持 | 维护一般 |
 
-BiliDanmu 选择 **mpegts.js** 播放直播音频（FLV → fMP4 → MSE）。
+工位电台选择 **mpegts.js** 播放直播音频（FLV → fMP4 → MSE）。
 
 听视频则完全不需要解码器：直接解析 DASH 音轨地址，交给本地代理做 Range/206 直通，前端用原生 `<audio>` 播放。
 
@@ -97,7 +97,7 @@ BiliDanmu 选择 **mpegts.js** 播放直播音频（FLV → fMP4 → MSE）。
 | Whisper | 准确率高 | 体积大、速度慢、非流式 |
 | 云端 API | 准确率高 | 需联网、隐私风险 |
 
-BiliDanmu 选择 **sherpa-onnx 1.13**，兼顾本地推理与流式识别。
+工位电台选择 **sherpa-onnx 1.13**，兼顾本地推理与流式识别。
 
 ## 桌面框架调研
 
@@ -109,7 +109,7 @@ BiliDanmu 选择 **sherpa-onnx 1.13**，兼顾本地推理与流式识别。
 | Electron | 成熟、生态好 | 体积大、内存高 |
 | Flutter Desktop | 跨平台一致 | 生态较新 |
 
-BiliDanmu 选择 **Tauri 2**，追求轻量与原生体验。
+工位电台选择 **Tauri 2**，追求轻量与原生体验。
 
 ### 窗口吸附实现调研
 
@@ -133,7 +133,7 @@ Windows 上做"贴边收起"有几种做法：
 | Redux | 成熟、生态好 | 模板代码多 |
 | Jotai | 原子化 | 学习曲线 |
 
-BiliDanmu 选择 **Zustand 5**，轻量且足够满足需求。
+工位电台选择 **Zustand 5**，轻量且足够满足需求。
 
 ## 数据持久化调研
 

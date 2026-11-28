@@ -39,6 +39,9 @@ use tokio::sync::{oneshot, Mutex as TokioMutex};
 const PROXY_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 
+/// 产品显示名。中文名「工位电台」只用于首页、发布页和文档等介绍性文案。
+pub const APP_NAME: &str = "DeskRadio";
+
 pub struct AutoSenderState {
     pub shutdown_tx: Option<oneshot::Sender<()>>,
 }
@@ -157,7 +160,7 @@ pub fn run() {
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Webview),
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
-                        file_name: Some("bilidanmu".into()),
+                        file_name: Some("deskradio".into()),
                     }),
                 ])
                 .level(log::LevelFilter::Info)

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "BiliDanmu",
+  "productName": "DeskRadio",
   "version": "0.5.5",
   "identifier": "com.sfqy.bilidanmu",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "BiliDanmu",
+        "title": "DeskRadio",
         "width": 960,
         "height": 680,
         "minWidth": 800,

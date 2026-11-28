@@ -3,7 +3,7 @@ title: "功能总览"
 sidebar:
   order: 4
 ---
-BiliDanmu 围绕 B 站直播与视频音频两个场景提供以下功能。按模块分组，细节操作见对应的用户指南页面。
+DeskRadio（工位电台）围绕 B 站直播与视频音频两个场景提供以下功能。按模块分组，细节操作见对应的用户指南页面。
 
 ## 桌面与窗口
 
@@ -123,5 +123,5 @@ BiliDanmu 围绕 B 站直播与视频音频两个场景提供以下功能。按�
 
 ## 下一步
 
-- 从 [快速上手](/bilidanmu/docs/guide/quick-start/) 开始使用
-- 了解 [技术架构](/bilidanmu/docs/architecture/overview/) 的设计思路
+- 从 [快速上手](/DeskRadio/docs/guide/quick-start/) 开始使用
+- 了解 [技术架构](/DeskRadio/docs/architecture/overview/) 的设计思路

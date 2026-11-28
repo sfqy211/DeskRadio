@@ -3,13 +3,13 @@ title: "安装与启动"
 sidebar:
   order: 3
 ---
-本章介绍如何从零开始安装依赖并启动 BiliDanmu 的开发环境。
+本章介绍如何从零开始安装依赖并启动DeskRadio（工位电台）的开发环境。
 
-## 获取 BiliDanmu
+## 获取工位电台
 
 ### 方式一：下载发布版（推荐普通用户）
 
-前往 [GitHub Releases](https://github.com/sfqy211/bilidanmu/releases) 下载对应平台的安装包：
+前往 [GitHub Releases](https://github.com/sfqy211/DeskRadio/releases) 下载对应平台的安装包：
 
 | 平台 | 产物 |
 | --- | --- |
@@ -21,15 +21,15 @@ sidebar:
 
 ### 方式二：从源码构建（开发者）
 
-前端 UI 与 Rust 协议层依赖同级的公共仓库 `danmaku-core`，先把它放到客户端同级目录，再安装依赖：
+前端 UI 与 Rust 协议层依赖同级的公共仓库 `DeskRadio-Core`，先把它放到客户端同级目录，再安装依赖：
 
 ```bash
-git clone https://github.com/sfqy211/bilidanmu.git
-cd bilidanmu
-git clone https://github.com/sfqy211/danmaku-core.git ../danmaku-core
-git -C ../danmaku-core checkout --detach "$(node scripts/shared-core-revision.mjs)"
-npm --prefix ../danmaku-core ci
-npm --prefix ../danmaku-core run build
+git clone https://github.com/sfqy211/DeskRadio.git
+cd DeskRadio
+git clone https://github.com/sfqy211/DeskRadio-Core.git ../DeskRadio-Core
+git -C ../DeskRadio-Core checkout --detach "$(node scripts/shared-core-revision.mjs)"
+npm --prefix ../DeskRadio-Core ci
+npm --prefix ../DeskRadio-Core run build
 npm ci
 ```
 
@@ -60,7 +60,7 @@ npm ci
 
 该命令会按锁文件安装前端依赖。Rust 依赖在首次 `tauri dev` / `tauri build` 时由 Cargo 自动下载编译。
 
-前置条件是同级目录已有 `danmaku-core`（见上节）。之后 `typecheck`、`dev:renderer`、`build:renderer` 会自动重新构建共享 UI，Cargo 也会按锁文件拉取固定修订的公共核心，无需手动更新。
+前置条件是同级目录已有 `DeskRadio-Core`（见上节）。之后 `typecheck`、`dev:renderer`、`build:renderer` 会自动重新构建共享 UI，Cargo 也会按锁文件拉取固定修订的公共核心，无需手动更新。
 
 ## 启动开发
 
@@ -97,7 +97,7 @@ npm run build
 
 构建产物位于 `src-tauri/target/release/bundle/`，包含当前平台的安装包与可执行文件。
 
-> **提示**：推送 `main` 分支且 `tauri.conf.json` 版本号变更时，GitHub Actions 会自动构建 Windows / macOS / Linux 三平台安装包并发布到 [Releases](https://github.com/sfqy211/bilidanmu/releases)，标签为 `app-v<version>`。
+> **提示**：推送 `main` 分支且 `tauri.conf.json` 版本号变更时，GitHub Actions 会自动构建 Windows / macOS / Linux 三平台安装包并发布到 [Releases](https://github.com/sfqy211/DeskRadio/releases)，标签为 `app-v<version>`。
 
 ## 文档站
 
@@ -108,7 +108,7 @@ npm run dev     # 本地预览
 npm run build   # 构建静态站点到 docs/build
 ```
 
-推送到 `main` 且改动 `docs/**` 时，GitHub Actions 会自动部署到 <https://sfqy211.github.io/bilidanmu/>。
+推送到 `main` 且改动 `docs/**` 时，GitHub Actions 会自动部署到 <https://sfqy211.github.io/DeskRadio/>。
 
 ## 故障排除
 
@@ -126,4 +126,4 @@ npm run build   # 构建静态站点到 docs/build
 
 Vite 配置了 `strictPort: true`，`localhost:3000` 被占用时会直接启动失败而不是换端口。请先释放该端口。
 
-继续阅读 [功能总览](/bilidanmu/docs/guide/features/) 了解 BiliDanmu 的全部功能。
+继续阅读 [功能总览](/DeskRadio/docs/guide/features/) 了解工位电台的全部功能。

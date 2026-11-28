@@ -219,15 +219,14 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
+    let state = app.state::<AppState>();
+    let messages = crate::settings_store::load_locale(state.inner()).messages();
 
-    let title = MenuItem::with_id(app, "title", "BiliDanmu", false, None::<&str>)?;
+    let title = MenuItem::with_id(app, "title", crate::APP_NAME, false, None::<&str>)?;
     menu.append(&title)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
     // 账号子菜单（显示所有已登录账号）
-    let state = app.state::<AppState>();
-    let messages = crate::settings_store::load_locale(state.inner()).messages();
-
     // 从 AppState 读取（已由 setup 或 restore_login 填充）
     let credentials = state.credentials.lock().unwrap();
     let active_id = state.active_account_id.lock().unwrap();

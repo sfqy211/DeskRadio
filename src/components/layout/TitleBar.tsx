@@ -4,6 +4,7 @@ import { Maximize, Minus, X } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { CloseDialog } from "@/components/ui/CloseDialog";
 import { BrandLogo } from "@/components/BrandLogo";
+import { APP_NAME } from "@/lib/constants";
 import { tauriCommands } from "@/lib/tauri";
 import { useSettingsStore } from "@/stores/settings-store";
 import "./TitleBar.css";
@@ -12,6 +13,7 @@ const appWindow = getCurrentWindow();
 
 export function TitleBar() {
   const { t } = useTranslation();
+  const appName = APP_NAME;
   const dblClickTimer = useRef(0);
   const [showCloseDialog, setShowCloseDialog] = useState(false);
   const closeBehavior = useSettingsStore((s) => s.settings.closeBehavior);
@@ -72,9 +74,9 @@ export function TitleBar() {
       className="workspace-titlebar relative z-20 flex h-10 shrink-0 select-none items-center"
     >
       <div className="flex flex-1 items-center gap-2 pl-3.5 pr-3">
-        <div className="workspace-brand items-center" aria-label="BiliDanmu">
+        <div className="workspace-brand items-center" aria-label={appName}>
           <BrandLogo className="workspace-brand-logo text-brand" />
-          <span className="workspace-brand-name flex items-center">BiliDanmu</span>
+          <span className="workspace-brand-name flex items-center">{appName}</span>
         </div>
       </div>
       <div className="flex h-full">

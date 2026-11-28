@@ -2,9 +2,9 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use serde_json::Value;
 
-const GITHUB_REPO: &str = "sfqy211/bilidanmu";
-const JSDELIVR_URL: &str = "https://cdn.jsdelivr.net/gh/sfqy211/bilidanmu@main/package.json";
-const GITHUB_API_URL: &str = "https://api.github.com/repos/sfqy211/bilidanmu/releases/latest";
+const GITHUB_REPO: &str = "sfqy211/DeskRadio";
+const JSDELIVR_URL: &str = "https://cdn.jsdelivr.net/gh/sfqy211/DeskRadio@main/package.json";
+const GITHUB_API_URL: &str = "https://api.github.com/repos/sfqy211/DeskRadio/releases/latest";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,7 +86,7 @@ async fn fetch_version_via_github_api(state: &crate::AppState) -> Result<String,
     let response = state
         .proxy_client
         .get(GITHUB_API_URL)
-        .header("User-Agent", "BiliDanmu-UpdateChecker")
+        .header("User-Agent", "DeskRadio-UpdateChecker")
         .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
@@ -125,7 +125,7 @@ async fn fetch_release_info(
     let response = state
         .proxy_client
         .get(GITHUB_API_URL)
-        .header("User-Agent", "BiliDanmu-UpdateChecker")
+        .header("User-Agent", "DeskRadio-UpdateChecker")
         .timeout(std::time::Duration::from_secs(10))
         .send()
         .await

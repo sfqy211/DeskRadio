@@ -3,7 +3,7 @@ title: "语音转字幕（STT）"
 sidebar:
   order: 11
 ---
-BiliDanmu 内置基于 **sherpa-onnx** 的本地语音识别功能：直播音频实时转为字幕，视频没有 CC 字幕时也可以整段识别生成字幕。
+DeskRadio（工位电台）内置基于 **sherpa-onnx** 的本地语音识别功能：直播音频实时转为字幕，视频没有 CC 字幕时也可以整段识别生成字幕。
 
 ## 技术原理
 

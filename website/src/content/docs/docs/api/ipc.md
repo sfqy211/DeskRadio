@@ -3,7 +3,7 @@ title: "IPC 命令"
 sidebar:
   order: 2
 ---
-前端通过 Tauri 的 `invoke` 调用后端命令。本章按前端命名空间列出全部已注册命令。
+DeskRadio（工位电台）的前端通过 Tauri 的 `invoke` 调用后端命令。本章按前端命名空间列出全部已注册命令。
 
 > **提示**：所有命令已封装在 `src/lib/tauri.ts` 的 `tauriCommands` 对象中，请通过该对象调用，而非直接使用 `invoke`。Rust 侧命令在 `src-tauri/src/lib.rs` 的 `generate_handler!` 中统一注册。
 
@@ -276,7 +276,7 @@ const settings = await tauriCommands.settings.get()
 ## AI 命令 (`ai`)
 
 「AI 接入」页使用的管理命令。外部 AI 客户端走的是本地 MCP 通道
-（见 [MCP 工具参考](/bilidanmu/docs/api/mcp/)），最终进调度入口 `ai::dispatch::call_tool`，
+（见 [MCP 工具参考](/DeskRadio/docs/api/mcp/)），最终进调度入口 `ai::dispatch::call_tool`，
 权限与 AI 日志对两者一致。工具清单与调用记录不走前端，记在 AI 专用日志
 `ai.log`（与主应用日志同目录）。
 

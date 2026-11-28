@@ -282,7 +282,7 @@ export function AIPage() {
     return JSON.stringify(
       {
         mcpServers: {
-          bilidanmu: {
+          deskradio: {
             type: "http",
             url: status.endpoint,
             headers: { Authorization: `Bearer ${token ?? translate("mcp.tokenPlaceholder")}` },

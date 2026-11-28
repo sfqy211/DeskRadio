@@ -3,7 +3,7 @@ title: "项目结构"
 sidebar:
   order: 2
 ---
-BiliDanmu 的代码分为前端（`src/`）与后端（`src-tauri/`）两部分，另外包含文档站（`docs/`）与测试脚本（`tests/`）。
+DeskRadio（工位电台）的代码分为前端（`src/`）与后端（`src-tauri/`）两部分，另外包含文档站（`docs/`）与测试脚本（`tests/`）。
 
 ## 顶层目录
 

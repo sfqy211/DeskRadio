@@ -90,13 +90,13 @@ jobs:
     runs-on: ${{ matrix.platform }}
     defaults:
       run:
-        working-directory: bilidanmu
+        working-directory: DeskRadio
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          path: bilidanmu
+          path: DeskRadio
 
       - name: Read pinned shared core revision
         id: core
@@ -108,9 +108,9 @@ jobs:
       - name: Checkout shared core
         uses: actions/checkout@v7
         with:
-          repository: sfqy211/danmaku-core
+          repository: sfqy211/DeskRadio-Core
           ref: ${{ steps.core.outputs.revision }}
-          path: danmaku-core
+          path: DeskRadio-Core
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -118,8 +118,8 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: |
-            bilidanmu/package-lock.json
-            danmaku-core/package-lock.json
+            DeskRadio/package-lock.json
+            DeskRadio-Core/package-lock.json
 
       - name: Install Linux build dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -137,7 +137,7 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: 'bilidanmu/src-tauri -> target'
+          workspaces: 'DeskRadio/src-tauri -> target'
           key: ${{ matrix.platform }}
 
       # rust-cache 的过期产物清理会删掉 sherpa-onnx-prebuilt 里的旧静态库文件，
@@ -149,11 +149,11 @@ jobs:
         run: rm -rf src-tauri/target/sherpa-onnx-prebuilt
 
       - name: Install shared frontend dependencies
-        working-directory: danmaku-core
+        working-directory: DeskRadio-Core
         run: npm ci
 
       - name: Build shared frontend
-        working-directory: danmaku-core
+        working-directory: DeskRadio-Core
         run: npm run build
 
       - name: Install frontend dependencies
@@ -164,16 +164,16 @@ jobs:
 
       - name: Rust check with locked shared core
         run: cargo check --locked
-        working-directory: bilidanmu/src-tauri
+        working-directory: DeskRadio/src-tauri
 
       - name: Build and publish Tauri app
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          projectPath: bilidanmu
+          projectPath: DeskRadio
           tagName: app-v__VERSION__
-          releaseName: 'BiliDanmu v__VERSION__'
+          releaseName: 'DeskRadio 工位电台 v__VERSION__'
           releaseBody: ${{ needs.changelog.outputs.body }}
           releaseDraft: false
           prerelease: false

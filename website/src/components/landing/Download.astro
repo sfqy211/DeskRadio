@@ -2,7 +2,7 @@
 import { Icon } from 'astro-icon/components';
 
 const VERSION = '0.5.5';
-const REPOSITORY = 'https://github.com/sfqy211/bilidanmu';
+const REPOSITORY = 'https://github.com/sfqy211/DeskRadio';
 const ASSETS = `${REPOSITORY}/releases/download/app-v${VERSION}`;
 const RELEASES = `${REPOSITORY}/releases`;
 
@@ -10,14 +10,14 @@ const platforms = [
   {
     name: 'Windows',
     detail: '10 / 11 · x64',
-    file: `BiliDanmu_${VERSION}_x64-setup.exe`,
+    file: `DeskRadio_${VERSION}_x64-setup.exe`,
     icon: 'tabler:brand-windows',
     hint: '.exe 安装包',
   },
   {
     name: 'macOS',
     detail: 'Intel / Apple Silicon',
-    file: `BiliDanmu_${VERSION}_universal.dmg`,
+    file: `DeskRadio_${VERSION}_universal.dmg`,
     icon: 'tabler:brand-apple',
     hint: '.dmg · 首次打开右键',
     preview: true,
@@ -25,7 +25,7 @@ const platforms = [
   {
     name: 'Linux',
     detail: 'x64 · AppImage',
-    file: `BiliDanmu_${VERSION}_amd64.AppImage`,
+    file: `DeskRadio_${VERSION}_amd64.AppImage`,
     icon: 'tabler:brand-ubuntu',
     hint: '.AppImage',
     preview: true,
@@ -41,7 +41,7 @@ const platforms = [
 
       <div class="relative grid gap-10 lg:grid-cols-[0.95fr_1.05fr] lg:items-center lg:gap-16">
         <div class="intersect intersect-once" data-reveal>
-          <span class="lp-badge">BILIDANMU V{VERSION}</span>
+          <span class="lp-badge">DeskRadio v{VERSION} · 工位电台</span>
           <h2 class="mt-5 text-4xl font-black leading-[1.04] tracking-[-0.04em] sm:text-5xl">
             给喜欢的直播，<br />
             <span class="lp-gradient-text">留个位置。</span>

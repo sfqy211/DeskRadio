@@ -510,7 +510,7 @@ mod native {
             &app,
             OVERLAY_LABEL,
             WebviewUrl::App("danmaku-input-overlay".into()),
-            "BiliDanmu",
+            crate::APP_NAME,
         )
         .and_then(|builder| {
             builder

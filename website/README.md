@@ -1,6 +1,6 @@
-# BiliDanmu 网站
+# DeskRadio（工位电台）网站
 
-BiliDanmu 的发布页与文档站，基于 **Astro 7 + AstroWind（MIT）+ Starlight（MIT）** 搭建。
+DeskRadio 的发布页与文档站，基于 **Astro 7 + AstroWind（MIT）+ Starlight（MIT）** 搭建。
 
 - 发布页：`src/pages/index.astro`，区块在 `src/components/landing/`，视觉样式在 `src/assets/styles/landing.css`
 - 文档：`src/content/docs/docs/`，线上路径 `/docs/...`；已从旧 Docusaurus 站全量迁移（guide / architecture / api / research，共 25 篇 + 文档首页 + FAQ）
@@ -17,7 +17,7 @@ npm install
 npm run dev
 ```
 
-由于站点部署在 GitHub Pages 的子路径，开发地址是 `http://localhost:4321/bilidanmu/`。
+由于站点部署在 GitHub Pages 的子路径，开发地址是 `http://localhost:4321/DeskRadio/`。
 
 ## 构建与预览
 
@@ -37,7 +37,7 @@ npm run preview
 
 ## 部署路径
 
-站点固定部署在 `https://sfqy211.github.io/bilidanmu/`。如果域名或仓库名变化，同时修改：
+站点固定部署在 `https://sfqy211.github.io/DeskRadio/`。如果域名或仓库名变化，同时修改：
 
 - `astro.config.ts` 的 `site` / `base`
 - `src/config.yaml` 的 `site.site` / `site.base`
@@ -49,5 +49,5 @@ npm run preview
 ## 说明
 
 - 模板：AstroWind（MIT，Copyright © 2023 onWidget）与 Starlight（MIT，Copyright © withastro）。
-- 模板自带的演示图片与文章已移除，仓库内只保留 BiliDanmu 自己的截图与文案。
+- 模板自带的演示图片与文章已移除，仓库内只保留 DeskRadio 自己的截图与文案。
 - 许可证与第三方声明见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。

@@ -1,7 +1,7 @@
 {
   "name": "bilidanmu-website",
   "version": "0.1.0",
-  "description": "BiliDanmu landing page and documentation site (AstroWind + Starlight).",
+  "description": "DeskRadio landing page and documentation site (AstroWind + Starlight).",
   "type": "module",
   "private": true,
   "engines": {

@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { APP_NAME } from "@/lib/constants";
 import { tauriCommands } from "@/lib/tauri";
 import { useSettingsStore } from "@/stores/settings-store";
 import type { Settings } from "@/types/bilibili";
@@ -26,6 +27,7 @@ export function refreshLocale(): Promise<Settings | undefined> {
       await i18n.changeLanguage(locale);
       if (id !== readId) return latestRead;
       document.documentElement.lang = locale;
+      document.title = APP_NAME;
       useSettingsStore.getState().setLocale(locale);
     }
     return settings;

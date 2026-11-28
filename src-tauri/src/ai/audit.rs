@@ -1,4 +1,4 @@
-//! AI 专用日志：与主应用日志（bilidanmu.log）分开的 `ai.log`，与主日志同目录。
+//! AI 专用日志：与主应用日志（deskradio.log）分开的 `ai.log`，与主日志同目录。
 //!
 //! 记录两件事：启动时的工具清单（给排查"客户端为什么看不到某工具"用）
 //! 与每次工具调用的结果。页面不再展示这些内容——可用工具是给 AI 客户端看的
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::Manager;
 
-/// 日志文件名，与 tauri_plugin_log 的 bilidanmu.log 放在同一目录
+/// 日志文件名，与 tauri_plugin_log 的 deskradio.log 放在同一目录
 const LOG_FILE: &str = "ai.log";
 
 /// 超过该大小（字节）在下次启动时轮转，避免无限增长

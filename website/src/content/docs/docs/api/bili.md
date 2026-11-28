@@ -3,7 +3,7 @@ title: "B 站 API"
 sidebar:
   order: 1
 ---
-BiliDanmu 对接了 B 站的多个公开与私有接口，本章按用途列出实际使用的端点。
+DeskRadio（工位电台）对接了 B 站的多个公开与私有接口，本章按用途列出实际使用的端点。
 
 > **注意**：B 站 API 可能随时变更，本文档基于当前代码实现整理。协议细节优先查本地参考项目 `D:\AHEU\code\reference\bilibili-API-collect-main`。
 

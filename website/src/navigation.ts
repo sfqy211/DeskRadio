@@ -1,6 +1,7 @@
+import { SITE } from 'astrowind:config';
 import { getPermalink } from './utils/permalinks';
 
-const REPOSITORY = 'https://github.com/sfqy211/bilidanmu';
+const REPOSITORY = 'https://github.com/sfqy211/DeskRadio';
 const RELEASES = `${REPOSITORY}/releases/latest`;
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
 
@@ -45,5 +46,5 @@ export const footerData = {
   ],
   secondaryLinks: [{ text: 'AGPL-3.0', href: `${REPOSITORY}/blob/main/LICENSE` }],
   socialLinks: [{ ariaLabel: 'GitHub', icon: 'tabler:brand-github', href: REPOSITORY }],
-  footNote: `BiliDanmu · 桌面弹幕伴侣 · AGPL-3.0`,
+  footNote: `${SITE.name}（工位电台）· 桌面弹幕伴侣 · AGPL-3.0`,
 };

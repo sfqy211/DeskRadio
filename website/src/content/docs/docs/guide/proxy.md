@@ -3,17 +3,17 @@ title: "图片代理与缓存"
 sidebar:
   order: 15
 ---
-BiliDanmu 内置图片代理与缓存机制，用于加载用户头像、表情、礼物图片与荣耀等级图标。
+DeskRadio（工位电台）内置图片代理与缓存机制，用于加载用户头像、表情、礼物图片与荣耀等级图标。
 
 ## 为什么需要代理
 
-B 站图片 CDN 有 **Referer 防盗链** 限制，直接引用会返回 403。BiliDanmu 通过本地代理转发请求（带上 `Referer: https://live.bilibili.com/`），绕过该限制。
+B 站图片 CDN 有 **Referer 防盗链** 限制，直接引用会返回 403。工位电台通过本地代理转发请求（带上 `Referer: https://live.bilibili.com/`），绕过该限制。
 
 ## 代理流程
 
 ```mermaid
 sequenceDiagram
-    participant App as BiliDanmu 前端
+    participant App as 工位电台前端
     participant Proxy as Rust 代理命令
     participant CDN as B 站 CDN
     participant DB as SQLite image_cache
@@ -62,7 +62,7 @@ sequenceDiagram
 
 ## 表情数据缓存
 
-除图片本身，BiliDanmu 还缓存表情包元数据：
+除图片本身，工位电台还缓存表情包元数据：
 
 - `emoticon_packages` / `room_emoticon_packages` / `emoticons`（按房间与账号关联）
 - `favorite_emoticons`（按账号保存的收藏，含排序）

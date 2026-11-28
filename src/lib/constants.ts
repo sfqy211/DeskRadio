@@ -1,6 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 
-export const APP_NAME = "BiliDanmu";
+/** 产品显示名。中文名「工位电台」只用于首页、发布页和文档等介绍性文案。 */
+export const APP_NAME = "DeskRadio";
 
 /** 匿名模式的特殊账号 ID */
 export const ANONYMOUS_ACCOUNT_ID = "anonymous";

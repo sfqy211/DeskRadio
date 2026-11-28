@@ -1,8 +1,9 @@
 ---
+import { SITE } from 'astrowind:config';
 import { Icon } from 'astro-icon/components';
 import ProductPreview from './ProductPreview.astro';
 
-const REPOSITORY = 'https://github.com/sfqy211/bilidanmu';
+const REPOSITORY = 'https://github.com/sfqy211/DeskRadio';
 const RELEASES = `${REPOSITORY}/releases/latest`;
 ---
 
@@ -18,7 +19,7 @@ const RELEASES = `${REPOSITORY}/releases/latest`;
       <div class="intersect intersect-once max-w-xl" data-reveal="hero">
         <span class="lp-badge">
           <span class="lp-live-dot"></span>
-          B 站桌面弹幕伴侣
+          工位电台 · B 站桌面弹幕伴侣
         </span>
 
         <h1 class="mt-6 font-heading text-[clamp(2.9rem,6.2vw,5.4rem)] font-black leading-[1.02] tracking-[-0.045em]">
@@ -31,7 +32,7 @@ const RELEASES = `${REPOSITORY}/releases/latest`;
         <div class="mt-8 flex flex-col gap-3 sm:flex-row">
           <a class="lp-btn-primary" href={RELEASES} target="_blank" rel="noopener noreferrer">
             <Icon name="tabler:download" class="h-4 w-4" />
-            下载 BiliDanmu
+            下载{SITE.name}
           </a>
           <button type="button" class="lp-btn-ghost" data-open-film aria-haspopup="dialog" aria-controls="film-dialog">
             <span class="lp-panel-icon grid h-5 w-5 place-items-center rounded-full">
@@ -56,7 +57,7 @@ const RELEASES = `${REPOSITORY}/releases/latest`;
 
       <figure class="hero-stage intersect intersect-once" data-reveal="hero">
         <div class="lp-glow lp-glow-pink absolute -inset-10 opacity-70"></div>
-        <ProductPreview kind="workspace" class="hero-workspace" alt="BiliDanmu 主窗口中的直播间列表" loading="eager" />
+        <ProductPreview kind="workspace" class="hero-workspace" alt={`${SITE.name}主窗口中的直播间列表`} loading="eager" />
         <ProductPreview kind="liveGlass" class="hero-danmaku" alt="叠在主窗口右侧的半透明直播弹幕窗" loading="eager" />
       </figure>
     </div>

@@ -1,20 +1,19 @@
 site:
-  name: BiliDanmu
+  name: DeskRadio
   site: 'https://sfqy211.github.io'
-  base: '/bilidanmu'
+  base: '/DeskRadio'
   trailingSlash: true
 
 # Default SEO metadata
 metadata:
   title:
-    default: BiliDanmu — 桌面弹幕伴侣
-    template: '%s — BiliDanmu'
+    default: DeskRadio · 工位电台 — 桌面弹幕伴侣
+    template: '%s — DeskRadio'
   description: '把 B 站直播弹幕与视频装进桌面：透明弹幕窗、贴边收起、直播互动、听视频与语音转字幕。'
   robots:
     index: true
     follow: true
   openGraph:
-    site_name: BiliDanmu
     images:
       - url: '~/assets/images/default.png'
         width: 1200

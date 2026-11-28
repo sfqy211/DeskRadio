@@ -3,7 +3,7 @@ title: "MCP 工具参考"
 sidebar:
   order: 4
 ---
-「AI 接入」启动的本地 MCP server 把应用能力暴露为工具。本页列出全部工具、参数与
+DeskRadio（工位电台）的「AI 接入」启动的本地 MCP server 把应用能力暴露为工具。本页列出全部工具、参数与
 返回值，以及协议细节。
 
 - 端点：`http://127.0.0.1:23332/mcp`

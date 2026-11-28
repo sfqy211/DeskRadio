@@ -1,4 +1,5 @@
 ---
+import { SITE } from 'astrowind:config';
 import { Icon } from 'astro-icon/components';
 import ProductPreview from './ProductPreview.astro';
 ---
@@ -15,7 +16,7 @@ import ProductPreview from './ProductPreview.astro';
           <h2 class="mt-3 text-3xl font-black leading-tight tracking-tight sm:text-4xl">
             看看它<br />怎么待在桌面一角。
           </h2>
-          <p class="lp-panel-muted mt-4 max-w-md text-sm leading-7">真实操作，没有旁白。</p>
+          <p class="lp-panel-muted mt-4 max-w-md text-sm leading-7">真实操作，没有旁白。演示录制于更名前。</p>
           <div class="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
@@ -37,7 +38,7 @@ import ProductPreview from './ProductPreview.astro';
           data-open-film
           aria-haspopup="dialog"
           aria-controls="film-dialog"
-          aria-label="播放 BiliDanmu 产品演示"
+          aria-label={`播放${SITE.name}产品演示`}
         >
           <ProductPreview kind="workspace" alt="" class="lp-film-preview" />
           <span class="lp-film-overlay absolute inset-0 grid place-items-center">

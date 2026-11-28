@@ -11,6 +11,7 @@ pub fn open_database(app: &tauri::AppHandle) -> Result<Connection, String> {
 
     fs::create_dir_all(&app_data_dir).map_err(|error| format!("创建应用数据目录失败: {error}"))?;
 
+    // 文件名保持 bilidanmu.db：AppData 目录由 identifier 决定，改名后继续读取旧数据。
     let db_path = app_data_dir.join("bilidanmu.db");
     let connection = Connection::open(db_path).map_err(|error| format!("打开 SQLite 数据库失败: {error}"))?;
 

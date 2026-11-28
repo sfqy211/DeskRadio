@@ -3,7 +3,7 @@ title: "AI 接入"
 sidebar:
   order: 12
 ---
-「AI 接入」页面把本应用的能力通过 **MCP（Model Context Protocol）** 暴露给外部
+DeskRadio（工位电台）的「AI 接入」页面把本应用的能力通过 **MCP（Model Context Protocol）** 暴露给外部
 AI 客户端。启动应用后打开这一页，可以查看服务地址、复制访问 token 与客户端配置。
 
 > 说明：这里不内置大模型，也不联网调用任何 AI 服务。AI 能力由你在外部客户端
@@ -32,7 +32,7 @@ MCP 服务默认随应用启动，监听 `http://127.0.0.1:23332/mcp`。
 ```json
 {
   "mcpServers": {
-    "bilidanmu": {
+    "deskradio": {
       "type": "http",
       "url": "http://127.0.0.1:23332/mcp",
       "headers": { "Authorization": "Bearer <token>" }
@@ -61,7 +61,7 @@ AI 调用工具时遵守页面上选择的三档之一：
 ## 能做什么
 
 工具分八类，完整清单（名称、用途说明、参数结构、风险等级）见
-[MCP 工具参考](/bilidanmu/docs/api/mcp/)——那是写给 AI 客户端看的，客户端连上来就能通过
+[MCP 工具参考](/DeskRadio/docs/api/mcp/)——那是写给 AI 客户端看的，客户端连上来就能通过
 `tools/list` 自动拿到，页面不再重复展示：
 
 - **应用与直播上下文**：应用状态、当前直播间全貌（标题/人气/在线/弹幕速率/最近

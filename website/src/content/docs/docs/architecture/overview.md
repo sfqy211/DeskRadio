@@ -3,7 +3,7 @@ title: "架构总览"
 sidebar:
   order: 1
 ---
-BiliDanmu 采用 **前后端分离** 的架构设计，前端基于 React，后端基于 Rust，通过 Tauri 的 IPC 机制通信。
+DeskRadio（工位电台）采用 **前后端分离** 的架构设计，前端基于 React，后端基于 Rust，通过 Tauri 的 IPC 机制通信。
 
 ## 架构图
 
@@ -46,7 +46,7 @@ graph TB
 
 ## 窗口模型
 
-BiliDanmu 有两个常驻窗口（主窗口与直播弹幕窗，互斥），外加一个按需创建的视频弹幕窗口：
+工位电台有两个常驻窗口（主窗口与直播弹幕窗，互斥），外加一个按需创建的视频弹幕窗口：
 
 | 窗口 | label | 职责 |
 | --- | --- | --- |
@@ -67,4 +67,4 @@ BiliDanmu 有两个常驻窗口（主窗口与直播弹幕窗，互斥），外�
 
 ## 数据流
 
-详见 [数据流设计](/bilidanmu/docs/architecture/dataflow/)。
+详见 [数据流设计](/DeskRadio/docs/architecture/dataflow/)。

@@ -3,7 +3,7 @@ title: "前端架构"
 sidebar:
   order: 4
 ---
-BiliDanmu 的前端基于 **React 18 + TypeScript + Vite 7** 构建，采用组件化、Hooks 驱动的开发模式。
+DeskRadio（工位电台）的前端基于 **React 18 + TypeScript + Vite 7** 构建，采用组件化、Hooks 驱动的开发模式。
 
 ## 技术选型
 

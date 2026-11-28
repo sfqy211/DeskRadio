@@ -31,7 +31,7 @@ permissions:
 
 defaults:
   run:
-    working-directory: bilidanmu
+    working-directory: DeskRadio
 
 jobs:
   desktop:
@@ -45,7 +45,7 @@ jobs:
       - name: Checkout client
         uses: actions/checkout@v7
         with:
-          path: bilidanmu
+          path: DeskRadio
 
       - name: Read pinned shared core revision
         id: core
@@ -57,9 +57,9 @@ jobs:
       - name: Checkout shared core
         uses: actions/checkout@v7
         with:
-          repository: sfqy211/danmaku-core
+          repository: sfqy211/DeskRadio-Core
           ref: ${{ steps.core.outputs.revision }}
-          path: danmaku-core
+          path: DeskRadio-Core
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -67,8 +67,8 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: |
-            bilidanmu/package-lock.json
-            danmaku-core/package-lock.json
+            DeskRadio/package-lock.json
+            DeskRadio-Core/package-lock.json
 
       - name: Install Linux build dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -83,7 +83,7 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: 'bilidanmu/src-tauri -> target'
+          workspaces: 'DeskRadio/src-tauri -> target'
           key: ${{ matrix.platform }}
 
       - name: Clear stale sherpa-onnx prebuilt cache
@@ -91,11 +91,11 @@ jobs:
         run: rm -rf src-tauri/target/sherpa-onnx-prebuilt
 
       - name: Install shared frontend dependencies
-        working-directory: danmaku-core
+        working-directory: DeskRadio-Core
         run: npm ci
 
       - name: Build shared frontend
-        working-directory: danmaku-core
+        working-directory: DeskRadio-Core
         run: npm run build
 
       - name: Install client dependencies
@@ -111,15 +111,15 @@ jobs:
         run: npm run build:renderer
 
       - name: Rust check
-        working-directory: bilidanmu/src-tauri
+        working-directory: DeskRadio/src-tauri
         run: cargo check --locked
 
       - name: Rust regression tests
-        working-directory: bilidanmu/src-tauri
+        working-directory: DeskRadio/src-tauri
         run: cargo test --lib --locked
 
       - name: Build desktop binary
-        working-directory: bilidanmu/src-tauri
+        working-directory: DeskRadio/src-tauri
         run: cargo build --locked
 
   docs:

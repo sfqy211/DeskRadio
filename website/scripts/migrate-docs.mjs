@@ -59,13 +59,13 @@ for (const dir of publishedDirs) {
       .replace(
         /\]\(\/(guide|architecture|api|research)\/([^)\s#]+)(#[^)]*)?\)/g,
         (_match, group, rest, anchor = '') =>
-          `](/bilidanmu/docs/${group}/${rest}/${anchor})`,
+          `](/DeskRadio/docs/${group}/${rest}/${anchor})`,
       )
-      .replace(/\]\(\.\/mcp\)/g, '](/bilidanmu/docs/api/mcp/)')
+      .replace(/\]\(\.\/mcp\)/g, '](/DeskRadio/docs/api/mcp/)')
       .replace(/\]\(\.\/ipc(#[^)]*)?\)/g, (_match, anchor = '') =>
-        `](/bilidanmu/docs/api/ipc/${anchor})`,
+        `](/DeskRadio/docs/api/ipc/${anchor})`,
       )
-      .replace(/\]\(\.\.\/api\/mcp\)/g, '](/bilidanmu/docs/api/mcp/)');
+      .replace(/\]\(\.\.\/api\/mcp\)/g, '](/DeskRadio/docs/api/mcp/)');
 
     const order = orderOf.get(slug);
     const frontmatter = [

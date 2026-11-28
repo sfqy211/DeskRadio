@@ -3,11 +3,11 @@ title: "弹幕收发"
 sidebar:
   order: 7
 ---
-弹幕是 BiliDanmu 的核心功能。本章介绍如何发送与接收弹幕。
+弹幕是DeskRadio（工位电台）的核心功能。本章介绍如何发送与接收弹幕。
 
 ## 实时接收
 
-BiliDanmu 通过 **WebSocket 长连接** 实时接收直播间消息，包括：
+工位电台通过 **WebSocket 长连接** 实时接收直播间消息，包括：
 
 - **弹幕**：普通文字弹幕、表情弹幕
 - **礼物**：投喂礼物、连击礼物（兼容 `SEND_GIFT` 与新版 protobuf 的 `SEND_GIFT_V2`）
