@@ -13,6 +13,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useUiScale } from "@/hooks/useUiScale";
 import { useUpdateCheck } from "@/hooks/useUpdateCheck";
 import { useErrorCapture } from "@/hooks/useErrorCapture";
+import { useLiveFrameCapture } from "@/hooks/useLiveFrameCapture";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { UpdateDialog } from "@/components/ui/UpdateDialog";
 import { ConfirmRequestDialog } from "@/components/ai/ConfirmRequestDialog";
@@ -25,6 +26,8 @@ export default function App() {
   useTheme();
   useUiScale();
   useErrorCapture();
+  // AI 画面抓帧：所有窗口都挂监听，Rust 只把请求发到弹幕窗/主窗其中一个
+  useLiveFrameCapture();
   const navigate = useNavigate();
   const location = useLocation();
   const { updateInfo, dismiss } = useUpdateCheck();

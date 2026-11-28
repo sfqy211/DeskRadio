@@ -46,6 +46,7 @@ pub async fn handle_message(
 能力折叠成 9 个域工具：app / live / memory / room / danmaku / gift / video / account / settings，\
 统一用 { action, params } 调用；参数不确定时先调 mcp_describe(domain, action) 查完整 schema。\
 开始任务前先 app{action:status} 了解登录态与当前房间；理解直播间用 live{action:get_context}；\
+需要看主播正在播什么画面时用 live{action:get_frame}（返回 JPEG 图片）；\
 写操作会被应用的权限模式约束，可能需要用户确认。",
             }),
         ),
@@ -104,9 +105,18 @@ async fn handle_tools_call(
 
     let result = server::call_tool_for_mcp(app, name, args).await;
 
-    // 业务失败也走 isError 而不是 JSON-RPC 错误：模型需要看到结构化错误码与提示
+    // 业务失败也走 isError 而不是 JSON-RPC 错误：模型需要看到结构化错误码与提示。
+    // 图片作为 MCP image content 追加：structuredContent 里不含 base64。
+    let mut content = vec![serde_json::json!({ "type": "text", "text": result.to_text() })];
+    if let Some(image) = &result.image {
+        content.push(serde_json::json!({
+            "type": "image",
+            "data": image.data,
+            "mimeType": image.mime_type,
+        }));
+    }
     let payload = serde_json::json!({
-        "content": [ { "type": "text", "text": result.to_text() } ],
+        "content": content,
         "structuredContent": result,
         "isError": !result.ok,
     });

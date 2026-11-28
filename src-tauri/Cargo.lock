@@ -930,7 +930,7 @@ dependencies = [
 [[package]]
 name = "danmaku-core"
 version = "0.1.0"
-source = "git+https://github.com/sfqy211/DeskRadio-Core.git?rev=7d98e62fe59205efc81ac0429529cd47dac980e5#7d98e62fe59205efc81ac0429529cd47dac980e5"
+source = "git+https://github.com/sfqy211/DeskRadio-Core.git?rev=a29e4176026c4ed7b667302aee398fecf405d8c0#a29e4176026c4ed7b667302aee398fecf405d8c0"
 dependencies = [
  "base64 0.22.1",
  "brotli 7.0.0",

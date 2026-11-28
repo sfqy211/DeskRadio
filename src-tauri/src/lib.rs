@@ -102,6 +102,10 @@ pub struct AppState {
     pub live_context: std::sync::Mutex<ai::context::LiveContext>,
     /// AI 工具调用的待确认注册表：请求方在此等待用户在弹窗里的决定
     pub ai_pending_confirm: std::sync::Mutex<ai::confirm::ConfirmRegistry>,
+    /// AI 抓帧等待注册表：工具层等前端隐藏 video 解码后回传 JPEG
+    pub ai_frame_requests: std::sync::Mutex<ai::frame::FrameRegistry>,
+    /// 抓帧串行锁：/live-video 只有一个代理槽位，多请求必须排队
+    pub live_frame_lock: TokioMutex<()>,
     /// MCP server 句柄（None = 尚未启动）
     pub mcp_server: mcp::server::ServerSlot,
     /// AI 长会话（任意房间后台采集，仅 MCP 使用）
@@ -203,6 +207,8 @@ pub fn run() {
             live_status: std::sync::Mutex::new(None),
             live_context: std::sync::Mutex::new(ai::context::LiveContext::new()),
             ai_pending_confirm: std::sync::Mutex::new(ai::confirm::ConfirmRegistry::default()),
+            ai_frame_requests: std::sync::Mutex::new(ai::frame::FrameRegistry::default()),
+            live_frame_lock: TokioMutex::new(()),
             mcp_server: Arc::new(TokioMutex::new(None)),
             live_watch: ai::watch::WatchManager::new(),
             transcript_bus: {
@@ -597,6 +603,8 @@ pub fn run() {
             ai::commands::ai_set_watch_max_minutes,
             ai::commands::ai_set_permission_mode,
             ai::commands::ai_confirm_response,
+            ai::commands::ai_submit_live_frame,
+            ai::commands::ai_live_frame_failed,
             ai::commands::ai_mcp_status,
             ai::commands::ai_mcp_start,
             ai::commands::ai_mcp_stop,

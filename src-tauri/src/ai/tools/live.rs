@@ -2,8 +2,18 @@
 
 use super::{api_with_main, args};
 use crate::ai::context::now_secs;
-use crate::ai::spec::ToolError;
+use crate::ai::frame::{LiveFrameCapture, LiveFrameRequest};
+use crate::ai::spec::{ToolError, ToolImage, ToolOutput};
 use crate::AppState;
+use base64::Engine;
+use tauri::{Emitter, Manager};
+
+/// 等待前端抓帧的上限；比前端自检超时多 3 秒，让前端有机会先回传错误。
+const LIVE_FRAME_WAIT_SECS: u64 = 15;
+/// 前端隐藏 video 的抓帧超时；接近 MCP 客户端 60 秒上限，留足解码余量。
+const LIVE_FRAME_FRONTEND_TIMEOUT_MS: u64 = 12_000;
+/// 关键帧回退图片的大小上限
+const MAX_KEYFRAME_BYTES: usize = 8 * 1024 * 1024;
 
 /// 一次取回直播间全貌：房间信息 + 实时指标 + 最近弹幕 + 礼物聚合。
 ///
@@ -502,6 +512,257 @@ pub(crate) fn compact_event(event: &crate::models::message::DanmakuEvent) -> ser
     // 表情类弹幕打标：大表情 isEmoticon、纯 emoji 文本 emojiOnly
     crate::ai::emoticon::decorate(&mut value, event);
     value
+}
+
+/// 抓取直播间当前画面（或指定房间），返回 MCP image content。
+///
+/// 实时路径：Rust 拉视频 playinfo → 注册等待 → 前端隐藏 video 解码并回传 JPEG。
+/// 降级路径：实时抓帧失败时，取 B 站每 5 分钟更新的关键帧快照。
+pub async fn get_frame(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    raw: &serde_json::Value,
+) -> Result<ToolOutput, ToolError> {
+    let room_id = match args::opt_u64(raw, "roomId") {
+        Some(0) => return Err(ToolError::invalid_args("roomId 必须是有效直播间号")),
+        Some(room_id) => room_id,
+        None => super::current_room_id(state).ok_or_else(ToolError::not_in_room)?,
+    };
+    if room_id == crate::bili::mock::MOCK_ROOM_ID && crate::bili::mock::is_enabled() {
+        return Err(ToolError::failed("虚拟直播间没有真实视频流，无法抓取画面"));
+    }
+
+    let max_width = args::capped(raw, "maxWidth", 1280, 320, 1920) as u32;
+    let allow_fallback = args::bool_or(raw, "fallbackToKeyframe", true);
+
+    // /live-video 只有一个代理槽位；串行执行，避免两次抓帧互相覆盖 URL。
+    let _frame_guard = state.live_frame_lock.lock().await;
+
+    let api = api_with_main(state).await;
+    let fallback_title = state
+        .live_context
+        .lock()
+        .ok()
+        .and_then(|context| {
+            (context.room_id == Some(room_id))
+                .then(|| context.title.clone())
+                .flatten()
+        })
+        .or_else(|| {
+            crate::room_store::get_room_display_info(state, room_id)
+                .map(|(_, title)| title)
+                .filter(|title| !title.is_empty())
+        })
+        .unwrap_or_default();
+
+    let live_result = capture_live_frame(app, state, &api, room_id, max_width).await;
+    let (image, source, room_title, captured_at, fallback_reason) = match live_result {
+        Ok(capture) => (
+            FrameImage {
+                image_base64: capture.image_base64,
+                width: Some(capture.width),
+                height: Some(capture.height),
+            },
+            "live",
+            fallback_title,
+            Some(now_secs() as i64),
+            None,
+        ),
+        Err(error) => {
+            if !allow_fallback {
+                return Err(ToolError::failed(format!("实时抓帧失败：{error}")).with_hint(
+                    "可稍后重试；若弹幕窗口被隐藏，先将其显示出来。也可以允许 fallbackToKeyframe 取关键帧快照",
+                ));
+            }
+            match fetch_keyframe(state, &api, room_id).await {
+                Ok(keyframe) => (
+                    FrameImage {
+                        image_base64: keyframe.image_base64,
+                        width: None,
+                        height: None,
+                    },
+                    "keyframe",
+                    keyframe.title,
+                    keyframe.captured_at,
+                    Some(error),
+                ),
+                Err(fallback_error) => {
+                    return Err(ToolError::failed(format!(
+                        "实时抓帧失败：{error}；关键帧回退也失败：{fallback_error}"
+                    ))
+                    .with_hint(
+                        "先用 live_get_context 确认房间正在直播；弹幕窗口被隐藏时先显示出来再重试",
+                    ));
+                }
+            }
+        }
+    };
+
+    let now = now_secs() as i64;
+    let age_secs = captured_at.map(|timestamp| (now - timestamp).max(0));
+    let note = if source == "live" {
+        "实时抓帧，通常比直播实时画面晚 1–3 秒"
+    } else {
+        "B 站关键帧快照，每 5 分钟更新一次，最多可能落后约 5 分钟"
+    };
+    let mut data = serde_json::json!({
+        "roomId": room_id,
+        "roomTitle": room_title,
+        "source": source,
+        "mimeType": "image/jpeg",
+        "width": image.width,
+        "height": image.height,
+        "capturedAt": captured_at,
+        "ageSecs": age_secs,
+        "stale": source != "live",
+        "note": note,
+    });
+    if let Some(reason) = fallback_reason {
+        data["liveCaptureError"] = serde_json::Value::String(reason);
+    }
+
+    Ok(ToolOutput::with_image(
+        data,
+        ToolImage {
+            mime_type: "image/jpeg".to_string(),
+            data: image.image_base64,
+            width: image.width,
+            height: image.height,
+        },
+    ))
+}
+
+struct FrameImage {
+    image_base64: String,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+struct KeyframeImage {
+    image_base64: String,
+    title: String,
+    captured_at: Option<i64>,
+}
+
+/// 实时抓帧：拉视频 playinfo → 设置代理槽位 → 前端解码 → 回传 JPEG。
+async fn capture_live_frame(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    api: &crate::bili::api::BiliApiClient,
+    room_id: u64,
+    max_width: u32,
+) -> Result<LiveFrameCapture, String> {
+    let stream = api.get_room_play_info(room_id, false).await?;
+    state
+        .stream_proxy
+        .set_live_video_url(stream.stream_url)
+        .await?;
+    let proxy_url = state.stream_proxy.live_video_proxy_url().await?;
+
+    let request_id = crate::ai::frame::new_frame_request_id();
+    let receiver = {
+        let mut registry = state
+            .ai_frame_requests
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        registry.register(request_id.clone())
+    };
+    let request = LiveFrameRequest {
+        request_id: request_id.clone(),
+        proxy_url,
+        max_width,
+        timeout_ms: LIVE_FRAME_FRONTEND_TIMEOUT_MS,
+    };
+
+    let Some(window) = capture_window(app) else {
+        discard_frame_request(state, &request_id);
+        state.stream_proxy.clear_live_video_url().await.ok();
+        return Err("应用窗口不存在，无法抓帧".to_string());
+    };
+    if let Err(error) = window.emit("live-frame-request", &request) {
+        discard_frame_request(state, &request_id);
+        state.stream_proxy.clear_live_video_url().await.ok();
+        return Err(format!("向窗口发送抓帧请求失败：{error}"));
+    }
+
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(LIVE_FRAME_WAIT_SECS),
+        receiver,
+    )
+    .await;
+    state.stream_proxy.clear_live_video_url().await.ok();
+
+    match outcome {
+        Ok(Ok(Ok(capture))) => Ok(capture),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err("抓帧通道已关闭".to_string()),
+        Err(_) => {
+            discard_frame_request(state, &request_id);
+            Err("等待前端回传画面超时".to_string())
+        }
+    }
+}
+
+/// 优先发到弹幕窗：进入直播间后它常驻，且窗口壳关闭了后台节流，
+/// 即使隐藏到托盘也能继续解码；没有弹幕窗时退回主窗。
+fn capture_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    app.get_webview_window("danmaku")
+        .or_else(|| app.get_webview_window("main"))
+}
+
+fn discard_frame_request(state: &AppState, request_id: &str) {
+    let mut registry = state
+        .ai_frame_requests
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    registry.discard(request_id);
+}
+
+/// 关键帧回退：走 `Room/get_info` 的 keyframe 字段，每 5 分钟更新一次。
+async fn fetch_keyframe(
+    state: &AppState,
+    api: &crate::bili::api::BiliApiClient,
+    room_id: u64,
+) -> Result<KeyframeImage, String> {
+    let info = api.get_room_keyframe(room_id).await?;
+    if !info.is_live {
+        return Err("房间当前未开播".to_string());
+    }
+    let url = info
+        .keyframe_url
+        .ok_or_else(|| "接口未返回关键帧快照".to_string())?;
+
+    let response = state
+        .proxy_client
+        .get(&url)
+        .header("Referer", crate::bili::BILI_REFERER)
+        .send()
+        .await
+        .map_err(|error| format!("下载关键帧失败：{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("关键帧返回 HTTP {}", response.status()));
+    }
+    if let Some(length) = response.content_length() {
+        if length as usize > MAX_KEYFRAME_BYTES {
+            return Err(format!("关键帧过大：{length} 字节"));
+        }
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("读取关键帧失败：{error}"))?;
+    if bytes.len() > MAX_KEYFRAME_BYTES {
+        return Err(format!("关键帧过大：{} 字节", bytes.len()));
+    }
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return Err("关键帧不是 JPEG 数据".to_string());
+    }
+
+    Ok(KeyframeImage {
+        image_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        title: info.title,
+        captured_at: danmaku_core::live::keyframe_captured_at(&url),
+    })
 }
 
 #[cfg(test)]

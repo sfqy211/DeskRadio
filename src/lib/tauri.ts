@@ -315,6 +315,12 @@ export const tauriCommands = {
       invoke<void>("ai_set_watch_max_minutes", { minutes }),
     confirmResponse: (id: string, approved: boolean) =>
       invoke<boolean>("ai_confirm_response", { id, approved }),
+    /** AI 抓帧：前端隐藏 video 解码完成后回传 JPEG（base64，无 data URL 前缀） */
+    submitLiveFrame: (requestId: string, imageBase64: string, width: number, height: number) =>
+      invoke<boolean>("ai_submit_live_frame", { requestId, imageBase64, width, height }),
+    /** AI 抓帧失败：唤醒 Rust 侧走关键帧回退 */
+    liveFrameFailed: (requestId: string, error: string) =>
+      invoke<boolean>("ai_live_frame_failed", { requestId, error }),
     mcpStatus: () => invoke<McpStatus>("ai_mcp_status"),
     mcpStart: () => invoke<McpStatus>("ai_mcp_start"),
     mcpStop: () => invoke<McpStatus>("ai_mcp_stop"),

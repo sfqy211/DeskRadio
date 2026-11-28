@@ -107,10 +107,14 @@ pub async fn call_tool(
     let duration = started.elapsed().as_millis() as u64;
 
     match outcome {
-        Ok(data) => {
-            let summary = summarize(&data);
+        Ok(output) => {
+            let summary = summarize(&output.data);
             crate::ai::audit::record(app, &label, &call_args, true, &summary, duration);
-            ToolResult::ok(data)
+            let mut result = ToolResult::ok(output.data);
+            if let Some(image) = output.image {
+                result = result.with_image(image);
+            }
+            result
         }
         Err(error) => {
             crate::ai::audit::record(app, &label, &call_args, false, &error.to_string(), duration);

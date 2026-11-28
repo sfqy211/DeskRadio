@@ -1208,22 +1208,9 @@ impl BiliApiClient {
     ) -> Result<StreamInfo, String> {
         let keys = self.get_or_fetch_wbi_keys().await?;
 
-        let mut params = BTreeMap::from([
-            ("room_id".to_string(), room_id.to_string()),
-            ("protocol".to_string(), "0".to_string()),
-            ("format".to_string(), "0".to_string()),
-            ("codec".to_string(), "0,1".to_string()),
-            ("qn".to_string(), "150".to_string()),
-            ("platform".to_string(), "web".to_string()),
-            ("ptype".to_string(), "8".to_string()),
-            ("dolby".to_string(), "5".to_string()),
-            ("panorama".to_string(), "1".to_string()),
-        ]);
-
-        if only_audio {
-            params.insert("only_audio".to_string(), "1".to_string());
-        }
-
+        // 请求参数与响应解析都放在 danmaku-core：桌面与服务端共用同一份
+        // `playurl_info` 导航路径，网页端后端接同样的 crate 即可。
+        let params = danmaku_core::live::room_play_info_params(room_id, only_audio);
         let signed = sign_wbi(params, &keys.mixin_key());
 
         let response = self
@@ -1235,57 +1222,41 @@ impl BiliApiClient {
 
         ensure_success(&response)?;
 
-        // 导航: data.playurl_info.playurl.stream[0].format[0].codec[0]
-        let codec = response
-            .get("data")
-            .and_then(|v| v.get("playurl_info"))
-            .and_then(|v| v.get("playurl"))
-            .and_then(|v| v.get("stream"))
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .and_then(|s| s.get("format"))
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .and_then(|f| f.get("codec"))
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .ok_or_else(|| "v2 API 响应中缺少流信息".to_string())?;
-
-        let current_qn = codec
-            .get("current_qn")
-            .and_then(value_as_u64)
-            .unwrap_or(150);
-        let accept_qn = codec
-            .get("accept_qn")
-            .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(value_as_u64).collect())
-            .unwrap_or_default();
-        let base_url = codec
-            .get("base_url")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let url_info: Vec<UrlInfo> = codec
-            .get("url_info")
-            .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(parse_url_info).collect())
-            .unwrap_or_default();
-
-        // 完整流 URL: host + base_url + extra
-        let stream_url = if let Some(info) = url_info.first() {
-            format!("{}{}{}", info.host, base_url, info.extra)
-        } else {
-            base_url.clone()
-        };
-
+        let parsed = danmaku_core::live::parse_room_play_info(&response)?;
         Ok(StreamInfo {
-            current_qn,
-            accept_qn,
-            base_url,
-            url_info,
-            stream_url,
+            current_qn: parsed.current_qn,
+            accept_qn: parsed.accept_qn,
+            base_url: parsed.base_url,
+            url_info: parsed
+                .url_info
+                .into_iter()
+                .map(|info| UrlInfo {
+                    host: info.host,
+                    extra: info.extra,
+                })
+                .collect(),
+            stream_url: parsed.stream_url,
             proxy_url: String::new(), // 由 IPC 命令填充
         })
+    }
+
+    /// 获取直播间关键帧快照（B 站每 5 分钟更新一次的静帧）。
+    ///
+    /// 与 [`Self::get_room_info_ex`] 命中同一个接口，但只保留抓帧回退需要的字段，
+    /// 避免为了拿一张图再补取主播信息。
+    pub async fn get_room_keyframe(
+        &self,
+        room_id: u64,
+    ) -> Result<danmaku_core::live::RoomKeyframeInfo, String> {
+        let response = self
+            .get_json(
+                "https://api.live.bilibili.com/room/v1/Room/get_info",
+                Some(BTreeMap::from([("room_id".to_string(), room_id.to_string())])),
+            )
+            .await?;
+
+        ensure_success(&response)?;
+        danmaku_core::live::parse_room_keyframe(&response)
     }
 
     /// 获取开播时间戳（Unix 秒），未开播返回 None
@@ -1936,12 +1907,5 @@ fn parse_emoticon(value: &Value) -> Result<Emoticon, String> {
             .and_then(Value::as_str)
             .map(ToString::to_string),
         emoticon_options: value.get("emoticon_options").cloned(),
-    })
-}
-
-fn parse_url_info(value: &Value) -> Option<UrlInfo> {
-    Some(UrlInfo {
-        host: value.get("host").and_then(Value::as_str)?.to_string(),
-        extra: value.get("extra").and_then(Value::as_str)?.to_string(),
     })
 }

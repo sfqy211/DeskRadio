@@ -3,15 +3,31 @@
 //! 规格与实现放在一起，避免"文档写了一套、代码里是另一套"。
 //! 分发走 [`dispatch_tool`]，由 [`crate::ai::dispatch`] 在权限闸门之后调用。
 
-use crate::ai::spec::{Risk, ToolError, ToolSpec};
+use crate::ai::spec::{Risk, ToolError, ToolOutput, ToolSpec};
 use crate::ai::tools;
 use crate::AppState;
 use serde_json::json;
 
 /// 全部工具的执行入口。
 ///
-/// 传入已通过权限检查的调用；返回业务结果或结构化错误。
+/// 传入已通过权限检查的调用；返回业务结果（可带图片）或结构化错误。
 pub async fn dispatch_tool(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    name: &str,
+    args: &serde_json::Value,
+) -> Result<ToolOutput, ToolError> {
+    // 带图片附件的工具单独走，避免把 70 多个纯 JSON 工具的返回值全改一遍。
+    if name == "live_get_frame" {
+        return tools::live::get_frame(app, state, args).await;
+    }
+
+    let data = dispatch_plain(app, state, name, args).await?;
+    Ok(ToolOutput::data(data))
+}
+
+/// 纯 JSON 工具的执行分派。
+async fn dispatch_plain(
     app: &tauri::AppHandle,
     state: &AppState,
     name: &str,
@@ -178,6 +194,25 @@ pub fn all_specs() -> Vec<ToolSpec> {
                     "includeEmoticons": { "type": "boolean", "default": false, "description": "是否返回纯表情消息；默认过滤，开启后它们带 type=emoticon 标识" },
                     "includeTranscript": { "type": "boolean", "default": false, "description": "是否附带最近语音字幕（recentTranscripts）；只在 STT 开启时积累" },
                     "transcriptLimit": { "type": "integer", "minimum": 1, "maximum": 300, "default": 30, "description": "includeTranscript 时返回多少条字幕" }
+                },
+                "additionalProperties": false
+            })),
+        },
+        ToolSpec {
+            name: "live_get_frame",
+            title: "抓取直播画面",
+            description: "抓取直播间「此刻」的一帧画面，作为 JPEG 图片随工具结果返回（MCP image content）。\
+用来判断主播在播什么：游戏画面、PPT、影视、摄像头场景等。建议和 live_get_context、live_query_transcript 一起用：弹幕说明观众反应，字幕说明主播说了什么，画面说明正在展示什么。\
+不传 roomId 时抓当前已进入的直播间；传 roomId 可抓任意正在直播的房间，不切换当前直播间。\
+实时抓帧需要本机窗口在线，通常延迟 1–3 秒；失败时会自动回退到 B 站每 5 分钟更新的关键帧快照（source=keyframe，可能落后至多 5 分钟）。\
+只在确实需要看画面时调用：一次实时抓帧会临时拉取一路视频流，约几秒、数 MB 流量。",
+            risk: Risk::Read,
+            input_schema: schema(json!({
+                "type": "object",
+                "properties": {
+                    "roomId": { "type": "integer", "minimum": 1, "description": "任意正在直播的房间号；省略则用当前直播间" },
+                    "maxWidth": { "type": "integer", "minimum": 320, "maximum": 1920, "default": 1280, "description": "输出画面最长边（像素）；越大越清晰、上下文开销越高" },
+                    "fallbackToKeyframe": { "type": "boolean", "default": true, "description": "实时抓帧失败时是否回退到 5 分钟更新的关键帧快照" }
                 },
                 "additionalProperties": false
             })),
@@ -1119,9 +1154,10 @@ pub const DOMAINS: &[DomainSpec] = &[
     DomainSpec {
         name: "live",
         title: "直播间",
-        description: "直播间上下文与长会话。action: get_context（房间全貌，首选）、query_danmaku（当前房间检索；带 roomId 做短采样）、query_transcript（当前房间语音字幕检索）、get_stats、stt_status / stt_start / stt_stop（语音字幕）、audio_play / audio_stop（弹幕窗音频）、watch_start / watch_collect / watch_digest / watch_status / watch_stop / watch_list / watch_senders（后台长会话；collect 默认合并重复且不带发送者，按需用 watch_senders 查）。",
+        description: "直播间上下文与长会话。action: get_context（房间全貌，首选）、get_frame（抓当前画面，返回 JPEG）、query_danmaku（当前房间检索；带 roomId 做短采样）、query_transcript（当前房间语音字幕检索）、get_stats、stt_status / stt_start / stt_stop（语音字幕）、audio_play / audio_stop（弹幕窗音频）、watch_start / watch_collect / watch_digest / watch_status / watch_stop / watch_list / watch_senders（后台长会话；collect 默认合并重复且不带发送者，按需用 watch_senders 查）。",
         actions: &[
             ("get_context", "live_get_context"),
+            ("get_frame", "live_get_frame"),
             ("query_danmaku", "live_query_danmaku"),
             ("query_transcript", "live_query_transcript"),
             ("get_stats", "live_get_stats"),

@@ -17,7 +17,7 @@ gift-send = []
 tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
-danmaku-core = { git = "https://github.com/sfqy211/DeskRadio-Core.git", rev = "7d98e62fe59205efc81ac0429529cd47dac980e5" }
+danmaku-core = { git = "https://github.com/sfqy211/DeskRadio-Core.git", rev = "a29e4176026c4ed7b667302aee398fecf405d8c0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 prost = "0.14"

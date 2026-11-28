@@ -91,6 +91,44 @@ pub async fn ai_memory_delete(
     crate::ai::memory::delete(connection, &scope, room_id.unwrap_or(0))
 }
 
+/// 前端回传实时抓帧结果（隐藏 video 解码出的 JPEG）。
+///
+/// 校验失败也会以错误结果唤醒工具层，避免等待方只能等到超时。
+#[tauri::command]
+pub async fn ai_submit_live_frame(
+    state: State<'_, AppState>,
+    request_id: String,
+    image_base64: String,
+    width: u32,
+    height: u32,
+) -> Result<bool, String> {
+    let outcome = crate::ai::frame::validate_captured_frame(&image_base64, width, height);
+    let mut registry = state
+        .ai_frame_requests
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    Ok(registry.resolve(&request_id, outcome))
+}
+
+/// 前端抓帧失败（mpegts 错误/超时/窗口不可用），唤醒工具层走关键帧回退。
+#[tauri::command]
+pub async fn ai_live_frame_failed(
+    state: State<'_, AppState>,
+    request_id: String,
+    error: String,
+) -> Result<bool, String> {
+    let message = if error.trim().is_empty() {
+        "前端抓帧失败（未提供原因）".to_string()
+    } else {
+        error.chars().take(500).collect()
+    };
+    let mut registry = state
+        .ai_frame_requests
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    Ok(registry.resolve(&request_id, Err(message)))
+}
+
 /// 用户对确认请求的应答
 #[tauri::command]
 pub async fn ai_confirm_response(

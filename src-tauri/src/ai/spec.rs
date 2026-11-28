@@ -39,6 +39,42 @@ impl Risk {
     }
 }
 
+/// 附加在工具结果里的图片（MCP `image` content）。
+///
+/// 不参与 `ToolResult` 的 JSON 序列化：图片走 MCP `content[]`，`structuredContent`
+/// 只保留尺寸/来源等元数据，避免同一份 base64 在上下文里出现两次。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolImage {
+    pub mime_type: String,
+    /// 纯 base64，不带 data URL 前缀
+    pub data: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+/// 工具执行结果：业务 JSON + 可选的图片附件。
+#[derive(Debug, Clone)]
+pub struct ToolOutput {
+    pub data: serde_json::Value,
+    pub image: Option<ToolImage>,
+}
+
+impl ToolOutput {
+    pub fn data(data: serde_json::Value) -> Self {
+        Self { data, image: None }
+    }
+
+    pub fn with_image(data: serde_json::Value, image: ToolImage) -> Self {
+        Self {
+            data,
+            image: Some(image),
+        }
+    }
+}
+
 /// 单个工具的完整规格：MCP 的 tools/list 直接序列化它。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,6 +191,9 @@ pub struct ToolResult {
     pub truncated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<serde_json::Value>,
+    /// 图片附件：仅用于 MCP content，不进入 structuredContent / 文本日志
+    #[serde(skip_serializing)]
+    pub image: Option<ToolImage>,
 }
 
 impl ToolResult {
@@ -165,6 +204,7 @@ impl ToolResult {
             error: None,
             truncated: None,
             cursor: None,
+            image: None,
         }
     }
 
@@ -175,7 +215,14 @@ impl ToolResult {
             error: Some(error),
             truncated: None,
             cursor: None,
+            image: None,
         }
+    }
+
+    /// 附加一张图片（MCP image content）。
+    pub fn with_image(mut self, image: ToolImage) -> Self {
+        self.image = Some(image);
+        self
     }
 
     /// 给 MCP `content[].text` 用的紧凑 JSON（不 pretty，省 token）
