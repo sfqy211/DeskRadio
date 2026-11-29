@@ -16,7 +16,7 @@
 - Frontend verification: `npm run typecheck`.
 - Rust verification: `cargo check` from `src-tauri/`.
 - Build release: `npm run build` (gift build: `npm run build:gift`).
-- Release page and docs: the old `website/` page was removed. The release page and documentation live in `LiveLoom-Docs` (`https://sfqy211.github.io/LiveLoom-Docs/deskradio/`); the sibling `LiveLoom` repo is the new LiveLoom Web project placeholder. For public documentation changes, run `npm --prefix ../LiveLoom-Docs run build` (Docusaurus).
+- Release page and docs: the old `website/` page was removed. The release page and documentation live in `LiveLoom-Docs` (`https://sfqy211.github.io/LiveLoom-Docs/deskradio/`); the sibling `LiveLoom-Web` repo is the new LiveLoom Web（万象台）project placeholder. For public documentation changes, run `npm --prefix ../LiveLoom-Docs run build` (Docusaurus).
 - After changing `src-tauri/icons/`: `touch src-tauri/build.rs` before rebuilding (cargo fingerprints don't watch icon files, so the embedded icon stays stale), then `ie4uinit.exe -show` to flush the Windows taskbar icon cache.
 - Version bump: `.\scripts\bump-version.ps1 <version>`; the script updates `package.json`, `src-tauri/Cargo.toml`, `tauri.conf.json` and the legacy `docs/` landing copy. The deployed docs/release page is `LiveLoom-Docs` and links to GitHub Releases.
 - No lite build variant — STT is always compiled in, toggled at runtime via settings. There is no built-in LLM: `src/pages/AIPage.tsx` is the MCP management page (service status/token, 三档权限). AI capability lives in external MCP clients, not in this app.
@@ -26,7 +26,6 @@
 ## Required verification after code changes
 - Default expectation: run `npm run typecheck` and `cargo check`.
 - If you touched STT code, verify it still compiles.
-- If you touched the new release site, run `npm run check` and `npm run build` in the sibling `LiveLoom` repo.
 - Shared core: run `cargo test --manifest-path ../DanmakuKit/Cargo.toml --workspace --locked` for protocol/Rust changes and `npm test` in `../DanmakuKit` for shared UI changes.
 - Window interaction regression: `npm run dev:renderer`, then `./tests/test-video-window.ps1` (needs `agent-browser`); details and coverage are in `tests/README.md`.
 
@@ -48,7 +47,7 @@
 - `src-tauri/` is the Tauri/Rust app. `tauri.conf.json` starts the renderer with `beforeDevCommand: npm run dev:renderer` and builds it with `beforeBuildCommand: npm run build:renderer`.
 - Path alias `@/*` points to `src/*`.
 - 本地参考项目在 `D:\AHEU\code\reference`（bilibili-API-collect 协议文档、live-moyu 悬浮输入框/紧凑窗、JLiverTool 协议解析/SEND_GIFT_V2、BilibiliApis 送礼接口等）；遇到协议或接口问题先查本地参考项目，再联网搜索。
-- There is no `website/` directory in this repo. The release page and docs are in `LiveLoom-Docs`; the sibling `LiveLoom` repo is the new LiveLoom Web project placeholder.
+- There is no `website/` directory in this repo. The release page and docs are in `LiveLoom-Docs`; the sibling `LiveLoom-Web` repo is the new LiveLoom Web（万象台）project placeholder.
 - `../LiveLoom-Docs/docs/deskradio/` contains the active Docusaurus documentation. The docs site also reserves LiveLoom Web, Recorder and DanmakuKit sections.
 - `docs/` is the legacy Docusaurus site, kept for reference only; it is no longer deployed. `docs/design/` holds per-feature design records.
 

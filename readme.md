@@ -70,7 +70,7 @@ DeskRadio 的发布页、下载入口与文档都在 LiveLoom Docs：
 
 <https://sfqy211.github.io/LiveLoom-Docs/deskradio/>
 
-文档源码：<https://github.com/sfqy211/LiveLoom-Docs>。LiveLoom Web 新项目仓库目前为空，见 <https://github.com/sfqy211/LiveLoom>。旧 `docs/` Docusaurus 站保留作参考。
+文档源码：<https://github.com/sfqy211/LiveLoom-Docs>。LiveLoom Web 新项目仓库目前为空，见 <https://github.com/sfqy211/LiveLoom-Web>。旧 `docs/` Docusaurus 站保留作参考。
 
 ## 许可
 
