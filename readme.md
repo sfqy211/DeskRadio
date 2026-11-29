@@ -2,7 +2,7 @@
 
 DeskRadio（工位电台，原 BiliDanmu）是一款 B 站直播弹幕与听视频桌面客户端。把直播间收进一个常驻小窗，也可以只听声音、看实时字幕，或者把视频当播客听。支持 Windows / macOS / Linux。
 
-[发布页](https://sfqy211.github.io/LiveLoom/deskradio/) · [下载](https://github.com/sfqy211/DeskRadio/releases) · [文档站](https://sfqy211.github.io/LiveLoom-Docs/deskradio/) · [使用指南](https://sfqy211.github.io/LiveLoom-Docs/deskradio/guide/quick-start/)
+[发布页](https://sfqy211.github.io/LiveLoom/deskradio/) · [下载](https://github.com/sfqy211/DeskRadio/releases) · [文档站](https://sfqy211.github.io/LiveLoom/docs/deskradio/) · [使用指南](https://sfqy211.github.io/LiveLoom/docs/deskradio/guide/quick-start/)
 
 ## 简介
 
@@ -18,7 +18,7 @@ DeskRadio（工位电台，原 BiliDanmu）是一款 B 站直播弹幕与听视�
 - **AI 接入（MCP）**：内置本地 MCP 服务，AI 客户端可读取直播上下文、弹幕、视频字幕与评论，抓取直播间当前画面，并在三档权限约束下执行发送、整理稍后再看等操作。
 - **外观**：浅色 / 深色 / 跟随系统，多套主题预设与自定义强调色，全局快捷键与界面缩放。
 
-功能的完整说明见[功能介绍](https://sfqy211.github.io/LiveLoom-Docs/deskradio/guide/features/)。
+功能的完整说明见[功能介绍](https://sfqy211.github.io/LiveLoom/docs/deskradio/guide/features/)。
 
 ## 下载
 
@@ -30,15 +30,15 @@ DeskRadio（工位电台，原 BiliDanmu）是一款 B 站直播弹幕与听视�
 | macOS Universal | `.dmg` | Intel / Apple Silicon；未签名，首次需右键「打开」 |
 | Linux x64 | `.AppImage` | 需要 webkit2gtk 4.1 |
 
-首次安装与登录步骤见[快速开始](https://sfqy211.github.io/LiveLoom-Docs/deskradio/guide/quick-start/)。
+首次安装与登录步骤见[快速开始](https://sfqy211.github.io/LiveLoom/docs/deskradio/guide/quick-start/)。
 
 ## 文档
 
-文档站：<https://sfqy211.github.io/LiveLoom-Docs/deskradio/>
+文档站：<https://sfqy211.github.io/LiveLoom/docs/deskradio/>
 
-- [使用指南](https://sfqy211.github.io/LiveLoom-Docs/deskradio/guide/quick-start/)：安装、账号、直播间、弹幕窗、听视频、语音转字幕、AI 接入
-- [技术架构](https://sfqy211.github.io/LiveLoom-Docs/deskradio/architecture/overview/)：前后端结构、数据流、窗口与协议实现
-- [API 参考](https://sfqy211.github.io/LiveLoom-Docs/deskradio/api/ipc/)：IPC 命令、事件列表、MCP 工具
+- [使用指南](https://sfqy211.github.io/LiveLoom/docs/deskradio/guide/quick-start/)：安装、账号、直播间、弹幕窗、听视频、语音转字幕、AI 接入
+- [技术架构](https://sfqy211.github.io/LiveLoom/docs/deskradio/architecture/overview/)：前后端结构、数据流、窗口与协议实现
+- [API 参考](https://sfqy211.github.io/LiveLoom/docs/deskradio/api/ipc/)：IPC 命令、事件列表、MCP 工具
 - 本地开发约定：`AGENTS.md`；测试手册：`tests/README.md`
 
 ## 开发
@@ -70,7 +70,7 @@ DeskRadio 的发布页与下载入口已迁移到 LiveLoom：
 
 <https://sfqy211.github.io/LiveLoom/deskradio/>
 
-新的生态首页、产品页与下载入口在独立的 [LiveLoom](https://github.com/sfqy211/LiveLoom) 仓库维护。公开文档在 [LiveLoom-Docs](https://github.com/sfqy211/LiveLoom-Docs) 中维护，作为 LiveLoom 生态的统一文档站。旧 `docs/` Docusaurus 站保留作参考。
+新的生态首页、产品页与下载入口在独立的 [LiveLoom](https://github.com/sfqy211/LiveLoom) 仓库维护。公开文档在 [LiveLoom/docs-site](https://github.com/sfqy211/LiveLoom/tree/main/docs-site) 中维护，发布为同一站点的 <https://sfqy211.github.io/LiveLoom/docs/>。旧 `docs/` Docusaurus 站保留作参考。
 
 ## 许可
 
