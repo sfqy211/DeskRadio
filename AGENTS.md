@@ -16,7 +16,7 @@
 - Frontend verification: `npm run typecheck`.
 - Rust verification: `cargo check` from `src-tauri/`.
 - Build release: `npm run build` (gift build: `npm run build:gift`).
-- Website: the old Astro landing page was removed; `website/` is now a static redirect to `https://sfqy211.github.io/LiveLoom/deskradio/`. The new ecosystem site lives in the sibling `LiveLoom` repo. For public documentation changes, run `npm run build` in the sibling `LiveLoom-Docs` project (Docusaurus).
+- Release page: the old `website/` page and its Pages deployment were removed. The new ecosystem site lives in the sibling `LiveLoom` repo (`https://sfqy211.github.io/LiveLoom/deskradio/`). For public documentation changes, run `npm run build` in the sibling `LiveLoom-Docs` project (Docusaurus).
 - After changing `src-tauri/icons/`: `touch src-tauri/build.rs` before rebuilding (cargo fingerprints don't watch icon files, so the embedded icon stays stale), then `ie4uinit.exe -show` to flush the Windows taskbar icon cache.
 - Version bump: `.\scripts\bump-version.ps1 <version>`; the script updates `package.json`, `src-tauri/Cargo.toml`, `tauri.conf.json` and the legacy `docs/` landing copy. The deployed site is `LiveLoom` and links to GitHub Releases.
 - No lite build variant — STT is always compiled in, toggled at runtime via settings. There is no built-in LLM: `src/pages/AIPage.tsx` is the MCP management page (service status/token, 三档权限). AI capability lives in external MCP clients, not in this app.
@@ -26,7 +26,7 @@
 ## Required verification after code changes
 - Default expectation: run `npm run typecheck` and `cargo check`.
 - If you touched STT code, verify it still compiles.
-- If you touched `website/`, it is only a static redirect page; no Astro build is needed. If you touched the new site, run `npm run check` and `npm run build` in the sibling `LiveLoom` repo.
+- If you touched the new release site, run `npm run check` and `npm run build` in the sibling `LiveLoom` repo.
 - Shared core: run `cargo test --manifest-path ../DanmakuKit/Cargo.toml --workspace --locked` for protocol/Rust changes and `npm test` in `../DanmakuKit` for shared UI changes.
 - Window interaction regression: `npm run dev:renderer`, then `./tests/test-video-window.ps1` (needs `agent-browser`); details and coverage are in `tests/README.md`.
 
@@ -40,7 +40,7 @@
 - `.github/workflows/publish-tauri.yml`: pushing to `main` with a change to `src-tauri/tauri.conf.json` publishes a GitHub release tagged `app-v<version>` (skipped if the tag already exists). Treat version bumps as release triggers. Matrix: Windows x64, macOS universal, Linux x64 (Ubuntu 22.04).
 - Release changelog is parsed from conventional commit subjects (`feat:` / `fix:` / `refactor:`); anything else lands in "其他".
 - CI gates on `npm run typecheck` and `cargo check` (in `src-tauri/`) before building, and deletes `src-tauri/target/sherpa-onnx-prebuilt` first (rust-cache leaves empty dirs that defeat sherpa-onnx-sys's "download if dir exists" check).
-- `.github/workflows/deploy-docs.yml`: pushing to `main` with changes under `website/**` uploads the static redirect page to GitHub Pages at `/DeskRadio/`. Public documentation is deployed separately by `LiveLoom-Docs`; the new ecosystem site is deployed by `LiveLoom`. The old `docs/` Docusaurus site is legacy and no longer deployed.
+- Public documentation is deployed by `LiveLoom-Docs`; the new ecosystem site and release page are deployed by `LiveLoom`. The old `docs/` Docusaurus site is legacy and no longer deployed; `website/` no longer exists.
 
 ## Repo shape
 - 产品显示名是 **DeskRadio**，中文名「工位电台」只出现在首页、发布页、文档和关于页等介绍性文案里。GitHub 仓库名和本地目录是 `DeskRadio`；共享核心仓库名和本地目录是 `DanmakuKit`（npm 包 `@danmaku-kit/ui` 与 Rust crate `danmaku-kit`）。`bilidanmu.db`、`BILIDANMU_MOCK`、`bilidanmu-theme` 存储键和 AppData 目录（由 identifier `com.sfqy.bilidanmu` 决定）保留旧标识——改这些会丢用户数据。
@@ -48,7 +48,7 @@
 - `src-tauri/` is the Tauri/Rust app. `tauri.conf.json` starts the renderer with `beforeDevCommand: npm run dev:renderer` and builds it with `beforeBuildCommand: npm run build:renderer`.
 - Path alias `@/*` points to `src/*`.
 - 本地参考项目在 `D:\AHEU\code\reference`（bilibili-API-collect 协议文档、live-moyu 悬浮输入框/紧凑窗、JLiverTool 协议解析/SEND_GIFT_V2、BilibiliApis 送礼接口等）；遇到协议或接口问题先查本地参考项目，再联网搜索。
-- `website/` is a static redirect page to `https://sfqy211.github.io/LiveLoom/deskradio/`; the old Astro/AstroWind landing page was removed. The new ecosystem site is in the sibling `LiveLoom` repo (Astro, `src/pages/`), and the docs are in `LiveLoom-Docs`.
+- There is no `website/` directory in this repo. The release page and product pages are in the sibling `LiveLoom` repo; docs are in `LiveLoom-Docs`.
 - `../LiveLoom-Docs/docs/deskradio/` contains the active Docusaurus documentation. The docs site also reserves LiveLoom, Recorder and DanmakuKit sections.
 - `docs/` is the legacy Docusaurus site, kept for reference only; it is no longer deployed. `docs/design/` holds per-feature design records.
 

@@ -2,7 +2,7 @@
 
 DeskRadio（工位电台，原 BiliDanmu）是一款 B 站直播弹幕与听视频桌面客户端。把直播间收进一个常驻小窗，也可以只听声音、看实时字幕，或者把视频当播客听。支持 Windows / macOS / Linux。
 
-[下载](https://sfqy211.github.io/LiveLoom/deskradio/) · [文档站](https://sfqy211.github.io/LiveLoom-Docs/deskradio/) · [发布页](https://github.com/sfqy211/DeskRadio/releases) · [使用指南](https://sfqy211.github.io/LiveLoom-Docs/deskradio/guide/quick-start/)
+[发布页](https://sfqy211.github.io/LiveLoom/deskradio/) · [下载](https://github.com/sfqy211/DeskRadio/releases) · [文档站](https://sfqy211.github.io/LiveLoom-Docs/deskradio/) · [使用指南](https://sfqy211.github.io/LiveLoom-Docs/deskradio/guide/quick-start/)
 
 ## 简介
 
@@ -64,9 +64,9 @@ npm run typecheck    # 前端类型检查
 
 Rust 侧在 `src-tauri/` 下运行 `cargo check`。更多命令与提交前验证要求见 `AGENTS.md`。
 
-## 网站与文档
+## 发布页与文档
 
-旧的 Astro 发布页已移除，`website/` 只保留一个静态跳转页，把 `https://sfqy211.github.io/DeskRadio/` 指向新的产品页：
+DeskRadio 的发布页与下载入口已迁移到 LiveLoom：
 
 <https://sfqy211.github.io/LiveLoom/deskradio/>
 
