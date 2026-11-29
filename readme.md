@@ -2,7 +2,7 @@
 
 DeskRadio（工位电台，原 BiliDanmu）是一款 B 站直播弹幕与听视频桌面客户端。把直播间收进一个常驻小窗，也可以只听声音、看实时字幕，或者把视频当播客听。支持 Windows / macOS / Linux。
 
-[下载](https://sfqy211.github.io/DeskRadio/#download) · [文档站](https://sfqy211.github.io/LiveLoom-Docs/deskradio/) · [发布页](https://github.com/sfqy211/DeskRadio/releases) · [使用指南](https://sfqy211.github.io/LiveLoom-Docs/deskradio/guide/quick-start/)
+[下载](https://sfqy211.github.io/LiveLoom/deskradio/) · [文档站](https://sfqy211.github.io/LiveLoom-Docs/deskradio/) · [发布页](https://github.com/sfqy211/DeskRadio/releases) · [使用指南](https://sfqy211.github.io/LiveLoom-Docs/deskradio/guide/quick-start/)
 
 ## 简介
 
@@ -66,17 +66,11 @@ Rust 侧在 `src-tauri/` 下运行 `cargo check`。更多命令与提交前验�
 
 ## 网站与文档
 
-官网发布页源码在 `website/`（Astro + AstroWind），和桌面应用分开构建：
+旧的 Astro 发布页已移除，`website/` 只保留一个静态跳转页，把 `https://sfqy211.github.io/DeskRadio/` 指向新的产品页：
 
-```bash
-cd website
-npm install
-npm run dev        # http://localhost:4321/DeskRadio/
-npm run build      # 静态产物在 website/dist
-npm run check:astro
-```
+<https://sfqy211.github.io/LiveLoom/deskradio/>
 
-公开文档在独立项目 `LiveLoom-Docs` 中维护，作为 LiveLoom 生态的统一文档站。旧 `docs/` Docusaurus 站保留作参考。官网第三方模板许可见 `website/THIRD_PARTY_NOTICES.md`。
+新的生态首页、产品页与下载入口在独立的 [LiveLoom](https://github.com/sfqy211/LiveLoom) 仓库维护。公开文档在 [LiveLoom-Docs](https://github.com/sfqy211/LiveLoom-Docs) 中维护，作为 LiveLoom 生态的统一文档站。旧 `docs/` Docusaurus 站保留作参考。
 
 ## 许可
 

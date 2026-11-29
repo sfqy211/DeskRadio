@@ -6,7 +6,6 @@ on:
     paths:
       - "src/**"
       - "src-tauri/**"
-      - "website/**"
       - "package.json"
       - "package-lock.json"
       - "tsconfig.json"
@@ -17,7 +16,6 @@ on:
     paths:
       - "src/**"
       - "src-tauri/**"
-      - "website/**"
       - "package.json"
       - "package-lock.json"
       - "tsconfig.json"
@@ -121,32 +119,3 @@ jobs:
       - name: Build desktop binary
         working-directory: DeskRadio/src-tauri
         run: cargo build --locked
-
-  website:
-    name: Website build
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: website
-    steps:
-      - name: Checkout client
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: website/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Rebuild esbuild
-        run: npm rebuild esbuild
-
-      - name: Build website
-        run: npm run build
-
-      - name: Typecheck website
-        run: npm run check:astro

@@ -1,6 +1,7 @@
 name: Deploy Site
 
-# 发布官网到 GitHub Pages，并保留指向独立文档站的旧路径。
+# 旧发布页已迁移到 LiveLoom；这里只把 website/ 的静态跳转页发布到
+# https://sfqy211.github.io/DeskRadio/，保留旧链接可达。
 
 on:
   push:
@@ -15,7 +16,6 @@ permissions:
   pages: write
   id-token: write
 
-# 同一时间只保留一次部署，新推送取消进行中的旧构建
 concurrency:
   group: pages
   cancel-in-progress: true
@@ -23,34 +23,14 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: website
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: website/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      # npm 11 的 allow-scripts 可能跳过 esbuild 的 postinstall；
-      # 显式重建，避免 Vite 构建时找不到二进制。
-      - name: Rebuild esbuild
-        run: npm rebuild esbuild
-
-      - name: Build
-        run: npm run build
 
       - uses: actions/configure-pages@v6
 
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: website/dist
+          path: website
 
   deploy:
     runs-on: ubuntu-latest
