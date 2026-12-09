@@ -59,11 +59,14 @@ pub(crate) fn user_requested_window(app: &AppHandle) -> bool {
     app.state::<WindowActions>().requested.load(Ordering::Acquire)
 }
 
-/// 执行完整的退出清理流程：停止自动任务、断开连接、销毁窗口、退出进程。
+/// 立即收起界面，再停止自动任务、断开连接、销毁窗口并退出进程。
 /// 托盘"退出"菜单项与前端 quit_app 命令共用此函数。
 pub fn quit_app(app: &AppHandle) {
     if app.state::<WindowActions>().quitting.swap(true, Ordering::AcqRel) {
         return;
+    }
+    for window in app.webview_windows().values() {
+        let _ = window.hide();
     }
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -87,8 +90,7 @@ pub fn quit_app(app: &AppHandle) {
                 client.disconnect().await;
             }
         }
-        // 退出前把弹幕窗口当前正常尺寸落盘（Resized 防抖可能尚未写库）
-        crate::window_state::save_now(&app_clone, crate::commands::room::DANMAKU_WINDOW_LABEL);
+        crate::window_state::save_before_app_exit(&app_clone);
         for (_, window) in app_clone.webview_windows() {
             let _ = window.destroy();
         }

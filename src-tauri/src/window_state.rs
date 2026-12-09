@@ -14,7 +14,7 @@
 //!
 //! 保存时机：全局 on_window_event 的 Resized/Moved 事件，防抖后取停稳几何；
 //! 吸附各态（细条/展开预览）的几何不是用户摆放结果，改存 DockState 记录的吸附前几何；
-//! 窗口销毁路径（exit_room / 关闭视频弹幕窗 / 托盘退出）在 destroy 前同步 flush。
+//! 窗口销毁前补存防抖期间的变动，程序退出时限制数据库等待时间。
 //! 越界尺寸（瞬态占位/销毁瞬间的异常几何）不落盘；尺寸恢复时整对校验，
 //! 仅输入框模式下额外做一次「拖出屏幕就夹回来」的兜底（见 schedule_clamp_into_work_area）。
 //! 任一维越界整组弃用，杜绝「宽回退默认、高保留脏值」的细长条。
@@ -23,6 +23,7 @@ use crate::{
     commands::{room::DANMAKU_WINDOW_LABEL, video_window},
     selections_store, window_dock, AppState,
 };
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -56,6 +57,7 @@ pub const VIDEO_DEFAULT_H: f64 = 680.0;
 const GEOMETRY_KEY: &str = "danmaku_window_geometry";
 /// Resized/Moved 事件防抖：拖拽/DPI 切换/吸附动画期间事件密集，只认停稳后的最后一次
 const DEBOUNCE_MS: u64 = 300;
+const EXIT_GEOMETRY_BUSY_TIMEOUT: Duration = Duration::from_millis(100);
 
 /// 参与几何持久化的弹幕小窗；未知窗口不落盘
 fn geometry_key(label: &str) -> Option<&'static str> {
@@ -76,7 +78,7 @@ pub fn input_only_active(state: &AppState, label: &str) -> bool {
     label == DANMAKU_WINDOW_LABEL && state.danmaku_input_only.load(Ordering::Relaxed)
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct SavedGeometry {
     /// 物理像素全局坐标
     #[serde(default)]
@@ -127,15 +129,25 @@ pub fn on_geometry_changed(app: &AppHandle, label: &str) {
             seqs.get(&label).copied().unwrap_or(0)
         };
         if latest == seq {
-            save_normal_geometry(&app, &label);
+            save_now(&app, &label);
         }
     });
 }
 
-/// 同步落盘当前正常几何。窗口销毁路径（exit_room / 关闭视频弹幕窗 / 托盘退出）在 destroy 前调用，
+/// 同步落盘当前正常几何。退出房间或关闭视频弹幕窗时，在 destroy 前调用，
 /// 兜底「调整后 300ms 内就退出」导致防抖任务来不及写库的情况。
 pub fn save_now(app: &AppHandle, label: &str) {
-    save_normal_geometry(app, label);
+    save_normal_geometry(app, label, false);
+}
+
+/// 退出时只补存当前弹幕窗。若其它任务占用数据库，保留上次已保存的几何。
+pub fn save_before_app_exit(app: &AppHandle) {
+    let label = if app.get_webview_window(DANMAKU_WINDOW_LABEL).is_some() {
+        DANMAKU_WINDOW_LABEL
+    } else {
+        video_window::LABEL
+    };
+    save_normal_geometry(app, label, true);
 }
 
 /// 读取保存的几何。尺寸整对校验：任一维越界即整组弃用（回退默认尺寸），
@@ -203,7 +215,7 @@ fn size_in_constraints(width: f64, height: f64) -> bool {
 /// 保存弹幕小窗几何：按窗口的当前模式分流——完整模式存位置+宽高，
 /// 仅输入框存位置+紧凑宽（读-改-写保留另一模式的尺寸字段）。
 /// 吸附态的几何不是用户摆放结果，仍由 window_dock::normal_geometry 提供吸附前值。
-fn save_normal_geometry(app: &AppHandle, label: &str) {
+fn save_normal_geometry(app: &AppHandle, label: &str, exiting: bool) {
     let Some(key) = geometry_key(label) else {
         return;
     };
@@ -227,49 +239,79 @@ fn save_normal_geometry(app: &AppHandle, label: &str) {
     let width = (physical.width as f64 / scale).round();
     let height = (physical.height as f64 / scale).round();
 
-    let state = app.state::<AppState>();
-    // 读旧记录，保留另一模式的尺寸字段
-    let mut saved = selections_store::load_values(state.inner(), &[key.to_string()])
-        .ok()
-        .and_then(|values| values.get(key).cloned())
-        .and_then(|value| serde_json::from_value::<SavedGeometry>(value).ok())
-        .unwrap_or(SavedGeometry {
+    let valid_size = if input_only {
+        (INPUT_ONLY_MIN_W..=INPUT_ONLY_MAX_W).contains(&width)
+    } else {
+        size_in_constraints(width, height)
+    };
+    if !valid_size {
+        return;
+    }
+
+    let save = |connection: &Connection| {
+        // 锁内读改写，保留另一模式的尺寸，避免防抖和退出时相互覆盖。
+        let previous: Option<String> = connection
+            .query_row("SELECT value FROM app_metadata WHERE key = ?1", [key], |row| row.get(0))
+            .optional()
+            .map_err(|error| error.to_string())?;
+        let previous = previous.and_then(|value| serde_json::from_str::<SavedGeometry>(&value).ok());
+        let mut saved = previous.unwrap_or(SavedGeometry {
             position: None,
             width: None,
             height: None,
             input_only: false,
             input_only_width: None,
         });
-
-    if input_only {
-        // 紧凑模式：只更新位置与紧凑宽（高度锁定无需存）
-        if !(INPUT_ONLY_MIN_W..=INPUT_ONLY_MAX_W).contains(&width) {
-            return;
-        }
         saved.position = Some((pos.x, pos.y));
-        saved.input_only_width = Some(width);
-        saved.input_only = true;
-    } else {
-        // 约束外的尺寸视为异常几何，不落盘污染下次恢复
-        if !size_in_constraints(width, height) {
-            return;
+        saved.input_only = input_only;
+        if input_only {
+            saved.input_only_width = Some(width);
+        } else {
+            saved.width = Some(width);
+            saved.height = Some(height);
         }
-        saved.position = Some((pos.x, pos.y));
-        saved.width = Some(width);
-        saved.height = Some(height);
-        saved.input_only = false;
-    }
-
-    let mut entries = serde_json::Map::new();
-    entries.insert(
-        key.to_string(),
-        serde_json::to_value(saved).unwrap_or_default(),
-    );
-    if let Err(e) = selections_store::save_values(state.inner(), &entries) {
-        log::warn!("保存弹幕小窗几何失败: {e}");
+        if previous == Some(saved) {
+            return Ok(None);
+        }
+        let value = serde_json::to_string(&saved).map_err(|error| error.to_string())?;
+        connection
+            .execute(
+                "INSERT INTO app_metadata (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(Some(saved))
+    };
+    let result = if exiting {
+        try_save_on_exit(state.inner(), save)
     } else {
-        log::info!("弹幕小窗几何已落盘 [{label}]: {saved:?}");
+        crate::db::with_connection(state.inner(), save)
+    };
+    match result {
+        Ok(Some(saved)) => log::info!("弹幕小窗几何已落盘 [{label}]: {saved:?}"),
+        Ok(None) => {}
+        Err(error) => log::warn!("保存弹幕小窗几何失败 [{label}]: {error}"),
     }
+}
+
+fn try_save_on_exit(
+    state: &AppState,
+    save: impl FnOnce(&Connection) -> Result<Option<SavedGeometry>, String>,
+) -> Result<Option<SavedGeometry>, String> {
+    let guard = state.db.try_lock().map_err(|_| "退出时 SQLite 连接不可用")?;
+    let connection = guard.as_ref().ok_or("SQLite 数据库尚未初始化")?;
+    let previous_timeout = connection
+        .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    connection
+        .busy_timeout(EXIT_GEOMETRY_BUSY_TIMEOUT)
+        .map_err(|error| error.to_string())?;
+    let result = save(connection);
+    connection
+        .busy_timeout(Duration::from_millis(previous_timeout))
+        .map_err(|error| error.to_string())?;
+    result
 }
 
 /// 找矩形中心所在的显示器；找不到对应显示器时退回当前/主显示器。
