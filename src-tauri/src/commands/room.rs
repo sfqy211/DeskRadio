@@ -13,6 +13,14 @@ use tauri::{Emitter, Manager, State, WebviewUrl};
 /// 仅在窗口内原地切换路由。
 pub const DANMAKU_WINDOW_LABEL: &str = "danmaku";
 
+/// 同一弹幕窗内切房或隐藏时沿用打开时的返回目标。
+#[derive(Clone, Copy, Default)]
+pub(crate) enum DanmakuExitTarget {
+    #[default]
+    Main,
+    Tray,
+}
+
 #[tauri::command]
 pub async fn search_room(
     query: String,
@@ -676,8 +684,7 @@ pub async fn open_danmaku_window(
     room_id: u64,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    // Hold this guard for the whole open/show sequence so danmaku windows stay mutually exclusive.
-    let _danmaku_window_guard = state.danmaku_window_lock.lock().await;
+    let mut exit_target = state.danmaku_exit_target.lock().await;
 
     apply_room_switch_bookkeeping(&app, room_id, state.inner())?;
 
@@ -694,11 +701,13 @@ pub async fn open_danmaku_window(
         // 隐身态下进入直播间必须显形，否则窗口不可见也不可点
         crate::window_stealth::force_reveal(&app, DANMAKU_WINDOW_LABEL);
         let _ = window.set_focus();
+        *exit_target = DanmakuExitTarget::Main;
         hide_main_window(&app);
         return Ok(());
     }
 
     create_danmaku_window(&app, Some(room_id), state.inner()).await?;
+    *exit_target = DanmakuExitTarget::Main;
     hide_main_window(&app);
     Ok(())
 }
@@ -735,28 +744,42 @@ pub async fn switch_room(
     room_id: u64,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let _danmaku_window_guard = state.danmaku_window_lock.lock().await;
+    switch_room_with_exit_target(&app, room_id, state.inner(), DanmakuExitTarget::Main).await
+}
 
-    let changed = apply_room_switch_bookkeeping(&app, room_id, state.inner())?;
+pub(crate) async fn switch_room_from_tray(app: &tauri::AppHandle, room_id: u64) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    switch_room_with_exit_target(app, room_id, state.inner(), DanmakuExitTarget::Tray).await
+}
+
+async fn switch_room_with_exit_target(
+    app: &tauri::AppHandle,
+    room_id: u64,
+    state: &AppState,
+    new_window_target: DanmakuExitTarget,
+) -> Result<(), String> {
+    let mut exit_target = state.danmaku_exit_target.lock().await;
+
+    let changed = apply_room_switch_bookkeeping(app, room_id, state)?;
 
     // 与 open_danmaku_window 一致：无论窗口是否已存在都让主窗口暂停视频。
     // 不能依赖 room-switched（同房间重复进入时它不触发）
-    notify_main_window(&app, "danmaku-entered", room_id);
+    notify_main_window(app, "danmaku-entered", room_id);
 
     if let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) {
         if changed {
-            let _ = window.set_title(&danmaku_window_title(state.inner(), room_id));
+            let _ = window.set_title(&danmaku_window_title(state, room_id));
         }
         // 从托盘/切换器选房时光标停在别处，隐身态下窗口可能不可见：
         // 显式唤出（窗口本身被隐藏时不处理，保持"隐藏保持隐藏"的语义）
-        crate::window_stealth::force_reveal(&app, DANMAKU_WINDOW_LABEL);
+        crate::window_stealth::force_reveal(app, DANMAKU_WINDOW_LABEL);
         // 可见性与焦点保持不变
         return Ok(());
     }
 
-    // 常驻窗口不存在（当前停留在主窗口）：按进入直播间处理
-    create_danmaku_window(&app, Some(room_id), state.inner()).await?;
-    hide_main_window(&app);
+    create_danmaku_window(app, Some(room_id), state).await?;
+    *exit_target = new_window_target;
+    hide_main_window(app);
     Ok(())
 }
 
@@ -774,7 +797,7 @@ fn notify_main_window(app: &tauri::AppHandle, event: &str, room_id: u64) {
     let _ = app.emit_to("main", event, room_id);
 }
 
-/// 退出直播间时恢复主页面（与 hide_main_window 对应，无条件）
+/// 显示主页面，恢复窗口时沿用原有位置和焦点策略。
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.unminimize();
@@ -791,21 +814,7 @@ pub async fn exit_room(
     room_id: u64,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    // 与 open_danmaku_window/switch_room 互斥，避免开窗/退窗流程交错
-    let _danmaku_window_guard = state.danmaku_window_lock.lock().await;
-    // 静默启动后可直接从托盘进入直播间。销毁唯一的弹幕窗之前先建立主窗。
-    crate::window_shell::ensure_main_window(&app).await?;
-
-    // 销毁前把当前正常尺寸落盘（Resized 防抖可能尚未写库）
-    window_state::save_now(&app, DANMAKU_WINDOW_LABEL);
-
-    // 销毁常驻弹幕窗口
-    if let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) {
-        let _ = window.destroy();
-    }
-
-    // 退出直播间即切换到主页面（弹幕与主页面互斥）
-    show_main_window(&app);
+    close_danmaku_with_exit_target(&app, state.inner()).await?;
     // 告知主窗口已离开直播间：视频保持暂停，由用户经底部播放条手动恢复
     notify_main_window(&app, "room-exited", room_id);
     Ok(())
@@ -818,7 +827,7 @@ pub async fn open_danmaku_home(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let _danmaku_window_guard = state.danmaku_window_lock.lock().await;
+    let mut exit_target = state.danmaku_exit_target.lock().await;
 
     if let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) {
         // 常驻窗口已存在（可能正在某个直播间里）：仅显示，不打断当前内容
@@ -826,30 +835,42 @@ pub async fn open_danmaku_home(
         let _ = window.show();
         crate::window_stealth::force_reveal(&app, DANMAKU_WINDOW_LABEL);
         let _ = window.set_focus();
+        *exit_target = DanmakuExitTarget::Main;
         hide_main_window(&app);
         return Ok(());
     }
 
     create_danmaku_window(&app, None, state.inner()).await?;
+    *exit_target = DanmakuExitTarget::Main;
     hide_main_window(&app);
     Ok(())
 }
 
-/// 从弹幕窗口默认页退出：销毁弹幕窗并显示主页面。
+/// 从弹幕窗口默认页退出：销毁弹幕窗并回到打开前的界面状态。
 /// 与 exit_room 不同：无直播间语义，不动 currentRoomId（下次启动仍可恢复）。
 #[tauri::command]
 pub async fn close_danmaku_window(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let _danmaku_window_guard = state.danmaku_window_lock.lock().await;
-    crate::window_shell::ensure_main_window(&app).await?;
+    close_danmaku_with_exit_target(&app, state.inner()).await
+}
 
-    window_state::save_now(&app, DANMAKU_WINDOW_LABEL);
-    if let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) {
-        let _ = window.destroy();
+async fn close_danmaku_with_exit_target(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
+    // 与开窗和切房共用同一把锁，避免关闭流程读取到其它窗口的返回目标。
+    let exit_target = state.danmaku_exit_target.lock().await;
+    let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) else {
+        return Ok(());
+    };
+    let return_to_main = matches!(*exit_target, DanmakuExitTarget::Main);
+    if return_to_main {
+        crate::window_shell::ensure_main_window(app).await?;
     }
-    show_main_window(&app);
+    window_state::save_now(app, DANMAKU_WINDOW_LABEL);
+    window.destroy().map_err(|error| error.to_string())?;
+    if return_to_main {
+        show_main_window(app);
+    }
     Ok(())
 }
 

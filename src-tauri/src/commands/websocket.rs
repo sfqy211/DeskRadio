@@ -22,5 +22,8 @@ pub async fn disconnect_danmaku_stream(state: State<'_, AppState>) -> Result<(),
     if let Some(client) = ws_client.as_mut() {
         client.disconnect().await;
     }
+    if let Ok(mut context) = state.live_context.lock() {
+        context.disconnect();
+    }
     Ok(())
 }

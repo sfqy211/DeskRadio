@@ -200,7 +200,7 @@ fn request_window(app: &AppHandle, request: WindowRequest) {
 
 async fn apply_window_request(app: &AppHandle, request: WindowRequest) -> Result<(), String> {
     if let WindowRequest::SwitchRoom(room_id) = request {
-        return crate::commands::room::switch_room(app.clone(), room_id, app.state::<AppState>()).await;
+        return crate::commands::room::switch_room_from_tray(app, room_id).await;
     }
     let window = match current_window(app) {
         Some(window) => window,

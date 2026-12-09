@@ -59,7 +59,7 @@ pub struct AppState {
     pub wbi_cache: Arc<TokioMutex<WbiKeyCache>>,
     pub ws_client: TokioMutex<Option<DanmakuWsClient>>,
     main_window_creation: TokioMutex<()>,
-    pub danmaku_window_lock: TokioMutex<()>,
+    danmaku_exit_target: TokioMutex<commands::room::DanmakuExitTarget>,
     pub auto_sender: TokioMutex<AutoSenderState>,
     pub auto_like: TokioMutex<AutoLikeState>,
     pub db: Arc<StdMutex<Option<rusqlite::Connection>>>,
@@ -208,7 +208,7 @@ pub fn run() {
             wbi_cache: wbi_cache.clone(),
             ws_client: TokioMutex::new(None),
             main_window_creation: TokioMutex::new(()),
-            danmaku_window_lock: TokioMutex::new(()),
+            danmaku_exit_target: TokioMutex::default(),
             auto_sender: TokioMutex::new(AutoSenderState { shutdown_tx: None }),
             auto_like: TokioMutex::new(AutoLikeState { shutdown_tx: None }),
             db: Arc::new(StdMutex::new(None)),
@@ -621,6 +621,14 @@ pub fn run() {
             tray::quit_app_cmd,
             tray::main_window_events_ready
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+                // 托盘驻留不需要窗口。只有显式退出时才随最后一个窗口关闭。
+                if !tray::is_quitting(app) {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

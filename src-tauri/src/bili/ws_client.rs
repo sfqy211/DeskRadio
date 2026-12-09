@@ -3,9 +3,8 @@ use crate::bili::protocol::{auth_packet, decode_packets, heartbeat_packet, parse
 use crate::bili::credential::BiliCredential;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
-use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::oneshot;
 use tokio::time::{sleep, Duration};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -197,20 +196,16 @@ async fn run_connection(
         .await
         .map_err(|error| error.to_string())?;
 
-    let writer = Arc::new(Mutex::new(writer));
-    let heartbeat_writer = writer.clone();
-    let heartbeat_task = tokio::spawn(async move {
+    // 与收包循环同属连接任务，取消连接时读写两端一起释放。
+    let socket_heartbeat = async move {
         loop {
             sleep(Duration::from_secs(30)).await;
-            let Ok(packet) = heartbeat_packet() else {
-                break;
-            };
-            let mut writer = heartbeat_writer.lock().await;
-            if writer.send(Message::Binary(packet.into())).await.is_err() {
-                break;
-            }
+            writer
+                .send(Message::Binary(heartbeat_packet()?.into()))
+                .await
+                .map_err(|error| error.to_string())?;
         }
-    });
+    };
 
     // 消息处理循环
     let message_loop = async {
@@ -460,7 +455,7 @@ async fn run_connection(
     // 判断是否为匿名模式（无 SESSDATA）
     let has_sessdata = credential.as_ref().map_or(false, |c| c.has_sessdata());
 
-    let result = if has_sessdata && !mock {
+    if has_sessdata && !mock {
         // 已登录模式：启动心跳上报，同时处理消息（虚拟直播间无真实房间，跳过上报）
         let heartbeat_credential = credential.clone();
         let heartbeat_client = reqwest::Client::builder()
@@ -498,6 +493,7 @@ async fn run_connection(
         };
 
         tokio::select! {
+            result = socket_heartbeat => result,
             _ = heartbeat_fut => {
                 log::info!("[heartbeat] 心跳任务结束, room={real_room_id}");
                 Err("心跳任务结束".to_string())
@@ -505,13 +501,12 @@ async fn run_connection(
             msg_result = message_loop => msg_result
         }
     } else {
-        // 匿名模式：仅处理消息，不启动心跳上报
-        message_loop.await
-    };
-
-    heartbeat_task.abort();
-
-    result
+        // 匿名模式继续发送 WebSocket 心跳，不向 HTTP 接口上报观看时长。
+        tokio::select! {
+            result = socket_heartbeat => result,
+            result = message_loop => result,
+        }
+    }
 }
 
 fn value_as_u64(value: &Value) -> Option<u64> {

@@ -191,7 +191,7 @@ pub async fn join(
     Ok(serde_json::json!({ "joined": true, "roomId": room_id }))
 }
 
-/// 离开直播间：走 `exit_room`，销毁弹幕窗口并回主页面。
+/// 离开直播间：走 `exit_room`，按弹幕窗口的打开方式返回主页面或托盘。
 pub async fn leave(
     app: &tauri::AppHandle,
     state: &AppState,
