@@ -67,10 +67,8 @@ export function DanmakuDefaultPage() {
 
   // 回到主页面：销毁弹幕窗并显示主窗口（不动 currentRoomId，下次启动仍可恢复）
   const exitToMain = useCallback(() => {
-    tauriCommands.room.closeDanmakuWindow().catch(() => {
-      // 命令失败时兜底本地销毁，避免窗口残留
-      appWindow.destroy().catch(() => {});
-    });
+    setError(null);
+    void tauriCommands.room.closeDanmakuWindow().catch((error) => setError(String(error)));
   }, []);
 
   const handleTitleBarMouseDown = useCallback((e: React.MouseEvent) => {

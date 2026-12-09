@@ -195,10 +195,9 @@ pub async fn close_video_danmaku_window(
         return Ok(());
     };
     if restore_main.unwrap_or(true) {
-        if let Some(main) = app.get_webview_window("main") {
-            main.show().map_err(|e| e.to_string())?;
-            main.set_focus().map_err(|e| e.to_string())?;
-        }
+        let main = crate::window_shell::ensure_main_window(&app).await?;
+        main.show().map_err(|e| e.to_string())?;
+        main.set_focus().map_err(|e| e.to_string())?;
     }
     // 销毁前把当前几何落盘（Resized 防抖可能尚未写库），与直播弹幕窗退出路径一致
     ws::save_now(&app, LABEL);

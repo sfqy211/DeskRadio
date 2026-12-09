@@ -12,7 +12,7 @@
 use crate::ai::spec::{ToolError, ToolResult};
 use crate::AppState;
 use std::time::Instant;
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 
 /// 等待用户确认的时限。MCP 客户端普遍 60s 超时，留 5s 余量。
 const CONFIRM_TIMEOUT_SECS: u64 = 55;
@@ -131,17 +131,20 @@ async fn request_confirmation(
     label: &str,
     args: &serde_json::Value,
 ) -> Result<bool, ToolError> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(CONFIRM_TIMEOUT_SECS);
     let id = crate::ai::confirm::new_confirmation_id();
     let locale = crate::settings_store::load_locale(state);
     let message = describe_call(spec.name, spec.title, args, locale);
 
-    let (receiver, main_was_visible) = {
+    let window = crate::tray::main_window_for_event(app, "ai-confirm-request")
+        .await.map_err(ToolError::failed)?;
+    let main_was_hidden = matches!(window.is_visible(), Ok(false));
+    let receiver = {
         let mut registry = state
             .ai_pending_confirm
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let receiver = registry.register(id.clone());
-        (receiver, main_window_visible(app))
+        registry.register(id.clone())
     };
 
     let payload = crate::ai::confirm::PendingConfirmation {
@@ -154,29 +157,22 @@ async fn request_confirmation(
         message,
         risk: spec.risk.as_str().to_string(),
     };
-    let _ = app.emit("ai-confirm-request", &payload);
+    if let Err(error) = app.emit_to("main", "ai-confirm-request", &payload) {
+        state.ai_pending_confirm.lock().unwrap_or_else(|e| e.into_inner()).discard(&id);
+        return Err(ToolError::failed(error.to_string()));
+    }
 
     // 用户可能正停留在弹幕窗口，主窗口被隐藏——临时叫出来
-    if main_was_visible == Some(false) {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.show();
-        }
+    if main_was_hidden {
+        let _ = window.show();
     }
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_focus();
-    }
+    let _ = window.set_focus();
 
-    let wait = tokio::time::timeout(
-        std::time::Duration::from_secs(CONFIRM_TIMEOUT_SECS),
-        receiver,
-    )
-    .await;
+    let wait = tokio::time::timeout_at(deadline, receiver).await;
 
     // 恢复主窗口原本的可见性：用户只是来点个确认，不该因此改变窗口姿态
-    if main_was_visible == Some(false) {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.hide();
-        }
+    if main_was_hidden {
+        let _ = window.hide();
     }
 
     match wait {
@@ -194,11 +190,6 @@ async fn request_confirmation(
             Err(ToolError::confirmation_timeout(id))
         }
     }
-}
-
-fn main_window_visible(app: &tauri::AppHandle) -> Option<bool> {
-    app.get_webview_window("main")
-        .and_then(|window| window.is_visible().ok())
 }
 
 /// 给用户看的确认文案：说清"要做什么"，而不是把 JSON 甩出来。

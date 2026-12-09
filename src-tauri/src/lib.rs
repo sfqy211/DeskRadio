@@ -58,6 +58,7 @@ pub struct AppState {
     pub account_metas: std::sync::Mutex<HashMap<String, credential_store::AccountMeta>>,
     pub wbi_cache: Arc<TokioMutex<WbiKeyCache>>,
     pub ws_client: TokioMutex<Option<DanmakuWsClient>>,
+    main_window_creation: TokioMutex<()>,
     pub danmaku_window_lock: TokioMutex<()>,
     pub auto_sender: TokioMutex<AutoSenderState>,
     pub auto_like: TokioMutex<AutoLikeState>,
@@ -127,6 +128,27 @@ pub struct EmotePanelSaved {
     pub open_pos: (i32, i32),
 }
 
+async fn open_startup_window(app: tauri::AppHandle, startup_danmaku: bool) {
+    let main = match window_shell::ensure_main_window(&app).await {
+        Ok(window) => window,
+        Err(error) => {
+            if !tray::is_quitting(&app) {
+                log::error!("启动主窗口失败：{error}");
+            }
+            return;
+        }
+    };
+    if tray::is_quitting(&app) || tray::user_requested_window(&app) {
+        return;
+    }
+    if startup_danmaku {
+        commands::room::startup_open_danmaku_window(app).await;
+    } else {
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Shared reqwest::Client for both stream proxy and BiliApiClient.
@@ -172,6 +194,7 @@ pub fn run() {
                 .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepAll)
                 .build(),
         )
+        .manage(tray::WindowActions::default())
         .manage(commands::video_window::VideoWindowState::default())
         .manage({
             // 提前创建 wbi_cache，AppState 和 SendQueue 共享同一实例
@@ -184,6 +207,7 @@ pub fn run() {
             account_metas: std::sync::Mutex::new(HashMap::new()),
             wbi_cache: wbi_cache.clone(),
             ws_client: TokioMutex::new(None),
+            main_window_creation: TokioMutex::new(()),
             danmaku_window_lock: TokioMutex::new(()),
             auto_sender: TokioMutex::new(AutoSenderState { shutdown_tx: None }),
             auto_like: TokioMutex::new(AutoLikeState { shutdown_tx: None }),
@@ -239,10 +263,8 @@ pub fn run() {
             // 数据库就绪后按设置注册全局快捷键（未绑定的动作跳过）
             shortcuts::apply_shortcuts(app.handle());
 
-            // 静默启动：开启时只驻留托盘，不弹出任何窗口（设置读取失败按普通启动处理）。
-            // 主窗口在 tauri.conf.json 里以 visible=false 创建，避免先闪一下再隐藏。
-            // 非静默时按「启动时显示」设置决定：danmaku（默认，弹幕窗口优先）或主页面。
-            {
+            // 静默启动只初始化原生托盘和后台服务，首次需要界面时才创建 WebView。
+            let (silent_start, startup_danmaku) = {
                 let state = app.state::<AppState>();
                 let settings = settings_store::load_settings(state.inner()).ok();
                 let silent_start = settings
@@ -269,32 +291,13 @@ pub fn run() {
                 state
                     .auto_theme_from_background
                     .store(auto_theme, std::sync::atomic::Ordering::Relaxed);
-                if let Some(main) = app.get_webview_window("main") {
-                    #[cfg(target_os = "windows")]
-                    window_shell::apply_main_window_backdrop(&main);
-                    if silent_start {
-                        let _ = main.hide();
-                        log::info!("静默启动：主窗口仅驻留系统托盘");
-                    } else if startup_danmaku {
-                        // 主窗口保持隐藏，弹幕窗口在后台创建（窗口创建依赖异步运行时）；
-                        // 未添加直播间时 startup_open_danmaku_window 内部回退显示主窗口，
-                        // 创建失败时同样回退，避免启动后一个窗口都看不见
-                        let app_handle = app.handle().clone();
-                        tauri::async_runtime::spawn(async move {
-                            commands::room::startup_open_danmaku_window(app_handle).await;
-                        });
-                    } else {
-                        let _ = main.show();
-                        let _ = main.set_focus();
+                if silent_start {
+                    if let Some(settings) = &settings {
+                        brand_icon::apply_startup_accent(app.handle(), settings);
                     }
                 }
-            }
-
-            // 预加载荣耀等级图标到缓存
-            {
-                let state = app.state::<AppState>();
-                commands::proxy::preload_wealth_level_images(app.handle(), state.inner());
-            }
+                (silent_start, startup_danmaku)
+            };
 
             // 初始化发送队列（异步，等待 Tokio 运行时就绪）
             {
@@ -408,6 +411,11 @@ pub fn run() {
                 }
             }
 
+            if silent_start {
+                log::info!("静默启动：原生托盘就绪，首次使用窗口时创建界面");
+            } else {
+                tauri::async_runtime::spawn(open_startup_window(app.handle().clone(), startup_danmaku));
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -610,7 +618,8 @@ pub fn run() {
             ai::commands::ai_mcp_stop,
             ai::commands::ai_mcp_token,
             ai::commands::ai_mcp_regenerate_token,
-            tray::quit_app_cmd
+            tray::quit_app_cmd,
+            tray::main_window_events_ready
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

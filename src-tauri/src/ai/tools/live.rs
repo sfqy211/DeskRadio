@@ -652,6 +652,11 @@ async fn capture_live_frame(
     room_id: u64,
     max_width: u32,
 ) -> Result<LiveFrameCapture, String> {
+    // 没有直播窗时，静默驻留的进程按需启用主窗解码，始终保持其原有可见性。
+    let window = match app.get_webview_window("danmaku") {
+        Some(window) => window,
+        None => crate::tray::main_window_for_event(app, "live-frame-request").await?,
+    };
     let stream = api.get_room_play_info(room_id, false).await?;
     state
         .stream_proxy
@@ -674,12 +679,7 @@ async fn capture_live_frame(
         timeout_ms: LIVE_FRAME_FRONTEND_TIMEOUT_MS,
     };
 
-    let Some(window) = capture_window(app) else {
-        discard_frame_request(state, &request_id);
-        state.stream_proxy.clear_live_video_url().await.ok();
-        return Err("应用窗口不存在，无法抓帧".to_string());
-    };
-    if let Err(error) = window.emit("live-frame-request", &request) {
+    if let Err(error) = app.emit_to(window.label(), "live-frame-request", &request) {
         discard_frame_request(state, &request_id);
         state.stream_proxy.clear_live_video_url().await.ok();
         return Err(format!("向窗口发送抓帧请求失败：{error}"));
@@ -701,13 +701,6 @@ async fn capture_live_frame(
             Err("等待前端回传画面超时".to_string())
         }
     }
-}
-
-/// 优先发到弹幕窗：进入直播间后它常驻，且窗口壳关闭了后台节流，
-/// 即使隐藏到托盘也能继续解码；没有弹幕窗时退回主窗。
-fn capture_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
-    app.get_webview_window("danmaku")
-        .or_else(|| app.get_webview_window("main"))
 }
 
 fn discard_frame_request(state: &AppState, request_id: &str) {

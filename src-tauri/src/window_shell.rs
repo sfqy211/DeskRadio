@@ -4,7 +4,34 @@
 //! 不进任务栏、可缩放、WebView2 后台节流开关）必须完全一致；尺寸、位置、
 //! 吸附与输入框等策略由各自建窗函数处理。
 
-use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+/// 托盘、二次启动和 MCP 可能并发唤起主窗。只创建一个隐藏窗口，显示由调用方决定。
+pub(crate) async fn ensure_main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
+    let state = app.state::<crate::AppState>();
+    let _creation = state.main_window_creation.lock().await;
+    if crate::tray::is_quitting(app) {
+        return Err("应用正在退出".into());
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        return Ok(window);
+    }
+
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = app.config().app.windows.iter()
+            .find(|config| config.label == "main")
+            .ok_or_else(|| "找不到主窗口配置".to_string())?;
+        let window = WebviewWindowBuilder::from_config(&app, config)
+            .and_then(|builder| builder.focused(false).build())
+            .map_err(|error| error.to_string())?;
+        #[cfg(target_os = "windows")]
+        apply_main_window_backdrop(&window);
+        Ok(window)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
 
 #[cfg(target_os = "windows")]
 pub fn apply_main_window_backdrop(window: &tauri::WebviewWindow) {

@@ -338,5 +338,6 @@ export const tauriCommands = {
   },
   app: {
     quit: () => invoke<void>("quit_app_cmd"),
+    mainWindowEventsReady: (event: string) => invoke<void>("main_window_events_ready", { event }),
   }
 };

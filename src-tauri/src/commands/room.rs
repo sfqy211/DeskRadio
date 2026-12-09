@@ -793,6 +793,8 @@ pub async fn exit_room(
 ) -> Result<(), String> {
     // 与 open_danmaku_window/switch_room 互斥，避免开窗/退窗流程交错
     let _danmaku_window_guard = state.danmaku_window_lock.lock().await;
+    // 静默启动后可直接从托盘进入直播间。销毁唯一的弹幕窗之前先建立主窗。
+    crate::window_shell::ensure_main_window(&app).await?;
 
     // 销毁前把当前正常尺寸落盘（Resized 防抖可能尚未写库）
     window_state::save_now(&app, DANMAKU_WINDOW_LABEL);
@@ -841,6 +843,7 @@ pub async fn close_danmaku_window(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let _danmaku_window_guard = state.danmaku_window_lock.lock().await;
+    crate::window_shell::ensure_main_window(&app).await?;
 
     window_state::save_now(&app, DANMAKU_WINDOW_LABEL);
     if let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) {

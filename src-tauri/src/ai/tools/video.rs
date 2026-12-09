@@ -316,16 +316,15 @@ pub async fn play(
     }
 
     // 路由归前端管：主窗口收到事件后自己 navigate，Rust 不直接改 URL
-    use tauri::{Emitter, Manager};
-    let _ = app.emit_to(
+    use tauri::Emitter;
+    let window = crate::tray::main_window_for_event(app, "ai-navigate").await.map_err(ToolError::failed)?;
+    app.emit_to(
         "main",
         "ai-navigate",
         serde_json::json!({ "path": format!("/listen/video/{}", bvid.trim()) }),
-    );
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    ).map_err(|e| ToolError::failed(e.to_string()))?;
+    window.show().map_err(|e| ToolError::failed(e.to_string()))?;
+    window.set_focus().map_err(|e| ToolError::failed(e.to_string()))?;
 
     Ok(serde_json::json!({ "playing": true, "bvid": bvid.trim() }))
 }

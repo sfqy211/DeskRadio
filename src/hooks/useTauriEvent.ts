@@ -1,7 +1,11 @@
 import { useEffect, useRef } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export function useTauriEvent<T>(eventName: string, handler: (payload: T) => void) {
+export function useTauriEvent<T>(
+  eventName: string,
+  handler: (payload: T) => void,
+  { enabled = true, onReady }: { enabled?: boolean; onReady?: (event: string) => Promise<void> } = {},
+) {
   const handlerRef = useRef(handler);
 
   useEffect(() => {
@@ -9,6 +13,7 @@ export function useTauriEvent<T>(eventName: string, handler: (payload: T) => voi
   }, [handler]);
 
   useEffect(() => {
+    if (!enabled) return;
     let unlisten: UnlistenFn | null = null;
     let disposed = false;
 
@@ -23,6 +28,7 @@ export function useTauriEvent<T>(eventName: string, handler: (payload: T) => voi
       }
 
       unlisten = fn;
+      await onReady?.(eventName);
     };
 
     void setup();
@@ -33,5 +39,5 @@ export function useTauriEvent<T>(eventName: string, handler: (payload: T) => voi
         void unlisten();
       }
     };
-  }, [eventName]);
+  }, [eventName, enabled, onReady]);
 }

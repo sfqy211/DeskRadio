@@ -1,14 +1,70 @@
 use crate::{room_store, AppState};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use tauri::{
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     App, AppHandle, Emitter, Manager,
 };
+use tokio::sync::{mpsc, watch};
+
+enum WindowRequest {
+    Toggle,
+    Reveal,
+    SwitchRoom(u64),
+}
+
+#[derive(Default)]
+pub(crate) struct WindowActions {
+    requests: OnceLock<mpsc::UnboundedSender<WindowRequest>>,
+    requested: AtomicBool,
+    quitting: AtomicBool,
+    main_listeners: watch::Sender<HashSet<String>>,
+}
+
+// 原生窗口创建成功后，前端仍需加载路由并注册监听。只在操作确实使用
+// 指定事件时等待该监听，后台 MCP 查询以及托盘驻留不需要创建 WebView。
+#[tauri::command]
+pub(crate) fn main_window_events_ready(window: tauri::WebviewWindow, event: String) {
+    if window.label() == "main"
+        && matches!(event.as_str(), "ai-navigate" | "ai-confirm-request" | "live-frame-request")
+    {
+        window.state::<WindowActions>().main_listeners.send_modify(
+            |listeners| { listeners.insert(event); }
+        );
+    }
+}
+
+pub(crate) async fn main_window_for_event(
+    app: &AppHandle,
+    event: &str,
+) -> Result<tauri::WebviewWindow, String> {
+    let main = crate::window_shell::ensure_main_window(app).await?;
+    let mut listeners = app.state::<WindowActions>().main_listeners.subscribe();
+    let wait = listeners.wait_for(|ready| ready.contains(event));
+    drop(tokio::time::timeout(std::time::Duration::from_secs(10), wait)
+        .await
+        .map_err(|_| format!("等待主窗口注册 {event} 超时"))?
+        .map_err(|_| "主窗口已关闭".to_string())?);
+    Ok(main)
+}
+
+pub(crate) fn is_quitting(app: &AppHandle) -> bool {
+    app.state::<WindowActions>().quitting.load(Ordering::Acquire)
+}
+
+pub(crate) fn user_requested_window(app: &AppHandle) -> bool {
+    app.state::<WindowActions>().requested.load(Ordering::Acquire)
+}
 
 /// 执行完整的退出清理流程：停止自动任务、断开连接、销毁窗口、退出进程。
 /// 托盘"退出"菜单项与前端 quit_app 命令共用此函数。
 pub fn quit_app(app: &AppHandle) {
+    if app.state::<WindowActions>().quitting.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = app_clone.state::<AppState>();
@@ -106,18 +162,60 @@ fn current_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
 /// 托盘左键单击：对当前窗口做显示/隐藏切换（不在弹幕与主页面之间互换）。
 /// 全局快捷键「显示/隐藏应用窗口」复用同一逻辑（shortcuts.rs）。
 pub(crate) fn toggle_current_window(app: &AppHandle) {
-    if let Some(window) = current_window(app) {
-        toggle_window(&window);
-    }
+    request_window(app, WindowRequest::Toggle);
 }
 
 /// 单实例二次启动时唤起当前窗口（不切换房间，只显示不聚焦切换语义）
 pub(crate) fn reveal_current_window(app: &AppHandle) {
-    if let Some(window) = current_window(app) {
-        // 唤起前记录当前前台窗口，隐藏时归还焦点（focus.rs）
-        crate::focus::capture();
-        show_window(&window);
+    request_window(app, WindowRequest::Reveal);
+}
+
+// 托盘/快捷键回调在原生事件循环中；异步按点击顺序建窗、切换可见性或进房。
+// 首次建窗期间的连续点击也要保留顺序，退出优先于待处理操作。
+fn request_window(app: &AppHandle, request: WindowRequest) {
+    let actions = app.state::<WindowActions>();
+    if actions.quitting.load(Ordering::Acquire) {
+        return;
     }
+    actions.requested.store(true, Ordering::Release);
+    let sender = actions.requests.get_or_init(|| {
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Some(request) = receiver.recv().await {
+                if is_quitting(&app) {
+                    break;
+                }
+                if let Err(error) = apply_window_request(&app, request).await {
+                    log::warn!("打开应用窗口失败: {error}");
+                }
+            }
+        });
+        sender
+    });
+    let _ = sender.send(request);
+}
+
+async fn apply_window_request(app: &AppHandle, request: WindowRequest) -> Result<(), String> {
+    if let WindowRequest::SwitchRoom(room_id) = request {
+        return crate::commands::room::switch_room(app.clone(), room_id, app.state::<AppState>()).await;
+    }
+    let window = match current_window(app) {
+        Some(window) => window,
+        None => {
+            let main = crate::window_shell::ensure_main_window(app).await?;
+            current_window(app).unwrap_or(main)
+        }
+    };
+    if !is_quitting(app) {
+        if matches!(request, WindowRequest::Toggle) {
+            toggle_window(&window);
+        } else {
+            crate::focus::capture();
+            show_window(&window);
+        }
+    }
+    Ok(())
 }
 
 /// 切换窗口显示/隐藏；重新显示时取消最小化并聚焦
@@ -166,16 +264,7 @@ fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
             if let Ok(room_id) = room_id_str.parse::<u64>() {
                 // switch_room 负责保存选择、刷新托盘、关闭旧房间抽屉窗，
                 // 并保持弹幕窗口可见性不变（隐藏不弹出、可见不抢焦点）
-                let app_clone = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let state = app_clone.state::<AppState>();
-                    let _ = crate::commands::room::switch_room(
-                        app_clone.clone(),
-                        room_id,
-                        state,
-                    )
-                    .await;
-                });
+                request_window(app, WindowRequest::SwitchRoom(room_id));
             }
         }
         _ if id.starts_with("acct:") => {

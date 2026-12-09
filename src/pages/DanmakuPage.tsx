@@ -6,6 +6,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useWindowDock } from "@/hooks/useWindowDock";
+import { toast } from "sonner";
 
 const appWindow = getCurrentWindow();
 import { ChevronDown, ClipboardList, Clock, Expand, Eye, Gift, MessageSquare, Plus, Send, Settings, ShieldBan, Smile, ThumbsUp, Users, Zap } from "lucide-react";
@@ -994,13 +995,10 @@ export function DanmakuPage() {
           tauriCommands.stt.stop().catch(() => {});
         }
         if (roomId !== null) {
-          // exit_room 销毁弹幕/抽屉窗口并按设置恢复主窗口
-          tauriCommands.room.exitRoom(roomId).catch(() => {
-            // exit_room 失败时兜底本地销毁，避免窗口残留
-            appWindow.destroy().catch(() => {});
-          });
+          // 若尚未创建主窗，保留当前窗口以便重试。
+          void tauriCommands.room.exitRoom(roomId).catch((error) => toast.error(String(error)));
         } else {
-          void appWindow.destroy();
+          void tauriCommands.room.closeDanmakuWindow().catch((error) => toast.error(String(error)));
         }
       }}
       inputOnly={{

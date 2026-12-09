@@ -54,5 +54,5 @@ export function useLiveFrameCapture() {
       .finally(() => {
         busyRef.current = false;
       });
-  });
+  }, { onReady: tauriCommands.app.mainWindowEventsReady });
 }

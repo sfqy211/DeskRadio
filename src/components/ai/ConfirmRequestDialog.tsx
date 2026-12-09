@@ -22,7 +22,7 @@ export function ConfirmRequestDialog() {
   useTauriEvent<AiConfirmRequest>("ai-confirm-request", (payload) => {
     setRequest(payload);
     setSubmitting(false);
-  });
+  }, { onReady: tauriCommands.app.mainWindowEventsReady });
 
   const respond = async (approved: boolean) => {
     if (!request || submitting) return;

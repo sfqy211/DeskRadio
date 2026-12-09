@@ -1,4 +1,5 @@
 use crate::AppState;
+use base64::Engine;
 use rusqlite::params;
 use tauri::{Manager, State};
 
@@ -51,12 +52,28 @@ fn save_to_cache(state: &AppState, url: &str, data_url: &str) {
 pub async fn proxy_image(
     url: String,
     persistent: Option<bool>,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    // wealth-level:// 协议：直接从 SQLite 缓存读取（启动时已预加载）
-    if url.starts_with("wealth-level://") {
-        return load_from_cache(state.inner(), &url)
-            .ok_or_else(|| format!("荣耀等级图标未缓存: {url}"));
+    if let Some(level) = url.strip_prefix("wealth-level://") {
+        let level = level
+            .parse::<u8>()
+            .ok()
+            .filter(|n| (1..=80).contains(n))
+            .ok_or_else(|| format!("无效的荣耀等级: {level}"))?;
+        let cache_key = format!("wealth-level://{level}");
+        if let Some(cached) = load_from_cache(state.inner(), &cache_key) {
+            return Ok(cached);
+        }
+        let path = app.path().resource_dir().map_err(|e| e.to_string())?
+            .join("resources/wealth-level").join(format!("{level}.webp"));
+        let bytes = tokio::fs::read(path)
+            .await
+            .map_err(|e| format!("读取荣耀等级图标失败: {e}"))?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let data_url = format!("data:image/webp;base64,{encoded}");
+        save_to_cache(state.inner(), &cache_key, &data_url);
+        return Ok(data_url);
     }
 
     if !url.starts_with("https://") && !url.starts_with("http://") {
@@ -115,7 +132,6 @@ pub async fn proxy_image(
         ));
     }
 
-    use base64::Engine;
     let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
     let data_url = format!("data:{content_type};base64,{encoded}");
 
@@ -134,7 +150,7 @@ pub async fn clear_image_cache(state: State<'_, AppState>) -> Result<(), String>
         connection
             .execute(
                 "DELETE FROM image_cache \
-                 WHERE url NOT LIKE 'wealth-level://' \
+                 WHERE url NOT LIKE 'wealth-level://%' \
                  AND NOT EXISTS (SELECT 1 FROM emoticons e WHERE e.url = image_cache.url)",
                 [],
             )
@@ -191,39 +207,4 @@ pub async fn get_cache_stats(state: State<'_, AppState>) -> Result<serde_json::V
             "emoticonImageSize": emoticon_image_size,
         }))
     })
-}
-
-/// 预加载荣耀等级图标到 SQLite 缓存（启动时调用，仅首次执行）
-pub fn preload_wealth_level_images(app: &tauri::AppHandle, state: &AppState) {
-    use base64::Engine;
-
-    // 检查是否已缓存（查 level 1 即可判断）
-    let already_cached = load_from_cache(state, "wealth-level://1").is_some();
-    if already_cached {
-        return;
-    }
-
-    let resource_dir = match app.path().resource_dir() {
-        Ok(dir) => dir,
-        Err(e) => {
-            log::warn!("获取资源目录失败: {e}");
-            return;
-        }
-    };
-    let wealth_dir = resource_dir.join("resources").join("wealth-level");
-
-    let mut loaded = 0;
-    for level in 1..=80u8 {
-        let path = wealth_dir.join(format!("{level}.webp"));
-        let Ok(bytes) = std::fs::read(&path) else { continue };
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        let data_url = format!("data:image/webp;base64,{encoded}");
-        save_to_cache(state, &format!("wealth-level://{level}"), &data_url);
-        loaded += 1;
-    }
-    if loaded == 0 {
-        log::warn!("荣耀等级图标预加载失败：未找到任何资源文件");
-    } else {
-        log::info!("已预加载 {loaded} 个荣耀等级图标");
-    }
 }

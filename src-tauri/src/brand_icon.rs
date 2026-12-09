@@ -73,8 +73,74 @@ pub fn set_brand_accent(
     if let Ok(mut guard) = state.brand_accent.lock() {
         *guard = Some(rgb);
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        // 无窗口时无法向 WebView 查询系统配色，留存其最后一次解析结果。
+        // 条件更新避免窗口重载或多个窗口提交同一颜色时重复写盘。
+        let _ = crate::db::with_connection(state.inner(), |connection| {
+            let value = serde_json::to_string(&accent).map_err(|error| error.to_string())?;
+            connection.execute(
+                "INSERT INTO app_metadata (key, value) VALUES ('lastTrayAccent', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                 WHERE app_metadata.value <> excluded.value",
+                [value],
+            ).map_err(|error| error.to_string())?;
+            Ok(())
+        });
+    }
     log::info!("[brand] 托盘/窗口图标已着色 accent={accent}");
     apply(&app, rgb)
+}
+
+/// 静默启动没有前端，托盘先从原有外观设置恢复颜色。
+pub(crate) fn apply_startup_accent(app: &AppHandle, settings: &crate::models::settings::Settings) {
+    let dark = match settings.appearance.theme.as_str() {
+        "dark" => Some(true),
+        "light" => Some(false),
+        _ => {
+            #[cfg(target_os = "windows")]
+            {
+                use windows::{core::w, Win32::UI::Shell::SHRegGetBoolUSValueW};
+                let light = unsafe {
+                    SHRegGetBoolUSValueW(
+                        w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+                        w!("AppsUseLightTheme"), false, true,
+                    )
+                };
+                Some(!light.as_bool())
+            }
+            #[cfg(not(target_os = "windows"))]
+            { None }
+        }
+    };
+    let state = app.state::<crate::AppState>();
+    let rgb = if let Some(dark) = dark {
+        // 与前端 visual-theme.ts 的 resolveAccent 一致，兼容只调整过一种模式的旧设置。
+        let (own, other, legacy, fallback) = if dark {
+            (&settings.visual.dark.accent, &settings.visual.light.accent,
+             &settings.appearance.theme_accent_dark, (251, 113, 133))
+        } else {
+            (&settings.visual.light.accent, &settings.visual.dark.accent,
+             &settings.appearance.theme_accent_light, (225, 29, 72))
+        };
+        [own, other, legacy].into_iter()
+            .filter(|color| color.len() == 7 && color.starts_with('#'))
+            .find_map(|color| parse_accent(color))
+            .unwrap_or(fallback)
+    } else {
+        let key = "lastTrayAccent".to_owned();
+        let saved = crate::selections_store::load_values(state.inner(), std::slice::from_ref(&key));
+        let Some(rgb) = saved.ok()
+            .and_then(|value| value[&key].as_str().and_then(parse_accent))
+        else { return };
+        rgb
+    };
+    if let Ok(mut accent) = state.brand_accent.lock() {
+        *accent = Some(rgb);
+    }
+    if let Err(error) = apply(app, rgb) {
+        log::warn!("恢复系统托盘图标颜色失败：{error}");
+    }
 }
 
 /// 新建的弹幕窗 / 视频窗没有走主题应用流程：建窗后补一次当前强调色。

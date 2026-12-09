@@ -3,7 +3,6 @@
 use crate::ai::spec::ToolError;
 use crate::ai::tools::settings;
 use crate::AppState;
-use tauri::Manager;
 
 pub async fn get_status(
     app: &tauri::AppHandle,
@@ -92,11 +91,8 @@ pub async fn reveal_main_window(
     app: &tauri::AppHandle,
     _state: &AppState,
 ) -> Result<serde_json::Value, ToolError> {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-        Ok(serde_json::json!({ "shown": true }))
-    } else {
-        Ok(serde_json::json!({ "shown": false }))
-    }
+    let window = crate::window_shell::ensure_main_window(app).await.map_err(ToolError::failed)?;
+    window.show().map_err(|e| ToolError::failed(e.to_string()))?;
+    window.set_focus().map_err(|e| ToolError::failed(e.to_string()))?;
+    Ok(serde_json::json!({ "shown": true }))
 }
