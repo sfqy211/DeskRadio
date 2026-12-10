@@ -10,7 +10,6 @@ on:
       - "package-lock.json"
       - "tsconfig.json"
       - "vite.config.ts"
-      - "scripts/shared-core-revision.mjs"
       - ".github/workflows/**"
   pull_request:
     paths:
@@ -20,7 +19,6 @@ on:
       - "package-lock.json"
       - "tsconfig.json"
       - "vite.config.ts"
-      - "scripts/shared-core-revision.mjs"
       - ".github/workflows/**"
   workflow_dispatch:
 

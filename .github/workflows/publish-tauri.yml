@@ -22,6 +22,21 @@ jobs:
         run: |
           VERSION=$(grep -oP '"version":\s*"\K[^"]+' src-tauri/tauri.conf.json)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          # 只有版本号真的变化时才发布。paths 过滤器只判断文件是否被改动，
+          # cargo update、换行符归一化等都会改到 tauri.conf.json 却不动版本号，
+          # 那样会白启动一次 workflow（虽然 publish 会被跳过）。
+          if [ "${{ github.event_name }}" = "push" ]; then
+            PREV=$(git show "${{ github.event.before }}:src-tauri/tauri.conf.json" 2>/dev/null \
+              | grep -oP '"version":\s*"\K[^"]+' || echo "")
+            if [ -n "$PREV" ] && [ "$PREV" = "$VERSION" ]; then
+              echo "版本号未变化（$VERSION），跳过发布"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "版本号 $PREV -> $VERSION"
+          fi
+
           if git rev-parse "app-v$VERSION" >/dev/null 2>&1; then
             echo "Tag app-v$VERSION already exists, skipping build"
             echo "should_build=false" >> "$GITHUB_OUTPUT"
