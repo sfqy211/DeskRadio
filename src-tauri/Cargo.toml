@@ -1,6 +1,6 @@
 [package]
 name = "bilidanmu"
-version = "0.5.6"
+version = "0.5.7"
 description = "DeskRadio — B 站直播弹幕与听视频桌面客户端"
 authors = ["sfqy"]
 edition = "2021"
@@ -71,6 +71,7 @@ codegen-units = 1
 lto = "thin"
 opt-level = "s"
 strip = "symbols"
+
 
 
 
