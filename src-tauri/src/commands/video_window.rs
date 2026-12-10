@@ -166,8 +166,6 @@ pub async fn open_video_danmaku_window(
         .visible(false);
         let window = builder.build().map_err(|e| e.to_string())?;
         crate::brand_icon::apply_to_window(&app, &window);
-        // 与直播弹幕窗同一套侧边吸附：贴边收缩、悬停展开、拖离退出
-        crate::window_dock::attach(&window, &app);
         // 先隐藏创建并按保存值定位，再显示：不显式定位时 Windows 按级联规则摆放
         // 新窗口，每次重开都向右下偏移（与直播弹幕窗同一坑，见 create_danmaku_window）
         if let Some((x, y)) = saved.position {
@@ -176,6 +174,8 @@ pub async fn open_video_danmaku_window(
             }
         }
         window.show().map_err(|e| e.to_string())?;
+        // 恢复几何后再开始监听拖动。
+        crate::window_dock::attach(&window, &app);
         window.set_focus().map_err(|e| e.to_string())?;
     }
     if let Some(main) = app.get_webview_window("main") {

@@ -707,9 +707,11 @@ fn bounce_back_into_work_area(window: &WebviewWindow) -> Option<PhysicalPosition
 /// 松手后光标是否真的移动过。
 /// 回弹会把窗口相对光标的位置挪到屏幕边界，光标可能恰好落在窗口外侧，
 /// 仅凭 cursor_outside 会立刻判定为「已移开」；要求至少移动一小段距离。
-fn cursor_moved_since(app: &AppHandle, origin: Option<PhysicalPosition<f64>>) -> bool {
-    let Some(origin) = origin else { return true };
-    let Ok(current) = app.cursor_position() else { return true };
+fn cursor_moved_since(
+    origin: Option<PhysicalPosition<f64>>,
+    current: Option<PhysicalPosition<f64>>,
+) -> bool {
+    let (Some(origin), Some(current)) = (origin, current) else { return false };
     (current.x - origin.x).abs() + (current.y - origin.y).abs() > 6.0
 }
 
@@ -827,14 +829,7 @@ fn start_polling(window: &WebviewWindow, app: &AppHandle) {
             let Some(win) = app_handle.get_webview_window(&label) else {
                 break;
             };
-            if !win.is_visible().unwrap_or(false) {
-                continue;
-            }
             let state = app_handle.state::<AppState>();
-            if first_tick {
-                first_tick = false;
-                log::info!("[dock] 轮询启动: {label}");
-            }
 
             let current = {
                 let docks = lock_docks(state.inner());
@@ -847,6 +842,19 @@ fn start_polling(window: &WebviewWindow, app: &AppHandle) {
                 _ => POLL_INTERVAL_MS,
             };
             tokio::time::sleep(std::time::Duration::from_millis(interval_ms)).await;
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            if !win.is_visible().unwrap_or(false) {
+                drag_settle = DragSettle::new(std::time::Instant::now());
+                released_cursor = None;
+                outside_since = None;
+                continue;
+            }
+            if first_tick {
+                first_tick = false;
+                log::info!("[dock] 轮询启动: {label}");
+            }
 
             let button_down = primary_button_down();
             let drag = drag_settle.observe(
@@ -895,11 +903,13 @@ fn start_polling(window: &WebviewWindow, app: &AppHandle) {
                     } else if !drag.released
                         && drag.settled
                         && !button_down
+                        && released_cursor.is_some()
+                        && cursor_moved_since(released_cursor, app_handle.cursor_position().ok())
                         && cursor_outside(&win, &app_handle)
-                        && cursor_moved_since(&app_handle, released_cursor)
                     {
                         // 鼠标已移开窗口，且窗口停稳、贴边 → 自动收起吸附
                         if let Some(side) = detect_edge_for_window(&win) {
+                            released_cursor = None;
                             enter_dock(&app_handle, &win, side);
                         }
                     }
@@ -1090,7 +1100,7 @@ pub fn get_dock_state(label: String, app: AppHandle) -> Result<DockStateSnapshot
 
 #[cfg(test)]
 mod tests {
-    use super::{detect_edge_in, DragSettle, DockSide, SETTLE_AFTER_MS};
+    use super::{cursor_moved_since, detect_edge_in, DragSettle, DockSide, SETTLE_AFTER_MS};
     use std::time::{Duration, Instant};
     use tauri::{PhysicalPosition, PhysicalSize};
 
@@ -1104,6 +1114,17 @@ mod tests {
         let mut settle = DragSettle::new(t0);
         assert!(!settle.observe(at(100, 100), false, t0).released);
         assert!(!settle.observe(at(100, 100), false, t0 + Duration::from_secs(1)).released);
+    }
+
+    #[test]
+    fn docking_requires_cursor_movement_after_a_release() {
+        let release = PhysicalPosition::new(40.0, 40.0);
+        let nearby = PhysicalPosition::new(43.0, 43.0);
+        let moved = PhysicalPosition::new(47.0, 40.0);
+        assert!(!cursor_moved_since(None, Some(moved)));
+        assert!(!cursor_moved_since(Some(release), None));
+        assert!(!cursor_moved_since(Some(release), Some(nearby)));
+        assert!(cursor_moved_since(Some(release), Some(moved)));
     }
 
     #[test]
