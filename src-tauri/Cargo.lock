@@ -930,7 +930,7 @@ dependencies = [
 [[package]]
 name = "danmaku-kit"
 version = "0.1.0"
-source = "git+https://github.com/sfqy211/DanmakuKit.git?rev=7f5288d5ded1476a1128d4ace48c11440b79fa8d#7f5288d5ded1476a1128d4ace48c11440b79fa8d"
+source = "git+https://github.com/sfqy211/DanmakuKit.git?rev=e91aea5#e91aea5997406da5088b585a173145d260513c90"
 dependencies = [
  "base64 0.22.1",
  "blake2",

@@ -319,13 +319,15 @@ pub async fn get_stats(
     }))
 }
 
-/// 字幕条目的模型友好形状：与 TranscriptEntry 的 camelCase 序列化保持一致
+/// 字幕条目的模型友好形状：与 TranscriptEntry 的 camelCase 序列化保持一致。
+///
+/// 时间字段显式带单位后缀，避免与事件秒级 `timestamp` 混淆。
 pub(crate) fn compact_transcript(entry: &crate::ai::context::TranscriptEntry) -> serde_json::Value {
     serde_json::json!({
         "text": entry.text,
         "audioTsMs": entry.audio_ts_ms,
         "epoch": entry.epoch,
-        "timestamp": entry.timestamp,
+        "timestampSecs": entry.timestamp,
     })
 }
 
@@ -475,7 +477,8 @@ pub(crate) fn compact_event(event: &crate::models::message::DanmakuEvent) -> ser
         "username": event.username,
         "uid": event.uid,
         "content": event.content,
-        "timestamp": event.timestamp,
+        // 事件时间统一为 Unix 秒，字段名显式带单位，避免与 ms 字段混用
+        "timestampSecs": event.timestamp,
     });
     let map = value.as_object_mut().expect("刚构造的对象");
 

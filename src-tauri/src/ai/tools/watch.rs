@@ -258,7 +258,7 @@ pub async fn collect(
                     "type": "transcript",
                     "seq": seq,
                     "content": text,
-                    "timestamp": timestamp,
+                    "timestampSecs": timestamp,
                     "audioTsMs": audio_ts_ms,
                 }));
             }
@@ -423,8 +423,8 @@ fn merge_duplicates(
                 "count": group.count,
                 "firstSeq": group.first_seq,
                 "lastSeq": group.last_seq,
-                "firstAt": group.first_at,
-                "lastAt": group.last_at,
+                "firstAtSecs": group.first_at,
+                "lastAtSecs": group.last_at,
             });
             if emoticon::is_pure_emoticon(&group.sample) {
                 value["type"] = json!("emoticonGroup");
@@ -530,7 +530,7 @@ pub async fn senders(
         if samples.len() < 10 {
             samples.push(json!({
                 "seq": event_seq,
-                "timestamp": event.timestamp,
+                "timestampSecs": event.timestamp,
                 "username": event.username,
                 "uid": event.uid,
             }));
@@ -546,8 +546,8 @@ pub async fn senders(
                 "username": username,
                 "uid": uid,
                 "count": count,
-                "firstAt": first_at,
-                "lastAt": last_at,
+                "firstAtSecs": first_at,
+                "lastAtSecs": last_at,
             })
         })
         .collect();

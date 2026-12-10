@@ -95,7 +95,7 @@
 | --- | --- | --- | --- |
 | `get_context` | read | `danmakuLimit`(1-300, 默认 40)、`giftLimit`(0-200, 默认 20)、`includeActivity`(默认 false)、`includeEmoticons`(默认 false)、`includeTranscript`(默认 false)、`transcriptLimit`(1-300, 默认 30) | 直播间全貌：房间/标题/开播时长/人气/在线/看过/点赞/弹幕速率 + 最近弹幕 + 礼物聚合 + TOP 发言者；纯表情默认过滤，开启后带 `type=emoticon`；`includeTranscript` 时附带 `recentTranscripts` |
 | `query_danmaku` | read | `keyword`、`limit`(1-300, 默认 50)、`roomId`、`seconds`(3-60, 默认 8)、`includeEmoticons`(默认 false) | 不带 `roomId` 时检索当前房间缓冲；带 `roomId` 时对任意直播间做 3–60 秒临时只读采样；纯表情默认过滤，开启后带 `type=emoticon` |
-| `query_transcript` | read | `keyword`、`limit`(1-300, 默认 50)、`since`(Unix 秒) | 检索当前房间语音识别（STT）产生的字幕片段（`text`/`audioTsMs`/`epoch`/`timestamp`）。字幕只在 STT 运行期间于内存累积（最多 500 条 / 5 万字），切换房间或退出应用即清空；只支持当前正在收听的房间，后台房间没有音频源 |
+| `query_transcript` | read | `keyword`、`limit`(1-300, 默认 50)、`since`(Unix 秒) | 检索当前房间语音识别（STT）产生的字幕片段（`text`/`audioTsMs`/`epoch`/`timestampSecs`）。字幕只在 STT 运行期间于内存累积（最多 500 条 / 5 万字），切换房间或退出应用即清空；只支持当前正在收听的房间，后台房间没有音频源 |
 | `get_stats` | read | — | 只返回实时指标，不含弹幕正文 |
 | `stt_status` | read | — | 语音字幕与音频状态：`enabled`（设置开关）、`running`（识别管线）、`audioClients`（音频播放连接数）、`listening`（真正在产出字幕 = running 且音频在播）、`bufferedTranscripts`（已缓冲字幕条数） |
 | `stt_start` | write | — | 开启语音字幕：写 `stt.enabled` 设置（与弹幕窗实时字幕开关同步）并启动识别管线。字幕数据依赖音频播放，音频没播只翻开关，配合 `audio_play` 使用 |
