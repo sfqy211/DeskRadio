@@ -1,6 +1,6 @@
 # 项目介绍
 
-BiliDanmu 是一款面向 B 站（bilibili）直播与视频音频场景的 **桌面客户端**，基于 [Tauri 2](https://tauri.app/) + [React 18](https://react.dev/) 构建。它把直播间里最常用的弹幕收发、账号管理、自动互动、直播播放、语音转字幕，以及"把视频当音乐听"整合到一个轻量、统一、原生感强的桌面窗口中。目前提供 Windows（x64）、macOS（Universal）和 Linux（x64）版本。
+BiliDanmu 是一款面向 B 站（bilibili）直播与视频音频场景的 **桌面客户端**，基于 [Tauri 2](https://tauri.app/) + [React 18](https://react.dev/) 构建。它把直播间里最常用的弹幕收发、账号管理、自动互动、直播播放、语音转字幕，以及"把视频当音乐听"整合到一个轻量、统一、原生感强的桌面窗口中。目前提供 Windows（x64）和 Linux（x64）版本；macOS 可自行构建。
 
 ## 项目链接
 

@@ -9,10 +9,11 @@ BiliDanmu 把 B 站直播弹幕和视频音频放进桌面。先安装软件，�
 | 平台 | 安装包 |
 | --- | --- |
 | Windows 10 / 11（x64） | `.exe` 或 `.msi`，下载其中一种 |
-| macOS（Universal，Apple Silicon + Intel） | `.dmg` |
 | Linux（x64） | `.AppImage` |
 
-Windows 双击安装包按提示完成安装，然后从开始菜单打开 BiliDanmu。macOS 版暂未签名公证，首次打开需右键应用选择「打开」。
+Windows 双击安装包按提示完成安装，然后从开始菜单打开 BiliDanmu。
+
+macOS 版本暂停发布，需要时请从源码构建。
 
 如果 Windows 上启动提示缺少 WebView2，请安装 [Microsoft WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，再重新打开软件。
 

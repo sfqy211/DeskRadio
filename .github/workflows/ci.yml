@@ -35,7 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ubuntu-22.04, windows-latest, macos-latest]
+        # macOS 的 runner 长期排队后仍被 cancelled（GitHub 容量限制），
+        # 保留只会让每次 CI 以失败告终，暂时只跑 Linux 与 Windows。
+        platform: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout client

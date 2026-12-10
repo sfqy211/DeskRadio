@@ -90,12 +90,12 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
+      # 串行执行：两个平台同时调 GitHub API 创建同一 tag 的 Release 会撞上
+      # `Resource not accessible by integration`。逐个上传到同一个 Release
+      # 稳定可靠，代价只是总时长翻倍。
+      max-parallel: 1
       matrix:
         include:
-          # universal = 一个 dmg 同时覆盖 Apple Silicon 和 Intel
-          - platform: macos-latest
-            args: --target universal-apple-darwin
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
           # 22.04 而非 24.04：AppImage 工具链兼容 + 产物 glibc 向下兼容更老的发行版
           - platform: ubuntu-22.04
             args: ''

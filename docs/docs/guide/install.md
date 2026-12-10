@@ -11,10 +11,11 @@
 | 平台 | 产物 |
 | --- | --- |
 | Windows x64 | `.exe`（NSIS）或 `.msi` |
-| macOS Universal | `.dmg`（Apple Silicon + Intel） |
 | Linux x64 | `.AppImage` |
 
-双击安装即可使用。macOS 版暂未签名公证，首次打开需右键应用选择「打开」。
+双击安装即可使用。
+
+macOS 版本暂停发布：GitHub Actions 的 macOS runner 持续排队后被取消，无法稳定出包。需要 macOS 版本的用户可以从源码自行构建。
 
 ### 方式二：从源码构建（开发者）
 
@@ -94,7 +95,7 @@ npm run build
 
 构建产物位于 `src-tauri/target/release/bundle/`，包含当前平台的安装包与可执行文件。
 
-> **提示**：推送 `main` 分支且 `tauri.conf.json` 版本号变更时，GitHub Actions 会自动构建 Windows / macOS / Linux 三平台安装包并发布到 [Releases](https://github.com/sfqy211/bilidanmu/releases)，标签为 `app-v<version>`。
+> **提示**：推送 `main` 分支且 `tauri.conf.json` 版本号变更时，GitHub Actions 会自动构建 Windows / Linux 安装包并发布到 [Releases](https://github.com/sfqy211/bilidanmu/releases)，标签为 `app-v<version>`。版本号未变化的提交不会触发构建。
 
 ## 文档站
 
