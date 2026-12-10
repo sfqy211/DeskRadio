@@ -1,19 +1,3 @@
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StreamInfo {
-    pub current_qn: u64,
-    pub accept_qn: Vec<u64>,
-    pub base_url: String,
-    pub url_info: Vec<UrlInfo>,
-    /// 完整 CDN 流 URL: host + base_url + extra
-    pub stream_url: String,
-    /// 本地代理 URL: http://127.0.0.1:{PORT}/live-audio
-    pub proxy_url: String,
-}
+//! 保留客户端原有模块路径，实现在共享核心 `danmaku-kit` 中维护。
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UrlInfo {
-    pub host: String,
-    pub extra: String,
-}
+pub use danmaku_kit::models::stream::*;

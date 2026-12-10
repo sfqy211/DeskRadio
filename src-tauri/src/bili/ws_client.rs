@@ -742,6 +742,7 @@ mod tests {
             reply_username: None,
             contribution_rank: None,
             bubble_color: None,
+            extra: Default::default(),
         }
     }
 

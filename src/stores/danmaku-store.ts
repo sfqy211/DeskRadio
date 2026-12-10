@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { eventCategory, isBlockable, isSuperChat } from "@danmaku-kit/ui";
 import type { DanmakuMessage } from "@/types/danmaku";
 import type { BlockedUser } from "@/types/bilibili";
 
@@ -51,9 +52,8 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
     const message = pendingTrans && pendingTrans !== incoming.contentTrans
       ? { ...incoming, contentTrans: pendingTrans }
       : incoming;
-    // 开播/下播是系统标记，非用户消息，不做屏蔽过滤
-    const isSessionMarker = message.type === "live" || message.type === "preparing";
-    if (!isSessionMarker) {
+    // 开播/下播等会话标记与系统行不做屏蔽过滤（规则见 @danmaku-kit/ui）
+    if (isBlockable(message.type)) {
       // 屏蔽过滤：用户 UID 或关键词匹配
       if (message.uid && state.blockedUsers.some((u) => u.uid === message.uid)) {
         continue;
@@ -62,18 +62,18 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
         continue;
       }
     }
-    // 进场/点赞进活动栏
-    if (message.type === "entry" || message.type === "like") {
+    // 分栏规则与共享包保持一致：chat / gift / activity
+    const category = eventCategory(message.type);
+    if (category === "activity") {
       newActivity.push(message);
       continue;
     }
-    const isGift = message.type === "gift" || message.type === "superChat" || message.type === "guard";
-    if (isGift) {
+    if (category === "gift") {
       newGift.push(message);
-      if (message.type === "superChat") superChatCount += 1;
+      if (isSuperChat(message.type)) superChatCount += 1;
       if (message.type === "guard") guardCount += 1;
       // 简化 SC 双重显示：礼物栏完整卡片之外，弹幕栏追加简化行
-      if (message.type === "superChat" && state.scInDanmaku) {
+      if (isSuperChat(message.type) && state.scInDanmaku) {
         newDanmaku.push(message);
       }
     } else {

@@ -930,14 +930,32 @@ dependencies = [
 [[package]]
 name = "danmaku-kit"
 version = "0.1.0"
-source = "git+https://github.com/sfqy211/DanmakuKit.git?rev=54370236fed99153cd8aceeccc7599b6da0631b0#54370236fed99153cd8aceeccc7599b6da0631b0"
+source = "git+https://github.com/sfqy211/DanmakuKit.git?rev=7f5288d5ded1476a1128d4ace48c11440b79fa8d#7f5288d5ded1476a1128d4ace48c11440b79fa8d"
 dependencies = [
  "base64 0.22.1",
+ "blake2",
  "brotli 7.0.0",
+ "chrono",
  "flate2",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "indexmap 2.14.2",
  "log",
+ "md-5",
+ "native-tls",
+ "prost",
+ "rand 0.8.8",
+ "regex",
+ "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "sha3",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
  "uuid",
 ]
 

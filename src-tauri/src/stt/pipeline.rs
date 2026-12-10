@@ -6,7 +6,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bytes::Bytes;
 use sherpa_onnx::{
     LinearResampler, OfflineRecognizer, OfflineRecognizerConfig, OnlineRecognizer,
     OnlineRecognizerConfig, OnlineStream, SileroVadModelConfig, VadModelConfig,
@@ -28,13 +27,9 @@ use crate::stt::SttTranscript;
 const TARGET_SAMPLE_RATE: u64 = 16000;
 
 /// Messages on the bytes channel from the proxy tee.
-pub enum PipelineMessage {
-    /// FLV stream bytes to demux/decode/recognize.
-    Bytes(Bytes),
-    /// A new tee connection replaced the old one: reset the audio timeline
-    /// (epoch bump) so timestamps stay meaningful for the fresh stream.
-    ResetStream,
-}
+///
+/// 定义在共享核心 `danmaku-kit::stream_proxy`，与流代理共用同一类型。
+pub use danmaku_kit::stream_proxy::PipelineMessage;
 
 /// 模型家族标记（`model.meta.json` 优先，目录内容启发式兜底）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
