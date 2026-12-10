@@ -127,7 +127,7 @@ cargo test --manifest-path ../DanmakuKit/Cargo.toml --workspace --locked
 
 公共前端包的回归在同级 `DanmakuKit` 根目录运行 `npm test`，该命令先构建包，再执行 Node 内置测试。打包消费验证使用 `npm pack --workspace @danmaku-kit/ui` 的产物，视觉与交互验证记录放在客户端 `tests/` 中。客户端的 `npm run typecheck`、`npm run build:renderer` 会先构建共享 UI。
 
-干净环境先按根 README 检出 `node scripts/shared-core-revision.mjs` 输出的公共修订，再按公共包、客户端、docs 的顺序安装依赖。CI 同样将两仓放在 workspace 内相邻的 `DeskRadio/` 与 `DanmakuKit/` 目录。`.github/workflows/ci.yml` 验证三平台 renderer 与原生 debug 构建、Rust 回归和独立 docs 构建，公共仓库的 CI 验证共享包自身。发布工作流保留版本 tag 判断，已有 tag 时的跳过结果需要与构建检查结果分别核对。
+干净环境先按根 README 检出 `node scripts/shared-core-revision.mjs --ref` 输出的公共 tag，再按公共包、客户端、docs 的顺序安装依赖。CI 同样将两仓放在 workspace 内相邻的 `DeskRadio/` 与 `DanmakuKit/` 目录。`.github/workflows/ci.yml` 验证三平台 renderer 与原生 debug 构建、Rust 回归和独立 docs 构建，公共仓库的 CI 验证共享包自身。发布工作流保留版本 tag 判断，已有 tag 时的跳过结果需要与构建检查结果分别核对。
 
 ```bash
 cd src-tauri

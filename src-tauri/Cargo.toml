@@ -17,7 +17,7 @@ gift-send = []
 tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
-danmaku-kit = { git = "https://github.com/sfqy211/DanmakuKit.git", rev = "e91aea5", features = ["full"] }
+danmaku-kit = { version = "=0.1.0", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 prost = "0.14"

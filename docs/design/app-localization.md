@@ -72,7 +72,7 @@
 
 1. 在同级仓库 `../danmaku-kit/packages/ui/src/DanmakuMessageItem.tsx` 为组件自身生成的菜单项、提示和无障碍名称提供可选文案参数。对含等级数字等内容的词条使用格式化回调。缺省值采用现有中文，且公共组件只依赖传入的数据和文案。
 2. 在 [应用侧 DanmakuMessageItem](../../src/components/danmaku/DanmakuMessageItem.tsx) 组装当前语言的标签与回调，并传给共享组件。顺手验证 memo 或虚拟列表中的已存在条目也会更新语言。
-3. 先在共享仓库跑 `npm test`，确认未传入文案的消费方与传入英文的消费方都能工作。共享改动可被客户端 CI 拉取后，更新客户端 `src-tauri/Cargo.toml` 的共享 Git revision 及 `src-tauri/Cargo.lock`。核对 `node scripts/shared-core-revision.mjs` 输出对应 SHA，再跑客户端与文档站构建。
+3. 先在共享仓库跑 `npm test`，确认未传入文案的消费方与传入英文的消费方都能工作。共享改动可被客户端 CI 拉取后，更新客户端 `src-tauri/Cargo.toml` 的 `danmaku-kit` 版本号并跑 `cargo update -p danmaku-kit --precise <version>`。核对 `node scripts/shared-core-revision.mjs` 输出与新版本一致，再跑客户端与文档站构建。
 
 ### 第二批验收与发布
 
@@ -91,7 +91,7 @@
 
 ## 执行检查
 
-先读 [测试手册](../../tests/README.md)，确认同级 `danmaku-kit` 的 HEAD 与 `node scripts/shared-core-revision.mjs` 一致。两批实现都从客户端仓库根目录执行以下检查。
+先读 [测试手册](../../tests/README.md)，确认同级 `danmaku-kit` 检出的 tag 与 `node scripts/shared-core-revision.mjs --ref` 一致。两批实现都从客户端仓库根目录执行以下检查。
 
 ```powershell
 npm run typecheck

@@ -1,14 +1,14 @@
 # AGENTS.md
 
 ## Use these commands
-- Shared UI/protocol core: the app consumes the sibling repo `sfqy211/DanmakuKit` (`@danmaku-kit/ui` + the Rust `danmaku-kit` crate). In a clean checkout prepare it **before** `npm ci`:
+- Shared UI/protocol core: the Rust `danmaku-kit` crate comes from crates.io (exact version), the React `@danmaku-kit/ui` package is still linked from the sibling repo `sfqy211/DanmakuKit` via `file:`. Prepare the sibling repo **before** `npm ci`:
   ```bash
   git clone https://github.com/sfqy211/DanmakuKit.git ../DanmakuKit
-  git -C ../DanmakuKit checkout --detach "$(node scripts/shared-core-revision.mjs)"
+  git -C ../DanmakuKit checkout --detach "$(node scripts/shared-core-revision.mjs --ref)"
   npm --prefix ../DanmakuKit ci && npm --prefix ../DanmakuKit run build
   npm ci
   ```
-  `scripts/shared-core-revision.mjs` reads the pinned revision from `src-tauri/Cargo.toml`, so frontend and Rust use the same source.
+  `scripts/shared-core-revision.mjs` reads the shared-core version from `src-tauri/Cargo.toml`: without flags it prints the crate version (`0.1.0`), with `--ref` it prints the matching tag (`v0.1.0`). Both frontend source and Rust dependency come from that single value.
 - Full desktop dev: `npm run dev`.
 - Mock live room dev: `npm run dev:mock` (see Testing).
 - Gift-enabled dev: `npm run dev:gift`.
@@ -40,6 +40,15 @@
 - Release changelog is parsed from conventional commit subjects (`feat:` / `fix:` / `refactor:`); anything else lands in "其他".
 - CI gates on `npm run typecheck` and `cargo check` (in `src-tauri/`) before building, and deletes `src-tauri/target/sherpa-onnx-prebuilt` first (rust-cache leaves empty dirs that defeat sherpa-onnx-sys's "download if dir exists" check).
 - Public documentation lives in `LiveLoom-Docs` and is deployed by its own Pages workflow. The old `docs/` Docusaurus site is legacy and no longer deployed; `website/` no longer exists.
+
+## Shared core release flow (danmaku-kit)
+- The Rust crate `danmaku-kit` is consumed from **crates.io** with an exact version pin in `src-tauri/Cargo.toml`: `danmaku-kit = { version = "=0.1.0", features = ["full"] }`. Never use `^` while the API is unstable.
+- The React package `@danmaku-kit/ui` is **not published to npm yet**; `package.json` links it with `file:../DanmakuKit/packages/ui`. Build the sibling repo before `npm ci`.
+- Shared-core version lives in exactly one place: the version string in `src-tauri/Cargo.toml`. `node scripts/shared-core-revision.mjs` prints it; add `--ref` to get the matching git tag (`v<version>`) used by CI to check out the source for the frontend link.
+- Upgrading the shared core: bump the version pin, run `cargo update -p danmaku-kit --precise <version>`, then `node scripts/shared-core-revision.mjs --ref` and check out that tag in `../DanmakuKit` before rebuilding the frontend.
+- Publishing a new shared version is done **in the DanmakuKit repo**, not here: `./scripts/publish.sh --version x.y.z` (or `--dry-run` to validate). It updates both package versions, runs all tests, packages, publishes, commits and tags. Requires `cargo login` with a verified crates.io email.
+- Mirror caveat: newly published crates may be missing from `mirrors.ustc.edu.cn` for hours. `rsproxy.cn` syncs in minutes; if `cargo` reports `no matching package named danmaku-kit found`, switch the registry source or wait.
+- Full details: https://sfqy211.github.io/LiveLoom-Docs/danmaku-kit/release/
 
 ## Repo shape
 - 产品显示名是 **DeskRadio**，中文名「工位电台」只出现在首页、发布页、文档和关于页等介绍性文案里。GitHub 仓库名和本地目录是 `DeskRadio`；共享核心仓库名和本地目录是 `DanmakuKit`（npm 包 `@danmaku-kit/ui` 与 Rust crate `danmaku-kit`）。`bilidanmu.db`、`BILIDANMU_MOCK`、`bilidanmu-theme` 存储键和 AppData 目录（由 identifier `com.sfqy.bilidanmu` 决定）保留旧标识——改这些会丢用户数据。

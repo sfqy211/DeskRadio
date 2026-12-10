@@ -43,15 +43,19 @@ DeskRadio（工位电台，原 BiliDanmu）是一款 B 站直播弹幕与听视�
 
 ## 开发
 
-需要 Node.js 20.19+、Rust stable 与对应平台的 Tauri 系统依赖。前端 UI 与 Rust 协议层都依赖同级的公共仓库 `DanmakuKit`，首次开发先准备好：
+需要 Node.js 20.19+、Rust stable 与对应平台的 Tauri 系统依赖。
+
+Rust 侧的 `danmaku-kit` 从 crates.io 按精确版本安装，无需本地源码。前端 `@danmaku-kit/ui` 仍用同级目录的 `file:` 链接，首次开发需要准备公共仓库：
 
 ```bash
 git clone https://github.com/sfqy211/DanmakuKit.git ../DanmakuKit
-git -C ../DanmakuKit checkout --detach "$(node scripts/shared-core-revision.mjs)"
+git -C ../DanmakuKit checkout --detach "$(node scripts/shared-core-revision.mjs --ref)"
 npm --prefix ../DanmakuKit ci
 npm --prefix ../DanmakuKit run build
 npm ci
 ```
+
+`scripts/shared-core-revision.mjs` 从 `src-tauri/Cargo.toml` 读取共享核心版本：默认输出 crate 版本号（如 `0.1.0`），加 `--ref` 输出可检出的 tag（如 `v0.1.0`）。前端源码与 Rust 依赖版本由同一个值推导，不会脱节。
 
 之后常用命令：
 

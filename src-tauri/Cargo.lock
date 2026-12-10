@@ -930,7 +930,8 @@ dependencies = [
 [[package]]
 name = "danmaku-kit"
 version = "0.1.0"
-source = "git+https://github.com/sfqy211/DanmakuKit.git?rev=e91aea5#e91aea5997406da5088b585a173145d260513c90"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96a52aae9b42fc948f696119f15e8b59535111752ebd77da8d5e7db259d18ff4"
 dependencies = [
  "base64 0.22.1",
  "blake2",

@@ -49,7 +49,7 @@ jobs:
         id: core
         shell: bash
         run: |
-          revision="$(node scripts/shared-core-revision.mjs)"
+          revision="$(node scripts/shared-core-revision.mjs --ref)"
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
 
       - name: Checkout shared core

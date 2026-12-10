@@ -24,13 +24,13 @@
 git clone https://github.com/sfqy211/bilidanmu.git
 cd bilidanmu
 git clone https://github.com/sfqy211/danmaku-kit.git ../danmaku-kit
-git -C ../danmaku-kit checkout --detach "$(node scripts/shared-core-revision.mjs)"
+git -C ../danmaku-kit checkout --detach "$(node scripts/shared-core-revision.mjs --ref)"
 npm --prefix ../danmaku-kit ci
 npm --prefix ../danmaku-kit run build
 npm ci
 ```
 
-`scripts/shared-core-revision.mjs` 从 `src-tauri/Cargo.toml` 读取公共核心的固定修订，保证前端与 Rust 使用同一份源码。
+`scripts/shared-core-revision.mjs` 从 `src-tauri/Cargo.toml` 读取公共核心版本：默认输出 crate 版本号，加 `--ref` 输出可检出的 tag。Rust 依赖从 crates.io 安装，前端通过 `file:` 链接使用同一版本的源码。
 
 ## 环境要求
 
