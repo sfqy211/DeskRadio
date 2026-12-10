@@ -20,9 +20,8 @@ pub async fn list(
     // 开播状态缓存以 UID 为键，房间本身用 room_id
     let statuses = state
         .live_status
-        .lock()
-        .ok()
-        .and_then(|value| value.clone())
+        .borrow()
+        .clone()
         .unwrap_or_default();
 
     let mut items: Vec<serde_json::Value> = rooms

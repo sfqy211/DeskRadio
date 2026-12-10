@@ -11,15 +11,17 @@ use tauri::{
 use tokio::sync::{mpsc, watch};
 
 enum WindowRequest {
+    Startup,
     Toggle,
     Reveal,
+    ShowMain,
     SwitchRoom(u64),
 }
 
 #[derive(Default)]
 pub(crate) struct WindowActions {
     requests: OnceLock<mpsc::UnboundedSender<WindowRequest>>,
-    requested: AtomicBool,
+    startup_danmaku: AtomicBool,
     quitting: AtomicBool,
     main_listeners: watch::Sender<HashSet<String>>,
 }
@@ -55,8 +57,11 @@ pub(crate) fn is_quitting(app: &AppHandle) -> bool {
     app.state::<WindowActions>().quitting.load(Ordering::Acquire)
 }
 
-pub(crate) fn user_requested_window(app: &AppHandle) -> bool {
-    app.state::<WindowActions>().requested.load(Ordering::Acquire)
+pub(crate) fn initialize_window(app: &AppHandle, silent: bool, danmaku: bool) {
+    app.state::<WindowActions>().startup_danmaku.store(danmaku, Ordering::Release);
+    if !silent {
+        request_window(app, WindowRequest::Startup);
+    }
 }
 
 /// 立即收起界面，再停止自动任务、断开连接、销毁窗口并退出进程。
@@ -179,7 +184,6 @@ fn request_window(app: &AppHandle, request: WindowRequest) {
     if actions.quitting.load(Ordering::Acquire) {
         return;
     }
-    actions.requested.store(true, Ordering::Release);
     let sender = actions.requests.get_or_init(|| {
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let app = app.clone();
@@ -199,12 +203,39 @@ fn request_window(app: &AppHandle, request: WindowRequest) {
 }
 
 async fn apply_window_request(app: &AppHandle, request: WindowRequest) -> Result<(), String> {
-    if let WindowRequest::SwitchRoom(room_id) = request {
-        return crate::commands::room::switch_room_from_tray(app, room_id).await;
+    use crate::commands::{room, video_window};
+
+    let startup_danmaku = app.state::<WindowActions>().startup_danmaku.swap(false, Ordering::AcqRel);
+    match request {
+        WindowRequest::SwitchRoom(room_id) => return room::switch_room_from_tray(app, room_id).await,
+        WindowRequest::ShowMain => {
+            let main = crate::window_shell::ensure_main_window(app).await?;
+            crate::focus::capture();
+            show_window(&main);
+            let live_result = room::close_live_window_from_tray(app).await;
+            let video_result = video_window::close_video_danmaku_window(
+                app.clone(), Some(false), app.state::<video_window::VideoWindowState>(),
+            ).await;
+            return live_result.and(video_result);
+        }
+        _ => {}
     }
     let window = match current_window(app) {
         Some(window) => window,
         None => {
+            if startup_danmaku {
+                let exit_target = if matches!(request, WindowRequest::Startup) {
+                    room::DanmakuExitTarget::Main
+                } else {
+                    crate::focus::capture();
+                    room::DanmakuExitTarget::Tray
+                };
+                match room::open_startup_danmaku_window(app, exit_target).await {
+                    Ok(true) => return Ok(()),
+                    Ok(false) => {}
+                    Err(error) => log::warn!("启动弹幕窗口失败，回退主窗口: {error}"),
+                }
+            }
             let main = crate::window_shell::ensure_main_window(app).await?;
             current_window(app).unwrap_or(main)
         }
@@ -258,6 +289,7 @@ fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
     let id = event.id.as_ref();
 
     match id {
+        "show-main" => request_window(app, WindowRequest::ShowMain),
         "quit" => {
             quit_app(app);
         }
@@ -361,7 +393,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // 缓存尚未建立时退回显示全部，避免启动期空列表）。
     // 注意状态映射按 UID 键控（get_status_info_by_uids），不是房间号。
     let rooms = room_store::load_rooms(state.inner()).unwrap_or_default();
-    let live_status = state.live_status.lock().unwrap().clone();
+    let live_status = state.live_status.borrow().clone();
     let visible_rooms: Vec<_> = match &live_status {
         Some(map) => rooms
             .iter()
@@ -420,6 +452,8 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
+    let show_main = MenuItem::with_id(app, "show-main", messages.return_to_main, true, None::<&str>)?;
+    menu.append(&show_main)?;
     let quit = MenuItem::with_id(app, "quit", messages.quit, true, None::<&str>)?;
     menu.append(&quit)?;
 

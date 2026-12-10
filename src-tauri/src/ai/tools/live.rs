@@ -50,9 +50,9 @@ pub async fn get_context(
     });
     let live_status = state
         .live_status
-        .lock()
-        .ok()
-        .and_then(|map| map.as_ref().and_then(|map| {
+        .borrow()
+        .as_ref()
+        .and_then(|map| {
             // live_status 以 UID 为键，需要先取房间的 uid
             let uid = mock_info
                 .as_ref()
@@ -65,7 +65,7 @@ pub async fn get_context(
                         .uid
                 })?;
             map.get(&uid).cloned()
-        }));
+        });
 
     let live_start_time = live_status.as_ref().and_then(|status| status.live_start_time);
     let is_live = live_status.as_ref().map(|status| status.is_live).unwrap_or(false);

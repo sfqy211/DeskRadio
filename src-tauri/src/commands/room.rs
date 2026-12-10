@@ -256,29 +256,26 @@ pub(crate) fn refresh_danmaku_window_title(window: &tauri::WebviewWindow) -> tau
 }
 
 /// 切换当前房间并做全部联动：保存选择、刷新托盘、通知前端原地切路由。
-/// 返回房间是否真的发生了变化。
 fn apply_room_switch_bookkeeping(
     app: &tauri::AppHandle,
     room_id: u64,
     state: &AppState,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     let previous = crate::selections_store::load_values(state, &["currentRoomId".to_string()])
         .ok()
         .and_then(|mut m| m.remove("currentRoomId"))
         .and_then(|v| v.as_u64());
 
-    if previous == Some(room_id) {
-        return Ok(false);
+    if previous != Some(room_id) {
+        let mut entries = serde_json::Map::new();
+        entries.insert("currentRoomId".to_string(), serde_json::json!(room_id));
+        crate::selections_store::save_values(state, &entries).map_err(|e| e.to_string())?;
+        let _ = tray::refresh_tray(app);
     }
 
-    let mut entries = serde_json::Map::new();
-    entries.insert("currentRoomId".to_string(), serde_json::json!(room_id));
-    crate::selections_store::save_values(state, &entries).map_err(|e| e.to_string())?;
-    let _ = tray::refresh_tray(app);
-
-    use tauri::Emitter;
+    // 从选房页进入上次保存的房间时，选择值虽然未变，弹幕窗口仍需切换路由。
     let _ = app.emit("room-switched", room_id);
-    Ok(true)
+    Ok(())
 }
 
 /// 创建常驻弹幕窗口。`room_id` 为 None 时打开「未选择直播间」默认引导页（/danmaku）。
@@ -759,16 +756,13 @@ async fn switch_room_with_exit_target(
 ) -> Result<(), String> {
     let mut exit_target = state.danmaku_exit_target.lock().await;
 
-    let changed = apply_room_switch_bookkeeping(app, room_id, state)?;
+    apply_room_switch_bookkeeping(app, room_id, state)?;
 
-    // 与 open_danmaku_window 一致：无论窗口是否已存在都让主窗口暂停视频。
-    // 不能依赖 room-switched（同房间重复进入时它不触发）
+    // 与 open_danmaku_window 一致：进入弹幕窗口时通知主窗口暂停视频。
     notify_main_window(app, "danmaku-entered", room_id);
 
     if let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) {
-        if changed {
-            let _ = window.set_title(&danmaku_window_title(state, room_id));
-        }
+        let _ = window.set_title(&danmaku_window_title(state, room_id));
         // 从托盘/切换器选房时光标停在别处，隐身态下窗口可能不可见：
         // 显式唤出（窗口本身被隐藏时不处理，保持"隐藏保持隐藏"的语义）
         crate::window_stealth::force_reveal(app, DANMAKU_WINDOW_LABEL);
@@ -813,7 +807,7 @@ pub async fn exit_room(
     room_id: u64,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    close_danmaku_with_exit_target(&app, state.inner()).await?;
+    close_danmaku_with_exit_target(&app, state.inner(), false).await?;
     // 告知主窗口已离开直播间：视频保持暂停，由用户经底部播放条手动恢复
     notify_main_window(&app, "room-exited", room_id);
     Ok(())
@@ -845,46 +839,63 @@ pub async fn open_danmaku_home(
     Ok(())
 }
 
-/// 从弹幕窗口默认页退出：销毁弹幕窗并回到打开前的界面状态。
+/// 从弹幕窗口默认页点击「返回主页面」。
 /// 与 exit_room 不同：无直播间语义，不动 currentRoomId（下次启动仍可恢复）。
 #[tauri::command]
 pub async fn close_danmaku_window(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    close_danmaku_with_exit_target(&app, state.inner()).await
+    close_danmaku_with_exit_target(&app, state.inner(), true).await
 }
 
-async fn close_danmaku_with_exit_target(app: &tauri::AppHandle, state: &AppState) -> Result<(), String> {
+async fn close_danmaku_with_exit_target(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    return_to_main: bool,
+) -> Result<(), String> {
     // 与开窗和切房共用同一把锁，避免关闭流程读取到其它窗口的返回目标。
     let exit_target = state.danmaku_exit_target.lock().await;
     let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) else {
         return Ok(());
     };
-    let return_to_main = matches!(*exit_target, DanmakuExitTarget::Main);
+    let return_to_main = return_to_main || matches!(*exit_target, DanmakuExitTarget::Main);
     if return_to_main {
         crate::window_shell::ensure_main_window(app).await?;
     }
-    window_state::save_now(app, DANMAKU_WINDOW_LABEL);
-    window.destroy().map_err(|error| error.to_string())?;
+    destroy_live_window(&window)?;
     if return_to_main {
         show_main_window(app);
     }
     Ok(())
 }
 
-/// 启动即弹幕窗流程（设置 startup_view = danmaku 且非静默启动时由 setup 调起）：
-/// 未添加任何直播间时直接显示主页面（弹幕窗口无从选择，回主页添加更顺手）；
-/// 上次观看的直播间仍保存在房间列表中则直接恢复进入，否则打开默认引导页。
-/// 创建失败时兜底显示主窗口，避免启动后一个窗口都看不见。
-pub async fn startup_open_danmaku_window(app: tauri::AppHandle) {
-    let state = app.state::<AppState>();
+fn destroy_live_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    window_state::save_now(window.app_handle(), DANMAKU_WINDOW_LABEL);
+    window.destroy().map_err(|error| error.to_string())
+}
 
-    // 房间列表为空（新用户/全部移除）：启动直接打开主页面
-    let rooms = crate::room_store::load_rooms(state.inner()).unwrap_or_default();
+pub(crate) async fn close_live_window_from_tray(app: &tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _guard = state.danmaku_exit_target.lock().await;
+    if let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) {
+        destroy_live_window(&window)?;
+        crate::commands::websocket::disconnect_danmaku_stream(app.state()).await?;
+        crate::commands::stt::stop_stt_pipeline(state.inner()).await?;
+    }
+    Ok(())
+}
+
+/// 首次显示弹幕窗口时，只自动进入确认开播的上次房间。
+/// 没有可恢复的房间时显示选房页，没有保存任何房间时由调用方打开主页面。
+pub(crate) async fn open_startup_danmaku_window(
+    app: &tauri::AppHandle,
+    target: DanmakuExitTarget,
+) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let rooms = room_store::load_rooms(state.inner()).unwrap_or_default();
     if rooms.is_empty() {
-        show_main_window(&app);
-        return;
+        return Ok(false);
     }
 
     let last_room = crate::selections_store::load_values(state.inner(), &["currentRoomId".to_string()])
@@ -892,24 +903,38 @@ pub async fn startup_open_danmaku_window(app: tauri::AppHandle) {
         .and_then(|mut m| m.remove("currentRoomId"))
         .and_then(|v| v.as_u64());
 
-    let result = if let Some(room_id) = last_room {
-        // 恢复的房间必须仍在已保存列表中（可能已被移除）
-        if rooms.iter().any(|room| room.room_id == room_id) {
-            open_danmaku_window(app.clone(), room_id, state).await
-        } else {
-            open_danmaku_home(app.clone(), state).await
-        }
-    } else {
-        open_danmaku_home(app.clone(), state).await
+    let room_id = match rooms.iter().find(|room| Some(room.room_id) == last_room) {
+        Some(room) if is_live_on_startup(state.inner(), room).await => Some(room.room_id),
+        _ => None,
     };
 
-    if let Err(error) = result {
-        log::error!("启动弹幕窗口失败，回退主窗口: {error}");
-        if let Some(main) = app.get_webview_window("main") {
-            let _ = main.show();
-            let _ = main.set_focus();
-        }
+    let mut exit_target = state.danmaku_exit_target.lock().await;
+    if tray::is_quitting(app) || app.get_webview_window(DANMAKU_WINDOW_LABEL).is_some() {
+        return Ok(false);
     }
+    create_danmaku_window(app, room_id, state.inner()).await?;
+    *exit_target = target;
+    hide_main_window(app);
+    Ok(true)
+}
+
+async fn is_live_on_startup(state: &AppState, room: &Room) -> bool {
+    use crate::bili::mock;
+    use std::time::Duration;
+
+    if room.room_id == mock::MOCK_ROOM_ID && mock::is_enabled() {
+        return mock::state().lock().unwrap().live;
+    }
+    let Some(uid) = room.uid else { return false };
+    let mut status = state.live_status.subscribe();
+    // 短暂等待已在后台执行的首轮查询，避免网络不可用时挡住界面。
+    tokio::time::timeout(Duration::from_millis(350), status.wait_for(Option::is_some))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .is_some_and(|snapshot| {
+            snapshot.as_ref().and_then(|rooms| rooms.get(&uid)).is_some_and(|room| room.is_live)
+        })
 }
 
 fn extract_number(input: &str, label: &str) -> Result<u64, String> {
@@ -1045,11 +1070,13 @@ pub(crate) async fn refresh_live_status_cache(app: &tauri::AppHandle) -> bool {
     // 观察到新场次时回填上次开播时间、并用实时标题覆盖旧标题（未开播房间保留最近一场，供列表展示）
     let titles_changed = persist_live_snapshot(state.inner(), &fresh);
 
-    let mut cache = state.live_status.lock().unwrap();
-    let changed = cache.as_ref() != Some(&fresh);
-    if changed {
+    let changed = state.live_status.send_if_modified(|cache| {
+        if cache.as_ref() == Some(&fresh) {
+            return false;
+        }
         *cache = Some(fresh);
-    }
+        true
+    });
     changed || titles_changed
 }
 

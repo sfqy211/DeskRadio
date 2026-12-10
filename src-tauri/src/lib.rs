@@ -97,7 +97,7 @@ pub struct AppState {
     /// 最近一次全局快捷键注册的失败清单（设置页展示；空 = 全部成功）
     pub shortcut_errors: std::sync::Mutex<Vec<String>>,
     /// 已保存房间的开播状态缓存（None = 尚未成功拉取，托盘退回显示全部房间）
-    pub live_status: std::sync::Mutex<Option<HashMap<u64, crate::models::room::LiveStatusInfo>>>,
+    pub live_status: tokio::sync::watch::Sender<Option<HashMap<u64, crate::models::room::LiveStatusInfo>>>,
     /// 直播间的滚动上下文（最近弹幕/礼物/指标）。MCP server 跑在 Rust 进程内，
     /// 拿不到前端的 zustand store，所以 ws 客户端在此额外留一份
     pub live_context: std::sync::Mutex<ai::context::LiveContext>,
@@ -126,27 +126,6 @@ pub struct EmotePanelSaved {
     pub size: (f64, f64),
     /// 面板展开瞬间的窗口位置（物理像素），收起时回算拖动位移
     pub open_pos: (i32, i32),
-}
-
-async fn open_startup_window(app: tauri::AppHandle, startup_danmaku: bool) {
-    let main = match window_shell::ensure_main_window(&app).await {
-        Ok(window) => window,
-        Err(error) => {
-            if !tray::is_quitting(&app) {
-                log::error!("启动主窗口失败：{error}");
-            }
-            return;
-        }
-    };
-    if tray::is_quitting(&app) || tray::user_requested_window(&app) {
-        return;
-    }
-    if startup_danmaku {
-        commands::room::startup_open_danmaku_window(app).await;
-    } else {
-        let _ = main.show();
-        let _ = main.set_focus();
-    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -228,7 +207,7 @@ pub fn run() {
             danmaku_emote_saved: std::sync::Mutex::new(None),
             danmaku_stealth: std::sync::Mutex::new(HashMap::new()),
             shortcut_errors: std::sync::Mutex::new(Vec::new()),
-            live_status: std::sync::Mutex::new(None),
+            live_status: tokio::sync::watch::Sender::default(),
             live_context: std::sync::Mutex::new(ai::context::LiveContext::new()),
             ai_pending_confirm: std::sync::Mutex::new(ai::confirm::ConfirmRegistry::default()),
             ai_frame_requests: std::sync::Mutex::new(ai::frame::FrameRegistry::default()),
@@ -411,10 +390,9 @@ pub fn run() {
                 }
             }
 
+            tray::initialize_window(app.handle(), silent_start, startup_danmaku);
             if silent_start {
                 log::info!("静默启动：原生托盘就绪，首次使用窗口时创建界面");
-            } else {
-                tauri::async_runtime::spawn(open_startup_window(app.handle().clone(), startup_danmaku));
             }
             Ok(())
         })
