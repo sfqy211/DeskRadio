@@ -11,11 +11,9 @@ import { useDanmakuStore } from "@/stores/danmaku-store";
 import { useVideoAudioStore } from "@/stores/video-audio-store";
 import { useTheme } from "@/hooks/useTheme";
 import { useUiScale } from "@/hooks/useUiScale";
-import { useUpdateCheck } from "@/hooks/useUpdateCheck";
 import { useErrorCapture } from "@/hooks/useErrorCapture";
 import { useLiveFrameCapture } from "@/hooks/useLiveFrameCapture";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { UpdateDialog } from "@/components/ui/UpdateDialog";
 import { ConfirmRequestDialog } from "@/components/ai/ConfirmRequestDialog";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { VideoWindowBridge } from "@/components/listen/VideoWindowBridge";
@@ -31,7 +29,6 @@ export default function App() {
   useLiveFrameCapture();
   const navigate = useNavigate();
   const location = useLocation();
-  const { updateInfo, dismiss } = useUpdateCheck();
   const { setAccounts, setActiveAccount } = useAuthStore();
   const setCurrentRoomId = useRoomStore((state) => state.setCurrentRoomId);
   const setRooms = useRoomStore((state) => state.setRooms);
@@ -223,7 +220,6 @@ export default function App() {
       <ErrorBoundary>
         <Outlet />
       </ErrorBoundary>
-      <UpdateDialog updateInfo={updateInfo} onDismiss={dismiss} />
       {/* AI 确认弹窗挂在根部：AI 可能在任何页面上发起需要确认的操作 */}
       {isMainWindow && <ConfirmRequestDialog />}
     </>

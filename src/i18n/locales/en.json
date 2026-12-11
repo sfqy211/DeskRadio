@@ -1049,6 +1049,7 @@
       "disclaimerText": "This open-source software is for educational and research use. You are responsible for the consequences of using it. Compatibility with Bilibili and continued availability are not guaranteed. Follow applicable laws and do not use the software for commercial purposes. The app does not collect user data."
     },
     "update": {
+      "available": "Update available",
       "found": "New version v",
       "current": "Current version v",
       "downloading": "Downloading",
@@ -1058,7 +1059,7 @@
       "msi": "MSI mirror",
       "zip": "ZIP mirror",
       "github": "Download from GitHub",
-      "later": "Remind me later",
+      "close": "Close",
       "downloadFailed": "Download failed",
       "openFailed": "Could not open file"
     },

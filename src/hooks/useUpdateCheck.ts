@@ -1,67 +1,70 @@
-import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getAppVersion } from "@/lib/constants";
+import { queryClient } from "@/lib/query-client";
 import { tauriCommands } from "@/lib/tauri";
 import type { UpdateInfo } from "@/types/bilibili";
 
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 小时
 const LAST_CHECK_KEY = "lastUpdateCheck";
+const UPDATE_QUERY_KEY = ["app-update"] as const;
 
-function shouldAutoCheck(): boolean {
-  try {
-    const last = localStorage.getItem(LAST_CHECK_KEY);
-    if (!last) return true;
-    return Date.now() - Number(last) > CHECK_INTERVAL_MS;
-  } catch {
-    return true;
-  }
+interface CachedUpdateCheck {
+  checkedAt: number;
+  info: UpdateInfo;
 }
 
-function markChecked() {
+function readLastCheck(): CachedUpdateCheck | null {
   try {
-    localStorage.setItem(LAST_CHECK_KEY, String(Date.now()));
+    const cached = JSON.parse(localStorage.getItem(LAST_CHECK_KEY) ?? "null") as CachedUpdateCheck | null;
+    if (typeof cached?.checkedAt === "number" && typeof cached.info?.currentVersion === "string"
+        && typeof cached.info.hasUpdate === "boolean" && Array.isArray(cached.info.assets)) {
+      return cached;
+    }
   } catch {
-    // ignore
+    // 旧记录或 WebView 存储不可用时重新检查。
   }
+  return null;
 }
 
-export function useUpdateCheck() {
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+async function requestUpdateCheck(): Promise<UpdateInfo> {
+  const info = await tauriCommands.update.check();
+  try {
+    localStorage.setItem(LAST_CHECK_KEY, JSON.stringify({ checkedAt: Date.now(), info }));
+  } catch {
+    // 存储失败时，本次检查结果仍可在当前窗口使用。
+  }
+  return info;
+}
 
-  const checkForUpdate = useCallback(async (silent = true) => {
-    setChecking(true);
-    try {
-      const info = await tauriCommands.update.check();
-      markChecked();
-      if (info.hasUpdate) {
-        setUpdateInfo(info);
-        setDismissed(false);
-      }
-    } catch (e) {
-      if (!silent) {
-        throw e;
-      }
-    } finally {
-      setChecking(false);
-    }
-  }, []);
+async function loadUpdateCheck(): Promise<UpdateInfo> {
+  const cached = readLastCheck();
+  const currentVersion = cached && await getAppVersion().catch(() => null);
+  if (!cached || cached.info.currentVersion !== currentVersion) {
+    return requestUpdateCheck();
+  }
 
-  const dismiss = useCallback(() => {
-    setDismissed(true);
-    setUpdateInfo(null);
-  }, []);
+  const age = Date.now() - cached.checkedAt;
+  if (age >= 0 && age < CHECK_INTERVAL_MS) return cached.info;
+  return requestUpdateCheck().catch(() => cached.info);
+}
 
-  // 启动时自动检查（每天最多一次）
-  useEffect(() => {
-    if (shouldAutoCheck()) {
-      void checkForUpdate(true);
-    }
-  }, [checkForUpdate]);
+export function checkForAppUpdate(): Promise<UpdateInfo> {
+  return queryClient.fetchQuery({
+    queryKey: UPDATE_QUERY_KEY,
+    queryFn: requestUpdateCheck,
+    staleTime: 0,
+    retry: false,
+  });
+}
 
-  return {
-    updateInfo: dismissed ? null : updateInfo,
-    checking,
-    checkForUpdate,
-    dismiss,
-  };
+export function useUpdateCheck(enabled: boolean): UpdateInfo | null {
+  const { data } = useQuery({
+    queryKey: UPDATE_QUERY_KEY,
+    queryFn: loadUpdateCheck,
+    enabled,
+    staleTime: CHECK_INTERVAL_MS,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+  return enabled && data?.hasUpdate ? data : null;
 }

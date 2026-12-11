@@ -1,7 +1,7 @@
 import { i18n, useTranslation as useDesktopTranslation } from "@/i18n";
 import { describeDesktopError } from "@/i18n/errors";
 import { formatDate } from "@/i18n/format";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ExternalLink, Download, Zap, Loader2 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
@@ -24,30 +24,24 @@ interface UpdateDialogProps {
 
 export function UpdateDialog({ updateInfo, onDismiss }: UpdateDialogProps) {
   const { t: translate } = useDesktopTranslation("desktop");
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const open = updateInfo !== null;
   const [downloading, setDownloading] = useState<string | null>(null);
   const [progress, setProgress] = useState({ downloaded: 0, total: 0 });
   const [downloadedFile, setDownloadedFile] = useState<{ path: string; name: string } | null>(null);
 
-  useEffect(() => {
-    if (!updateInfo) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onDismiss();
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [updateInfo, onDismiss]);
+  const dismiss = useCallback(() => {
+    dialogRef.current?.close();
+    onDismiss();
+  }, [onDismiss]);
 
   useEffect(() => {
-    if (!updateInfo) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (dialogRef.current && !dialogRef.current.contains(e.target as Node)) {
-        onDismiss();
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [updateInfo, onDismiss]);
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [open]);
 
   // 监听下载进度
   useEffect(() => {
@@ -85,12 +79,12 @@ export function UpdateDialog({ updateInfo, onDismiss }: UpdateDialogProps) {
     if (!downloadedFile) return;
     try {
       await tauriCommands.update.openFile(downloadedFile.path);
-      onDismiss();
+      dismiss();
     } catch (e) {
       console.error("打开文件失败:", e);
       toast.error(describeDesktopError(e, i18n.t("desktop:update.openFailed")));
     }
-  }, [downloadedFile, onDismiss]);
+  }, [downloadedFile, dismiss]);
 
   if (!updateInfo) return null;
 
@@ -108,12 +102,20 @@ export function UpdateDialog({ updateInfo, onDismiss }: UpdateDialogProps) {
   const downloadPercent = progress.total > 0 ? Math.round((progress.downloaded / progress.total) * 100) : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-      <div
-        ref={dialogRef}
-        className="workspace-dialog flex w-full max-w-md flex-col rounded-lg bg-app-surface p-6 shadow-lg dark:bg-app-surface dark:ring-1 dark:ring-white/[0.06]"
-      >
-        <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) dismiss();
+      }}
+      className="workspace-dialog m-auto w-[calc(100%-2rem)] max-w-md rounded-lg bg-app-surface p-0 shadow-lg backdrop:bg-black/40 dark:bg-app-surface dark:ring-1 dark:ring-white/[0.06]"
+    >
+      <div className="flex flex-col p-6">
+        <h3 id={titleId} className="text-lg font-semibold text-slate-900 dark:text-white">
           {translate("update.found")}{updateInfo.latestVersion}
         </h3>
         <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
@@ -202,14 +204,14 @@ export function UpdateDialog({ updateInfo, onDismiss }: UpdateDialogProps) {
             </a>
           ) : null}
           <button
-            onClick={onDismiss}
+            onClick={dismiss}
             disabled={isDownloading}
             className="ml-auto rounded px-4 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:text-slate-300 dark:hover:bg-white/[0.04]"
           >
-            {translate("update.later")}
+            {translate("update.close")}
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

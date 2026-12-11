@@ -1,11 +1,10 @@
 import { useTranslation as useDesktopTranslation } from "@/i18n";
 import { useEffect, useState } from "react";
 import { ExternalLink, FolderOpen, GitBranch } from "lucide-react";
-import { UpdateDialog } from "@/components/ui/UpdateDialog";
 import { BrandLogo } from "@/components/BrandLogo";
+import { checkForAppUpdate } from "@/hooks/useUpdateCheck";
 import { APP_NAME, getAppVersion } from "@/lib/constants";
 import { tauriCommands } from "@/lib/tauri";
-import type { UpdateInfo } from "@/types/bilibili";
 import { SettingsGroup, SettingsRow } from "./SettingsControls";
 
 export function AboutSettings() {
@@ -14,7 +13,6 @@ export function AboutSettings() {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   useEffect(() => { getAppVersion().then(setVersion).catch(() => {}); }, []);
 
   const checkUpdate = async () => {
@@ -22,9 +20,8 @@ export function AboutSettings() {
     setResult(null);
     setError(null);
     try {
-      const info = await tauriCommands.update.check();
-      if (info.hasUpdate) setUpdateInfo(info);
-      else setResult(translate("about.upToDate"));
+      const info = await checkForAppUpdate();
+      setResult(translate(info.hasUpdate ? "update.available" : "about.upToDate"));
     } catch { setError(translate("about.updateFailed")); }
     finally { setChecking(false); }
   };
@@ -62,7 +59,6 @@ export function AboutSettings() {
           {translate("about.disclaimerText")}
         </p>
       </SettingsGroup>
-      <UpdateDialog updateInfo={updateInfo} onDismiss={() => setUpdateInfo(null)} />
     </>
   );
 }
