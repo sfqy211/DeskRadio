@@ -17,7 +17,7 @@ gift-send = []
 tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
-danmaku-kit = { version = "=0.1.0", features = ["full"] }
+danmaku-kit = { version = "=0.1.1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 prost = "0.14"
@@ -71,6 +71,7 @@ codegen-units = 1
 lto = "thin"
 opt-level = "s"
 strip = "symbols"
+
 
 
 

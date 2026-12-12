@@ -1,12 +1,11 @@
 # ─────────────────────────────────────────────────────────────
 # 行尾统一为 LF
 #
-# 背景：Windows 上 Git 安装时默认 core.autocrlf=true，
-# 工作区会被转成 CRLF。本机已把系统级改为 false，但仓库里
-# 必须有显式声明，否则换台机器 clone 又会踩同一个坑。
+# 三个仓库（DanmakuKit / LiveLoom-Web / DeskRadio）共用同一份规则，
+# 换机器 clone 也不会因 core.autocrlf 默认值不同产生假 diff。
 #
-# 本项目含 Tauri(Rust) + React(TS) + GitHub Actions，
-# 其中 .sh / workflow 里的脚本一旦带 \r 会直接执行失败。
+# 本仓库含 Tauri(Rust) + React(TS) + GitHub Actions：
+# .sh / workflow 里的脚本一旦带 \r 会直接执行失败。
 # ─────────────────────────────────────────────────────────────
 
 # 兜底：所有文件按文本处理，统一 LF
@@ -25,11 +24,15 @@
 *.scss       text eol=lf
 *.html       text eol=lf
 *.md         text eol=lf
+*.txt        text eol=lf
 *.yml        text eol=lf
 *.yaml       text eol=lf
 *.sh         text eol=lf
+*.ps1        text eol=lf
+*.py         text eol=lf
 *.sql        text eol=lf
 *.xml        text eol=lf
+*.lock       text eol=lf
 Dockerfile   text eol=lf
 *.conf       text eol=lf
 .env*        text eol=lf
@@ -43,17 +46,19 @@ Dockerfile   text eol=lf
 *.gif      binary
 *.webp     binary
 *.ico      binary
-*.icns     binary
+*.icns      binary
 *.mp4      binary
 *.webm     binary
 *.mov      binary
 *.pdf      binary
 *.zip      binary
 *.gz       binary
+*.tgz      binary
 *.tar      binary
 *.db       binary
 *.db-wal   binary
 *.db-shm   binary
+*.sqlite3  binary
 *.woff     binary
 *.woff2    binary
 *.ttf      binary

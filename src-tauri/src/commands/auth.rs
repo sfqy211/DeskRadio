@@ -7,23 +7,8 @@ use crate::{credential_store, AppState};
 use log::warn;
 use tauri::{Emitter, State};
 
-/// 处理二维码轮询的非成功状态码（过期/已扫码/等待中）
-fn qr_poll_status_response(json: &serde_json::Value, status_code: i64) -> Option<serde_json::Value> {
-    let data = json.get("data");
-    let msg = |fallback: &str| {
-        data.and_then(|d| d.get("message"))
-            .or_else(|| json.get("message"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(fallback)
-            .to_string()
-    };
-    match status_code {
-        0 => None,
-        86038 => Some(serde_json::json!({ "status": "expired", "message": msg("二维码已过期") })),
-        86090 => Some(serde_json::json!({ "status": "scanned", "message": msg("已扫码，等待确认") })),
-        _ => Some(serde_json::json!({ "status": "pending", "message": msg("等待扫码") })),
-    }
-}
+/// 登录请求的 User-Agent；内核负责建 client，只要求这个标识。
+const USER_AGENT: &str = "Mozilla/5.0 DeskRadio/0.5";
 
 async fn complete_login_with_cookie(
     app: &tauri::AppHandle,
@@ -91,50 +76,13 @@ async fn complete_login_with_cookie(
 
 // ── TV 扫码登录（获取 access_key） ──
 
-use crate::bili::APPKEY as TV_APPKEY;
-
 #[tauri::command]
-pub async fn login_by_tv_qr(
-    state: State<'_, AppState>,
-) -> Result<serde_json::Value, String> {
-    let client = state.proxy_client.clone();
-
-    let ts = crate::bili::unix_secs().to_string();
-
-    let mut params = std::collections::BTreeMap::new();
-    params.insert("appkey".to_string(), TV_APPKEY.to_string());
-    params.insert("local_id".to_string(), "0".to_string());
-    params.insert("ts".to_string(), ts);
-    let sign = crate::bili::sign_params_sorted(&params.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>(), crate::bili::APPSECRET);
-    params.insert("sign".to_string(), sign);
-
-    let response = client
-        .post("http://passport.bilibili.com/x/passport-tv-login/qrcode/auth_code")
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .form(&params)
-        .send()
-        .await
-        .map_err(|error| format!("获取 TV 二维码失败: {error}"))?;
-
-    let json = response
-        .json::<serde_json::Value>()
-        .await
-        .map_err(|error| format!("解析 TV 二维码响应失败: {error}"))?;
-
-    let code = json.get("code").and_then(serde_json::Value::as_i64).unwrap_or(-1);
-    if code != 0 {
-        return Err(json
-            .get("message")
-            .or_else(|| json.get("msg"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("获取 TV 二维码失败")
-            .to_string());
-    }
-
-    let data = json.get("data").ok_or_else(|| "TV 二维码响应缺少 data 字段".to_string())?;
+pub async fn login_by_tv_qr() -> Result<serde_json::Value, String> {
+    // 扫码协议本身由共享内核实现，客户端只负责渲染二维码与账号管理。
+    let qr = danmaku_kit::bili::login::request_tv_qr(USER_AGENT).await?;
     Ok(serde_json::json!({
-        "url": data.get("url").and_then(serde_json::Value::as_str).unwrap_or_default(),
-        "authCode": data.get("auth_code").and_then(serde_json::Value::as_str).unwrap_or_default()
+        "url": qr.url,
+        "authCode": qr.auth_code
     }))
 }
 
@@ -144,128 +92,68 @@ pub async fn poll_tv_qr(
     auth_code: String,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let client = state.proxy_client.clone();
+    // 轮询协议由共享内核实现；这里只把结果落成本地账号。
+    let polled = danmaku_kit::bili::login::poll_tv_qr(USER_AGENT, &auth_code).await?;
 
-    let ts = crate::bili::unix_secs().to_string();
+    use danmaku_kit::bili::login::QrPollResult;
+    let success = match polled {
+        QrPollResult::Pending { message } => {
+            return Ok(serde_json::json!({ "status": "pending", "message": message }))
+        }
+        QrPollResult::Scanned { message } => {
+            return Ok(serde_json::json!({ "status": "scanned", "message": message }))
+        }
+        QrPollResult::Expired { message } => {
+            return Ok(serde_json::json!({ "status": "expired", "message": message }))
+        }
+        QrPollResult::Success(success) => *success,
+    };
 
-    let mut params = std::collections::BTreeMap::new();
-    params.insert("appkey".to_string(), TV_APPKEY.to_string());
-    params.insert("auth_code".to_string(), auth_code);
-    params.insert("local_id".to_string(), "0".to_string());
-    params.insert("ts".to_string(), ts);
-    let sign = crate::bili::sign_params_sorted(&params.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>(), crate::bili::APPSECRET);
-    params.insert("sign".to_string(), sign);
+    // 用解析好的 cookie 完成登录（设置凭据、持久化等）
+    let mut credential = complete_login_with_cookie(&app, &state, success.cookie.clone()).await?;
+    let uid_str = credential.uid.to_string();
 
-    let response = client
-        .post("http://passport.bilibili.com/x/passport-tv-login/qrcode/poll")
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .form(&params)
-        .send()
-        .await
-        .map_err(|error| format!("轮询 TV 二维码状态失败: {error}"))?;
-
-    let json = response
-        .json::<serde_json::Value>()
-        .await
-        .map_err(|error| format!("解析 TV 二维码轮询响应失败: {error}"))?;
-
-    let outer_code = json.get("code").and_then(serde_json::Value::as_i64).unwrap_or(-1);
-
-    if let Some(resp) = qr_poll_status_response(&json, outer_code) {
-        return Ok(resp);
-    }
-
-    // outer_code == 0：登录成功
+    // 将 access_key 附加到凭据并持久化
     {
-            // 登录成功，提取 access_token 和 refresh_token
-            let data = json.get("data").ok_or_else(|| "TV 登录响应缺少 data 字段".to_string())?;
-            let access_token = data
-                .get("access_token")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let refresh_token = data
-                .get("refresh_token")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-
-            if access_token.is_empty() {
-                return Err("TV 登录响应缺少 access_token".to_string());
-            }
-
-            // 同时提取 cookie 信息（如果有的话）
-            if let Some(cookie_info) = data.get("cookie_info") {
-                if let Some(cookies) = cookie_info.get("cookies").and_then(serde_json::Value::as_array) {
-                    // 提取 SESSDATA 的过期时间
-                    let sessdata_expires = cookies
-                        .iter()
-                        .find(|c| c.get("name").and_then(serde_json::Value::as_str) == Some("SESSDATA"))
-                        .and_then(|c| c.get("expires"))
-                        .and_then(serde_json::Value::as_i64);
-
-                    let cookie_str: String = cookies
-                        .iter()
-                        .filter_map(|c| {
-                            let name = c.get("name")?.as_str()?;
-                            let value = c.get("value")?.as_str()?;
-                            Some(format!("{name}={value}"))
-                        })
-                        .collect::<Vec<_>>()
-                        .join("; ");
-
-                    if !cookie_str.is_empty() {
-                        // 用 cookie 完成登录（设置凭据、持久化等）
-                        let mut credential = complete_login_with_cookie(&app, &state, cookie_str).await?;
-
-                        // 将 access_key 附加到凭据并持久化
-                        let uid_str = credential.uid.to_string();
-                        {
-                            // 更新运行时 credentials map
-                            let mut credentials = state.credentials.lock().unwrap();
-                            if let Some(ref mut c) = credentials.get_mut(&uid_str) {
-                                c.access_key = Some(access_token.clone());
-                            }
-                        }
-                        // 同步更新主凭据（如果当前活跃账号就是新登录的账号）
-                        {
-                            let mut cred = state.credential.lock().await;
-                            if let Some(ref mut c) = *cred {
-                                c.access_key = Some(access_token.clone());
-                            }
-                        }
-                        let _ = credential_store::save_access_key(&app, &uid_str, &access_token);
-
-                        // 持久化 refresh_token
-                        if !refresh_token.is_empty() {
-                            let _ = credential_store::save_refresh_token(&app, &uid_str, &refresh_token);
-                        }
-
-                        // 更新 Cookie 过期时间到 AccountMeta
-                        if let Some(expires) = sessdata_expires {
-                            if expires > 0 {
-                                let mut metas = state.account_metas.lock().unwrap();
-                                if let Some(meta) = metas.get_mut(&uid_str) {
-                                    meta.expires_at = Some(expires);
-                                }
-                                let _ = credential_store::save_account_metas(&app, &metas);
-                                credential.expires_at = Some(expires);
-                            }
-                        }
-
-                        return Ok(serde_json::json!({
-                            "status": "success",
-                            "message": "TV 扫码登录成功",
-                            "accessKey": access_token,
-                            "credential": credential,
-                        }));
-                    }
-                }
-            }
-
-            // TV 登录成功但无 cookie_info（不应发生）
-            Err("TV 登录响应缺少 cookie_info，请重试".to_string())
+        let mut credentials = state.credentials.lock().unwrap();
+        if let Some(c) = credentials.get_mut(&uid_str) {
+            c.access_key = Some(success.access_token.clone());
+        }
     }
+    // 同步更新主凭据（如果当前活跃账号就是新登录的账号）
+    {
+        let mut cred = state.credential.lock().await;
+        if let Some(c) = cred.as_mut() {
+            c.access_key = Some(success.access_token.clone());
+        }
+    }
+    let _ = credential_store::save_access_key(&app, &uid_str, &success.access_token);
+
+    // 持久化 refresh_token
+    if let Some(refresh_token) = success.refresh_token.as_deref() {
+        if !refresh_token.is_empty() {
+            let _ = credential_store::save_refresh_token(&app, &uid_str, refresh_token);
+        }
+    }
+
+    // 更新 Cookie 过期时间到 AccountMeta
+    if let Some(expires) = success.expires_at {
+        if expires > 0 {
+            let mut metas = state.account_metas.lock().unwrap();
+            if let Some(meta) = metas.get_mut(&uid_str) {
+                meta.expires_at = Some(expires);
+            }
+            let _ = credential_store::save_account_metas(&app, &metas);
+            credential.expires_at = Some(expires);
+        }
+    }
+
+    Ok(serde_json::json!({
+        "status": "success",
+        "message": "TV 扫码登录成功",
+        "accessKey": success.access_token,
+        "credential": credential,
+    }))
 }
 
 
@@ -784,101 +672,14 @@ pub async fn refresh_cookie(
     let access_token = credential_store::load_access_key(&app, &account_id)?
         .ok_or_else(|| "该账号没有 access_token，无法刷新授权。请重新扫码登录。".to_string())?;
 
-    let client = state.proxy_client.clone();
-    let ts = crate::bili::unix_secs().to_string();
-
-    // 参数按字母序排列：access_key, appkey, refresh_token, ts
-    let mut params = std::collections::BTreeMap::new();
-    params.insert("access_key".to_string(), access_token);
-    params.insert("appkey".to_string(), TV_APPKEY.to_string());
-    params.insert("refresh_token".to_string(), refresh_token);
-    params.insert("ts".to_string(), ts);
-
-    // 签名：直接拼接 key=value（不做 URL 编码），与参考实现一致
-    let sign_query: String = params
-        .iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect::<Vec<_>>()
-        .join("&");
-    let sign = {
-        use md5::Digest;
-        format!("{:x}", md5::Md5::digest(format!("{sign_query}{}", crate::bili::APPSECRET).as_bytes()))
-    };
-    params.insert("sign".to_string(), sign);
-
-    let response = client
-        .post("https://passport.bilibili.com/api/v2/oauth2/refresh_token")
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .form(&params)
-        .send()
-        .await
-        .map_err(|error| format!("刷新授权请求失败: {error}"))?;
-
-    let status = response.status();
-    let body_text = response
-        .text()
-        .await
-        .map_err(|error| format!("读取刷新授权响应失败: {error}"))?;
-
-    let json: serde_json::Value = serde_json::from_str(&body_text).map_err(|error| {
-        let snippet = &body_text[..body_text.len().min(200)];
-        format!("解析刷新授权响应失败 (HTTP {status}): {error}\n响应内容: {snippet}")
-    })?;
-
-    let code = json.get("code").and_then(serde_json::Value::as_i64).unwrap_or(-1);
-    if code != 0 {
-        let msg = json
-            .get("message")
-            .or_else(|| json.get("msg"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("未知错误");
-        return Err(format!("刷新授权失败 (code={code}): {msg}"));
-    }
-
-    let data = json.get("data").ok_or_else(|| "刷新授权响应缺少 data 字段".to_string())?;
-
-    // 提取新的 access_token 和 refresh_token（可能在 data.token_info 下或直接在 data 下）
-    let token_info = data.get("token_info").unwrap_or(data);
-    let new_access_token = token_info
-        .get("access_token")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let new_refresh_token = token_info
-        .get("refresh_token")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-
-    if new_access_token.is_empty() {
-        log::warn!("刷新授权响应中未找到 access_token，data={data}");
-        return Err("刷新授权响应中未返回有效的 access_token".to_string());
-    }
-
-    // 提取 cookie 信息和 SESSDATA 过期时间
-    let cookie_info = data.get("cookie_info").ok_or_else(|| "刷新授权响应缺少 cookie_info".to_string())?;
-    let cookies = cookie_info.get("cookies").and_then(serde_json::Value::as_array)
-        .ok_or_else(|| "刷新授权响应缺少 cookies".to_string())?;
-
-    let sessdata_expires = cookies
-        .iter()
-        .find(|c| c.get("name").and_then(serde_json::Value::as_str) == Some("SESSDATA"))
-        .and_then(|c| c.get("expires"))
-        .and_then(serde_json::Value::as_i64);
-
-    let cookie_str: String = cookies
-        .iter()
-        .filter_map(|c| {
-            let name = c.get("name")?.as_str()?;
-            let value = c.get("value")?.as_str()?;
-            Some(format!("{name}={value}"))
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-
-    if cookie_str.is_empty() {
-        return Err("刷新授权未返回有效 Cookie".to_string());
-    }
+    // 刷新协议由共享内核实现；这里只负责把新凭据写回本地账号。
+    let refreshed =
+        danmaku_kit::bili::login::refresh_access_token(USER_AGENT, &access_token, &refresh_token)
+            .await?;
+    let new_access_token = refreshed.access_token;
+    let new_refresh_token = refreshed.refresh_token.unwrap_or_default();
+    let sessdata_expires = refreshed.expires_at;
+    let cookie_str = refreshed.cookie;
 
     // 用新 cookie 完成登录
     let mut credential = complete_login_with_cookie(&app, &state, cookie_str).await?;

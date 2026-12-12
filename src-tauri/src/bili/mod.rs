@@ -13,6 +13,4 @@ pub mod room_sample;
 pub mod wbi;
 pub mod ws_client;
 
-pub use danmaku_kit::bili::{
-    sign_params_sorted, unix_secs, APPKEY, APPSECRET, BILI_REFERER,
-};
+pub use danmaku_kit::bili::{unix_secs, BILI_REFERER};
