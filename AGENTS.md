@@ -1,14 +1,11 @@
 # AGENTS.md
 
 ## Use these commands
-- Shared UI/protocol core: the Rust `danmaku-kit` crate comes from crates.io (exact version), the React `@danmaku-kit/ui` package is still linked from the sibling repo `sfqy211/DanmakuKit` via `file:`. Prepare the sibling repo **before** `npm ci`:
+- Shared UI/protocol core: **both ends come from published packages** — the Rust `danmaku-kit` crate from crates.io (exact version) and the React `@danmaku-kit/ui` package from npm. No sibling repo checkout or source build is required; `npm ci` is enough.
   ```bash
-  git clone https://github.com/sfqy211/DanmakuKit.git ../DanmakuKit
-  git -C ../DanmakuKit checkout --detach "$(node scripts/shared-core-revision.mjs --ref)"
-  npm --prefix ../DanmakuKit ci && npm --prefix ../DanmakuKit run build
   npm ci
   ```
-  `scripts/shared-core-revision.mjs` reads the shared-core version from `src-tauri/Cargo.toml`: without flags it prints the crate version (`0.1.0`), with `--ref` it prints the matching tag (`v0.1.0`). Both frontend source and Rust dependency come from that single value.
+  Pin both versions together when upgrading: `danmaku-kit` in `src-tauri/Cargo.toml` and `@danmaku-kit/ui` in `package.json`. Keeping them in lockstep guarantees the Rust event contract and the React types agree.
 - Full desktop dev: `npm run dev`.
 - Mock live room dev: `npm run dev:mock` (see Testing).
 - Gift-enabled dev: `npm run dev:gift`.
@@ -26,7 +23,7 @@
 ## Required verification after code changes
 - Default expectation: run `npm run typecheck` and `cargo check`.
 - If you touched STT code, verify it still compiles.
-- Shared core: run `cargo test --manifest-path ../DanmakuKit/Cargo.toml --workspace --locked` for protocol/Rust changes and `npm test` in `../DanmakuKit` for shared UI changes.
+- Shared core: the crate and the npm package are consumed as published artifacts, so protocol coverage lives in the DanmakuKit repo — run its `cargo test --workspace --locked` and `npm test` there. In this repo, `cargo test --lib` covers the client wiring (event contract, SC dedup, mock end-to-end).
 - Window interaction regression: `npm run dev:renderer`, then `./tests/test-video-window.ps1` (needs `agent-browser`); details and coverage are in `tests/README.md`.
 
 ## Testing
@@ -42,10 +39,9 @@
 - Public documentation lives in `LiveLoom-Docs` and is deployed by its own Pages workflow. The old `docs/` Docusaurus site is legacy and no longer deployed; `website/` no longer exists.
 
 ## Shared core release flow (danmaku-kit)
-- The Rust crate `danmaku-kit` is consumed from **crates.io** with an exact version pin in `src-tauri/Cargo.toml`: `danmaku-kit = { version = "=0.1.0", features = ["full"] }`. Never use `^` while the API is unstable.
-- The React package `@danmaku-kit/ui` is **not published to npm yet**; `package.json` links it with `file:../DanmakuKit/packages/ui`. Build the sibling repo before `npm ci`.
-- Shared-core version lives in exactly one place: the version string in `src-tauri/Cargo.toml`. `node scripts/shared-core-revision.mjs` prints it; add `--ref` to get the matching git tag (`v<version>`) used by CI to check out the source for the frontend link.
-- Upgrading the shared core: bump the version pin, run `cargo update -p danmaku-kit --precise <version>`, then `node scripts/shared-core-revision.mjs --ref` and check out that tag in `../DanmakuKit` before rebuilding the frontend.
+- Both artifacts are published: the Rust crate `danmaku-kit` comes from **crates.io** and the React package `@danmaku-kit/ui` from **npm**. Neither is linked from a local path, so `npm ci` + `cargo fetch` fully reproduce a build.
+- Version pins live in two files and must move together: `danmaku-kit = { version = "=0.2.0", features = ["full"] }` in `src-tauri/Cargo.toml` and `"@danmaku-kit/ui": "0.1.0"` in `package.json`. Use exact versions while the API is unstable.
+- Upgrading the shared core: publish in DanmakuKit first, then bump both pins, run `cargo update -p danmaku-kit --precise <crate version>` and `npm install`, then `npm run typecheck` and `cargo check`.
 - Publishing a new shared version is done **in the DanmakuKit repo**, not here: `./scripts/publish.sh --version x.y.z` (or `--dry-run` to validate). It updates both package versions, runs all tests, packages, publishes, commits and tags. Requires `cargo login` with a verified crates.io email.
 - Mirror caveat: newly published crates may be missing from `mirrors.ustc.edu.cn` for hours. `rsproxy.cn` syncs in minutes; if `cargo` reports `no matching package named danmaku-kit found`, switch the registry source or wait.
 - Full details: https://sfqy211.github.io/LiveLoom-Docs/danmaku-kit/release/

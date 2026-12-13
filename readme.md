@@ -46,17 +46,13 @@ macOS 版本暂停发布：GitHub Actions 的 macOS runner 持续排队后被取
 
 需要 Node.js 20.19+、Rust stable 与对应平台的 Tauri 系统依赖。
 
-Rust 侧的 `danmaku-kit` 从 crates.io 按精确版本安装，无需本地源码。前端 `@danmaku-kit/ui` 仍用同级目录的 `file:` 链接，首次开发需要准备公共仓库：
+共享核心的两端都从官方源按版本安装，不需要同级仓库源码：Rust 侧 `danmaku-kit` 取自 crates.io（精确版本），前端 `@danmaku-kit/ui` 取自 npm。
 
 ```bash
-git clone https://github.com/sfqy211/DanmakuKit.git ../DanmakuKit
-git -C ../DanmakuKit checkout --detach "$(node scripts/shared-core-revision.mjs --ref)"
-npm --prefix ../DanmakuKit ci
-npm --prefix ../DanmakuKit run build
 npm ci
 ```
 
-`scripts/shared-core-revision.mjs` 从 `src-tauri/Cargo.toml` 读取共享核心版本：默认输出 crate 版本号（如 `0.1.0`），加 `--ref` 输出可检出的 tag（如 `v0.1.0`）。前端源码与 Rust 依赖版本由同一个值推导，不会脱节。
+升级共享核心时同时改两处版本号：`src-tauri/Cargo.toml` 的 `danmaku-kit` 与 `package.json` 的 `@danmaku-kit/ui`，然后 `cargo update -p danmaku-kit --precise <version>` 与 `npm ci`，保证 Rust 与前端落在同一版契约上。
 
 之后常用命令：
 

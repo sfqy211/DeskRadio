@@ -70,9 +70,9 @@
 
 ### 2. 适配共享 `danmaku-kit` UI
 
-1. 在同级仓库 `../danmaku-kit/packages/ui/src/DanmakuMessageItem.tsx` 为组件自身生成的菜单项、提示和无障碍名称提供可选文案参数。对含等级数字等内容的词条使用格式化回调。缺省值采用现有中文，且公共组件只依赖传入的数据和文案。
+1. 在 DanmakuKit 仓库的 `packages/ui/src/DanmakuMessageItem.tsx` 为组件自身生成的菜单项、提示和无障碍名称提供可选文案参数。对含等级数字等内容的词条使用格式化回调。缺省值采用现有中文，且公共组件只依赖传入的数据和文案。
 2. 在 [应用侧 DanmakuMessageItem](../../src/components/danmaku/DanmakuMessageItem.tsx) 组装当前语言的标签与回调，并传给共享组件。顺手验证 memo 或虚拟列表中的已存在条目也会更新语言。
-3. 先在共享仓库跑 `npm test`，确认未传入文案的消费方与传入英文的消费方都能工作。共享改动可被客户端 CI 拉取后，更新客户端 `src-tauri/Cargo.toml` 的 `danmaku-kit` 版本号并跑 `cargo update -p danmaku-kit --precise <version>`。核对 `node scripts/shared-core-revision.mjs` 输出与新版本一致，再跑客户端与文档站构建。
+3. 先在 DanmakuKit 仓库跑 `npm test`，确认未传入文案的消费方与传入英文的消费方都能工作。发布新版后同时更新客户端两处版本号（`src-tauri/Cargo.toml` 的 `danmaku-kit`、`package.json` 的 `@danmaku-kit/ui`），跑 `cargo update -p danmaku-kit --precise <version>` 与 `npm ci`，再跑客户端与文档站构建。
 
 ### 第二批验收与发布
 
@@ -91,7 +91,7 @@
 
 ## 执行检查
 
-先读 [测试手册](../../tests/README.md)，确认同级 `danmaku-kit` 检出的 tag 与 `node scripts/shared-core-revision.mjs --ref` 一致。两批实现都从客户端仓库根目录执行以下检查。
+先读 [测试手册](../../tests/README.md)。共享核心以发布包形式消费，确认 `src-tauri/Cargo.toml` 的 `danmaku-kit` 与 `package.json` 的 `@danmaku-kit/ui` 指向同一版契约。两批实现都从客户端仓库根目录执行以下检查。
 
 ```powershell
 npm run typecheck
@@ -109,4 +109,4 @@ curl.exe -X POST http://127.0.0.1:23331/preparing
 curl.exe -X POST http://127.0.0.1:23331/kick
 ```
 
-共享 UI 有变更时运行 `npm --prefix ../danmaku-kit test`。涉及共享协议或 Rust 模型时运行 `cargo test --manifest-path ../danmaku-kit/Cargo.toml --workspace --locked`。需要跑客户端 mock 端到端测试时，先关闭 `dev:mock` 释放端口，再从 `src-tauri/` 运行 `cargo test --lib bili::mock`。
+共享核心的协议与前端包回归都在 DanmakuKit 仓库里跑（`cargo test --workspace --locked`、`npm test`）。客户端这边跑 `npm run typecheck`、`cargo check`；需要验证 mock 端到端时，先关闭 `dev:mock` 释放端口，再从 `src-tauri/` 运行 `cargo test --lib bili::mock`。

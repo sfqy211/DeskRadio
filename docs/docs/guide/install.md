@@ -19,19 +19,13 @@ macOS 版本暂停发布：GitHub Actions 的 macOS runner 持续排队后被取
 
 ### 方式二：从源码构建（开发者）
 
-前端 UI 与 Rust 协议层依赖同级的公共仓库 `danmaku-kit`，先把它放到客户端同级目录，再安装依赖：
+前端 UI 与 Rust 协议层都使用已发布的公共包：React 侧 `@danmaku-kit/ui` 来自 npm，Rust 侧 `danmaku-kit` 来自 crates.io，无需另外克隆同级仓库：
 
 ```bash
-git clone https://github.com/sfqy211/bilidanmu.git
-cd bilidanmu
-git clone https://github.com/sfqy211/danmaku-kit.git ../danmaku-kit
-git -C ../danmaku-kit checkout --detach "$(node scripts/shared-core-revision.mjs --ref)"
-npm --prefix ../danmaku-kit ci
-npm --prefix ../danmaku-kit run build
+git clone https://github.com/sfqy211/DeskRadio.git
+cd DeskRadio
 npm ci
 ```
-
-`scripts/shared-core-revision.mjs` 从 `src-tauri/Cargo.toml` 读取公共核心版本：默认输出 crate 版本号，加 `--ref` 输出可检出的 tag。Rust 依赖从 crates.io 安装，前端通过 `file:` 链接使用同一版本的源码。
 
 ## 环境要求
 
@@ -56,9 +50,7 @@ Linux 需要 `libwebkit2gtk-4.1-dev`、`libssl-dev`、`libayatana-appindicator3-
 npm ci
 ```
 
-该命令会按锁文件安装前端依赖。Rust 依赖在首次 `tauri dev` / `tauri build` 时由 Cargo 自动下载编译。
-
-前置条件是同级目录已有 `danmaku-kit`（见上节）。之后 `typecheck`、`dev:renderer`、`build:renderer` 会自动重新构建共享 UI，Cargo 也会按锁文件拉取固定修订的公共核心，无需手动更新。
+该命令会按锁文件安装前端依赖（含 `@danmaku-kit/ui`）。Rust 依赖在首次 `tauri dev` / `tauri build` 时由 Cargo 按 `Cargo.lock` 拉取 `danmaku-kit` 并编译。没有需要单独准备的同级仓库，也没有隐藏的预构建步骤。
 
 ## 启动开发
 
