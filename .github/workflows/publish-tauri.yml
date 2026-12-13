@@ -113,28 +113,12 @@ jobs:
         with:
           path: DeskRadio
 
-      - name: Read pinned shared core revision
-        id: core
-        shell: bash
-        run: |
-          revision="$(node scripts/shared-core-revision.mjs --ref)"
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout shared core
-        uses: actions/checkout@v7
-        with:
-          repository: sfqy211/DanmakuKit
-          ref: ${{ steps.core.outputs.revision }}
-          path: DanmakuKit
-
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: lts/*
           cache: npm
-          cache-dependency-path: |
-            DeskRadio/package-lock.json
-            DanmakuKit/package-lock.json
+          cache-dependency-path: DeskRadio/package-lock.json
 
       - name: Install Linux build dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -162,14 +146,6 @@ jobs:
       - name: Clear stale sherpa-onnx prebuilt cache
         shell: bash
         run: rm -rf src-tauri/target/sherpa-onnx-prebuilt
-
-      - name: Install shared frontend dependencies
-        working-directory: DanmakuKit
-        run: npm ci
-
-      - name: Build shared frontend
-        working-directory: DanmakuKit
-        run: npm run build
 
       - name: Install frontend dependencies
         run: npm ci
