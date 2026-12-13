@@ -166,6 +166,26 @@ fn room_change_command(title: Option<&str>) -> Value {
         "data": {
             "title": title.unwrap_or("换了个新标题"),
             "area_name": "虚拟主播",
+            "parent_area_name": "虚拟主播",
+            "area_id": 207,
+            "parent_area_id": 9,
+        },
+    })
+}
+
+/// 直播被切断：带服务端时间戳与结构化的处罚原因（CUT_OFF_V2 形态）。
+/// content 可传违规原因，留空用默认文案。
+fn cut_off_v2_command(reason: Option<&str>) -> Value {
+    json!({
+        "cmd": "CUT_OFF_V2",
+        "data": {
+            "timestamp": unix_millis() / 1000,
+            "cut_off_data": {
+                "cut_off_message_list": [
+                    { "label": "违规原因", "content": reason.unwrap_or("直播内容违规") },
+                    { "label": "处理方式", "content": "切断直播" },
+                ],
+            },
         },
     })
 }
@@ -397,6 +417,7 @@ fn manual_command(
         "preparing" => Some(preparing_command()),
         "stopLive" => Some(stop_live_command(content)),
         "roomChange" => Some(room_change_command(content)),
+        "cutOff" => Some(cut_off_v2_command(content)),
         "watched" => Some(watched_change_command(content)),
         _ => None,
     }

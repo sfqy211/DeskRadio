@@ -25,6 +25,23 @@ type ClientMessageProps = Pick<
   "item" | "fontSize" | "cachedEmotUrls" | "onMention"
 >;
 
+/**
+ * 弹幕窗跟随观众本机时区显示时刻。
+ *
+ * 共享组件为归档场景把默认时区固定成 `Asia/Shanghai`；客户端是实时观看，
+ * 时刻应当与本机时钟一致，所以这里显式传入浏览器解析出的 IANA 时区。
+ * 解析失败（极老的内核）返回 undefined，交给共享组件回退到归档时区。
+ */
+function resolveLocalTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const LOCAL_TIME_ZONE = resolveLocalTimeZone();
+
 export const DanmakuMessageItem = memo(function DanmakuMessageItem(props: ClientMessageProps) {
   const { t } = useTranslation("desktop");
   const showMedal = useSettingsStore((state) => state.settings.appearance.showMedal);
@@ -62,14 +79,14 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem(props: Client
     ? { ...props.item, content: t(props.item.type === "live" ? "message.live" : "message.preparing") }
     : props.item;
 
-  // The pinned UI accepts these labels once the upstream revision is advanced.
-  const localizedProps = { ...props, item, labels };
-
   return (
     <SharedDanmakuMessageItem
-      {...localizedProps}
+      {...props}
+      item={item}
+      labels={labels}
       appearance={appearance}
       imageComponent={ProxiedImage}
+      timeZone={LOCAL_TIME_ZONE}
       onBlockUser={blockUser}
       onOpenUrl={openUrl}
     />

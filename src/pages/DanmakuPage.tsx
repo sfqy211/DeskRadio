@@ -70,6 +70,15 @@ function getMessageScrollKey(message: DanmakuMessage | undefined): string {
   return message ? `${message.roomId}-${message.id}-${message.timestamp}` : "";
 }
 
+/** 直播中改标题/分区（ROOM_CHANGE）的载荷，字段来自共享核心的事件扩展。 */
+interface LiveRoomChange {
+  title: string;
+  area?: string;
+  parentArea?: string;
+  areaId?: number;
+  parentAreaId?: number;
+}
+
 function useAutoScroll(messages: DanmakuMessage[]) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -307,18 +316,20 @@ export function DanmakuPage() {
 
   // 优先使用 room store 中的数据，否则使用从 API 获取的数据。
   // 直播中主播改标题（ROOM_CHANGE）时用本地覆盖，不改持久化的房间记录。
-  const [liveTitle, setLiveTitle] = useState<string | null>(null);
+  // 载荷同时带分区名与分区 ID：名称可能重名，ID 不会。
+  const [liveRoomChange, setLiveRoomChange] = useState<LiveRoomChange | null>(null);
   useEffect(() => {
-    setLiveTitle(null);
+    setLiveRoomChange(null);
   }, [roomId]);
-  useTauriEvent<{ roomId: number; title: string }>("room-title-changed", (payload) => {
-    if (payload.roomId === roomId && payload.title) setLiveTitle(payload.title);
+  useTauriEvent<LiveRoomChange & { roomId: number }>("room-title-changed", (payload) => {
+    if (payload.roomId !== roomId || !payload.title) return;
+    setLiveRoomChange(payload);
   });
   const baseRoomInfo = currentRoom
     ? { uname: currentRoom.uname, title: currentRoom.title }
     : fetchedRoomInfo;
-  const displayRoomInfo = baseRoomInfo && liveTitle
-    ? { ...baseRoomInfo, title: liveTitle }
+  const displayRoomInfo = baseRoomInfo && liveRoomChange
+    ? { ...baseRoomInfo, title: liveRoomChange.title }
     : baseRoomInfo;
 
   // 当前有效的发送账号 ID（AccountSwitcher 切换时会更新 activeAccountId）

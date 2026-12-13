@@ -1,5 +1,8 @@
 use crate::bili::api::BiliApiClient;
-use crate::bili::protocol::{auth_packet, decode_packets, heartbeat_packet, parse_danmaku_events, ParsedPacket};
+use crate::bili::protocol::{
+    auth_packet, decode_packets, heartbeat_packet, parse_danmaku_command, parse_danmaku_events,
+    ParsedPacket,
+};
 use crate::bili::credential::BiliCredential;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -269,13 +272,11 @@ async fn run_connection(
                                     .and_then(Value::as_str)
                                     .unwrap_or("");
 
-                                // LIKE_INFO_V3_UPDATE / ONLINE_RANK_COUNT 单独处理
+                                // 房间状态类命令由共享核心解析后再取字段，避免客户端
+                                // 自己重写一遍 payload 结构（字段口径会随上游漂移）。
                                 if cmd.starts_with("LIKE_INFO_V3_UPDATE") {
-                                    if let Some(data) = command.get("data") {
-                                        let click_count = data
-                                            .get("click_count")
-                                            .and_then(value_as_u64)
-                                            .unwrap_or(0);
+                                    if let Some(event) = parse_danmaku_command(&command, room_id) {
+                                        let click_count = event.extra.likes.unwrap_or(0);
                                         if let Some(state) = app.try_state::<crate::AppState>() {
                                             if let Ok(mut context) = state.live_context.lock() {
                                                 context.like_count = Some(click_count);
@@ -291,27 +292,22 @@ async fn run_connection(
                                     }
                                 } else if cmd.starts_with("ONLINE_RANK_V2") {
                                     // 更新高能榜缓存（仅记录前 3 名）
-                                    if let Some(list) = command
-                                        .get("data")
-                                        .and_then(|d| d.get("list"))
-                                        .and_then(Value::as_array)
-                                    {
-                                        online_rank_cache.clear();
-                                        for item in list {
-                                            let rank = item.get("rank").and_then(value_as_u64).unwrap_or(0) as u8;
-                                            if rank >= 1 && rank <= 3 {
-                                                if let Some(uid) = item.get("uid").and_then(value_as_u64) {
-                                                    online_rank_cache.insert(uid, rank);
+                                    if let Some(event) = parse_danmaku_command(&command, room_id) {
+                                        if let Some(list) = event.extra.list.as_ref().and_then(Value::as_array) {
+                                            online_rank_cache.clear();
+                                            for item in list {
+                                                let rank = item.get("rank").and_then(value_as_u64).unwrap_or(0) as u8;
+                                                if rank >= 1 && rank <= 3 {
+                                                    if let Some(uid) = item.get("uid").and_then(value_as_u64) {
+                                                        online_rank_cache.insert(uid, rank);
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 } else if cmd.starts_with("ONLINE_RANK_COUNT") {
-                                    if let Some(data) = command.get("data") {
-                                        let online_count = data
-                                            .get("online_count")
-                                            .and_then(value_as_u64)
-                                            .unwrap_or(0);
+                                    if let Some(event) = parse_danmaku_command(&command, room_id) {
+                                        let online_count = event.extra.online.unwrap_or(0);
                                         if let Some(state) = app.try_state::<crate::AppState>() {
                                             if let Ok(mut context) = state.live_context.lock() {
                                                 context.online_count = Some(online_count);
@@ -353,13 +349,10 @@ async fn run_connection(
                                     }
                                 } else if cmd.starts_with("ROOM_CHANGE") {
                                     // 主播直播中修改标题/分区：更新标题栏（不产生消息行）
-                                    if let Some(data) = command.get("data") {
-                                        let title = data
-                                            .get("title")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or("")
-                                            .trim()
-                                            .to_string();
+                                    // 解析交给共享核心，标题、分区名与 ID 一次取全
+                                    if let Some(event) = parse_danmaku_command(&command, room_id) {
+                                        // 共享解析器原样保留下发文本，纯空白标题仍然要跳过
+                                        let title = event.content.trim().to_string();
                                         if !title.is_empty() {
                                             if let Some(state) = app.try_state::<crate::AppState>() {
                                                 if let Ok(mut context) = state.live_context.lock() {
@@ -371,17 +364,18 @@ async fn run_connection(
                                                 serde_json::json!({
                                                     "roomId": room_id,
                                                     "title": title,
+                                                    "area": event.extra.area,
+                                                    "parentArea": event.extra.parent_area,
+                                                    "areaId": event.extra.area_id,
+                                                    "parentAreaId": event.extra.parent_area_id,
                                                 }),
                                             );
                                         }
                                     }
                                 } else if cmd.starts_with("WATCHED_CHANGE") {
                                     // 累计看过人数（区别于实时在线人数）
-                                    if let Some(data) = command.get("data") {
-                                        let watched = data
-                                            .get("num")
-                                            .and_then(value_as_u64)
-                                            .unwrap_or(0);
+                                    if let Some(event) = parse_danmaku_command(&command, room_id) {
+                                        let watched = event.extra.watched.unwrap_or(0);
                                         if let Some(state) = app.try_state::<crate::AppState>() {
                                             if let Ok(mut context) = state.live_context.lock() {
                                                 context.watched_count = Some(watched);
