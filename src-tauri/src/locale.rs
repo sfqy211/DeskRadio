@@ -47,7 +47,6 @@ pub struct NativeMessages {
     pub return_to_main: &'static str,
     pub quit: &'static str,
     pub room: &'static str,
-    pub danmaku_window: &'static str,
     pub video_danmaku: &'static str,
 }
 
@@ -60,7 +59,6 @@ const ZH_CN: NativeMessages = NativeMessages {
     return_to_main: "返回主页面",
     quit: "退出",
     room: "房间",
-    danmaku_window: "弹幕窗口",
     video_danmaku: "视频弹幕",
 };
 
@@ -73,7 +71,6 @@ const EN: NativeMessages = NativeMessages {
     return_to_main: "Return to Main Window",
     quit: "Quit",
     room: "Room",
-    danmaku_window: "Danmaku window",
     video_danmaku: "Video danmaku",
 };
 

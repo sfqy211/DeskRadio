@@ -676,7 +676,8 @@ export function DanmakuPage() {
           // 若尚未创建主窗，保留当前窗口以便重试。
           void tauriCommands.room.exitRoom(roomId).catch((error) => toast.error(String(error)));
         } else {
-          void tauriCommands.room.closeDanmakuWindow().catch((error) => toast.error(String(error)));
+          // 房间号解析失败（异常路由）时没有可退出的直播间，直接隐藏到托盘
+          void appWindow.close().catch(() => {});
         }
       }}
       inputOnly={{

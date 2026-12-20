@@ -246,10 +246,7 @@ pub(crate) fn refresh_danmaku_window_title(window: &tauri::WebviewWindow) -> tau
     let state = window.state::<AppState>();
     let url = window.url()?;
     let route = url.path().trim_end_matches('/');
-    if route == "/danmaku" {
-        let messages = crate::settings_store::load_locale(state.inner()).messages();
-        window.set_title(messages.danmaku_window)?;
-    } else if let Some(room_id) = route.strip_prefix("/danmaku/").and_then(|id| id.parse().ok()) {
+    if let Some(room_id) = route.strip_prefix("/danmaku/").and_then(|id| id.parse().ok()) {
         window.set_title(&danmaku_window_title(state.inner(), room_id))?;
     }
     Ok(())
@@ -278,24 +275,20 @@ fn apply_room_switch_bookkeeping(
     Ok(())
 }
 
-/// 创建常驻弹幕窗口。`room_id` 为 None 时打开「未选择直播间」默认引导页（/danmaku）。
+/// 创建常驻弹幕窗口（只承载具体直播间，路由 /danmaku/{room_id}）。
 async fn create_danmaku_window(
     app: &tauri::AppHandle,
-    room_id: Option<u64>,
+    room_id: u64,
     state: &AppState,
 ) -> Result<(), String> {
-    let path = room_id
-        .map(|id| format!("/danmaku/{id}"))
-        .unwrap_or_else(|| "/danmaku".to_string())
+    let path = format!("/danmaku/{room_id}")
         .parse()
         .map_err(|error| format!("解析弹幕窗口路由失败: {error}"))?;
 
     // 恢复上次几何：尺寸为逻辑像素；位置为物理像素（坐标失效时回退系统默认定位）
     // 仅输入框模式按紧凑尺寸与约束创建（高度锁定），其余按常态。
-    // 无房间默认页强制完整模式：引导页是选择直播间的取景器，紧凑栏放不下；
-    // 恢复直播间路径不受影响（保留用户的紧凑模式偏好）
     let saved = window_state::load_geometry(app, DANMAKU_WINDOW_LABEL);
-    let input_only = room_id.is_some() && saved.input_only;
+    let input_only = saved.input_only;
     state
         .danmaku_input_only
         .store(input_only, std::sync::atomic::Ordering::Relaxed);
@@ -334,9 +327,7 @@ async fn create_danmaku_window(
         )
     };
 
-    let title = room_id
-        .map(|id| danmaku_window_title(state, id))
-        .unwrap_or_else(|| crate::settings_store::load_locale(state).messages().danmaku_window.into());
+    let title = danmaku_window_title(state, room_id);
 
     // 窗口壳与视频弹幕窗共用同一模板（无边框/透明/置顶/不进任务栏/后台节流开关）
     let builder =
@@ -704,7 +695,7 @@ pub async fn open_danmaku_window(
         return Ok(());
     }
 
-    create_danmaku_window(&app, Some(room_id), state.inner()).await?;
+    create_danmaku_window(&app, room_id, state.inner()).await?;
     crate::window_dock::arm_on_enter(&app, DANMAKU_WINDOW_LABEL);
     *exit_target = DanmakuExitTarget::Main;
     hide_main_window(&app);
@@ -778,7 +769,7 @@ async fn switch_room_with_exit_target(
         return Ok(());
     }
 
-    create_danmaku_window(app, Some(room_id), state).await?;
+    create_danmaku_window(app, room_id, state).await?;
     crate::window_dock::arm_on_enter(app, DANMAKU_WINDOW_LABEL);
     *exit_target = new_window_target;
     hide_main_window(app);
@@ -816,59 +807,22 @@ pub async fn exit_room(
     room_id: u64,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    close_danmaku_with_exit_target(&app, state.inner(), false).await?;
+    close_danmaku_with_exit_target(&app, state.inner()).await?;
     // 告知主窗口已离开直播间：视频保持暂停，由用户经底部播放条手动恢复
     notify_main_window(&app, "room-exited", room_id);
     Ok(())
 }
 
-/// 打开「未选择直播间」的弹幕窗口默认页（/danmaku）。
-/// 启动即弹幕窗模式与设置切换等入口共用：窗口已存在则仅显示，不重复创建。
-#[tauri::command]
-pub async fn open_danmaku_home(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let mut exit_target = state.danmaku_exit_target.lock().await;
-
-    if let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) {
-        // 常驻窗口已存在（可能正在某个直播间里）：仅显示，不打断当前内容
-        let _ = window.unminimize();
-        let _ = window.show();
-        crate::window_stealth::force_reveal(&app, DANMAKU_WINDOW_LABEL);
-        let _ = window.set_focus();
-        *exit_target = DanmakuExitTarget::Main;
-        hide_main_window(&app);
-        return Ok(());
-    }
-
-    create_danmaku_window(&app, None, state.inner()).await?;
-    *exit_target = DanmakuExitTarget::Main;
-    hide_main_window(&app);
-    Ok(())
-}
-
-/// 从弹幕窗口默认页点击「返回主页面」。
-/// 与 exit_room 不同：无直播间语义，不动 currentRoomId（下次启动仍可恢复）。
-#[tauri::command]
-pub async fn close_danmaku_window(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    close_danmaku_with_exit_target(&app, state.inner(), true).await
-}
-
 async fn close_danmaku_with_exit_target(
     app: &tauri::AppHandle,
     state: &AppState,
-    return_to_main: bool,
 ) -> Result<(), String> {
     // 与开窗和切房共用同一把锁，避免关闭流程读取到其它窗口的返回目标。
     let exit_target = state.danmaku_exit_target.lock().await;
     let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) else {
         return Ok(());
     };
-    let return_to_main = return_to_main || matches!(*exit_target, DanmakuExitTarget::Main);
+    let return_to_main = matches!(*exit_target, DanmakuExitTarget::Main);
     if return_to_main {
         crate::window_shell::ensure_main_window(app).await?;
     }
@@ -896,7 +850,7 @@ pub(crate) async fn close_live_window_from_tray(app: &tauri::AppHandle) -> Resul
 }
 
 /// 首次显示弹幕窗口时，只自动进入确认开播的上次房间。
-/// 没有可恢复的房间时显示选房页，没有保存任何房间时由调用方打开主页面。
+/// 没有保存任何房间、上次房间已移除或未开播时返回 false，由调用方回退打开主页面。
 pub(crate) async fn open_startup_danmaku_window(
     app: &tauri::AppHandle,
     target: DanmakuExitTarget,
@@ -913,8 +867,8 @@ pub(crate) async fn open_startup_danmaku_window(
         .and_then(|v| v.as_u64());
 
     let room_id = match rooms.iter().find(|room| Some(room.room_id) == last_room) {
-        Some(room) if is_live_on_startup(state.inner(), room).await => Some(room.room_id),
-        _ => None,
+        Some(room) if is_live_on_startup(state.inner(), room).await => room.room_id,
+        _ => return Ok(false),
     };
 
     let mut exit_target = state.danmaku_exit_target.lock().await;

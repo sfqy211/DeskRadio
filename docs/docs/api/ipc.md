@@ -45,8 +45,6 @@ const settings = await tauriCommands.settings.get()
 | `get_follow_lives` | — | `SearchRoomResult[]` | 关注列表中正在直播的主播（需登录） |
 | `get_rooms_live_status` | — | `Record<uid, { isLive, title, liveStartTime }>` | 批量开播状态，**按 UID 键控** |
 | `open_danmaku_window` | `roomId` | `void` | 打开弹幕窗（位置尺寸由后端恢复），隐藏主窗口并通知 `danmaku-entered` |
-| `open_danmaku_home` | — | `void` | 打开「未选择直播间」的弹幕窗默认页 `/danmaku`；窗口已存在则仅显示，隐藏主窗口 |
-| `close_danmaku_window` | — | `void` | 从默认页退出：销毁弹幕窗并恢复主窗口，不改动 `currentRoomId` |
 | `switch_room` | `roomId` | `void` | 原地切换直播间，emit `room-switched`，不改变窗口可见性 |
 | `exit_room` | `roomId` | `void` | 退出直播间：断开连接、销毁弹幕窗、恢复主窗口 |
 | `room_entry_action` | `roomId` | `void` | 进入直播间上报（设置 `receive.entryAction` 开启时前端调用；失败不阻塞） |

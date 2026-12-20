@@ -38,9 +38,6 @@ const DanmakuPage = lazy(() =>
   import("@/pages/DanmakuPage").then((m) => ({ default: m.DanmakuPage }))
 );
 const VideoDanmakuPage = lazy(() => import("@/pages/VideoDanmakuPage").then((m) => ({ default: m.VideoDanmakuPage })));
-const DanmakuDefaultPage = lazy(() =>
-  import("@/pages/DanmakuDefaultPage").then((m) => ({ default: m.DanmakuDefaultPage }))
-);
 
 /** 懒加载占位：本地资源加载通常在几十毫秒内，仅避免白屏闪烁。 */
 function RouteFallback() {
@@ -78,8 +75,7 @@ export const router = createBrowserRouter([
           },
         ],
       },
-      // 弹幕窗口默认页：未选择直播间时的引导界面（启动即弹幕窗模式）
-      { path: "/danmaku", element: withSuspense(<DanmakuDefaultPage />) },
+      // 弹幕窗口：只承载具体直播间（未选房时由 Rust 直接回退主窗口）
       { path: "/danmaku/:roomId", element: withSuspense(<DanmakuPage />) },
       { path: "/video-danmaku", element: withSuspense(<VideoDanmakuPage />) },
     ],

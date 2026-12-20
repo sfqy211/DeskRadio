@@ -37,7 +37,7 @@
 | 区域 | 首批改动 |
 | --- | --- |
 | 主窗口 | [AppSidebar](../../src/components/layout/AppSidebar.tsx)、[WorkspaceSidebar](../../src/components/layout/WorkspaceSidebar.tsx)、[TitleBar](../../src/components/layout/TitleBar.tsx)及设置分类的标签、提示和无障碍名称 |
-| 弹幕窗口 | [DanmakuWindow](../../src/components/danmaku/DanmakuWindow.tsx) 的共享标题栏、[DanmakuDefaultPage](../../src/pages/DanmakuDefaultPage.tsx) 的启动引导、[DanmakuPage](../../src/pages/DanmakuPage.tsx) 和 [VideoDanmakuPage](../../src/pages/VideoDanmakuPage.tsx) 的通用空状态及退出按钮 |
+| 弹幕窗口 | [DanmakuWindow](../../src/components/danmaku/DanmakuWindow.tsx) 的共享标题栏、[DanmakuPage](../../src/pages/DanmakuPage.tsx) 和 [VideoDanmakuPage](../../src/pages/VideoDanmakuPage.tsx) 的通用空状态及退出按钮 |
 | 托盘与系统窗口标题 | Rust 新增 `locale.rs`，集中管理托盘菜单、空状态和系统标题中由应用生成的文字。修改 [tray.rs](../../src-tauri/src/tray.rs)、[room.rs](../../src-tauri/src/commands/room.rs) 和 [video_window.rs](../../src-tauri/src/commands/video_window.rs)。托盘创建和后续重建均读取已保存语言，房间与视频标题仍使用实际内容，空标题和房间号标题采用本地化模板 |
 
 `set_locale` 保存后通知 WebView，并尝试刷新托盘及已存在窗口的系统标题。原生刷新在执行时取当前已保存的语言，避免迟到的任务把标题改回旧语言。刷新失败时记录日志，语言保存结果仍返回成功，并在后续菜单重建或窗口唤起时按已保存语言恢复。更新时复用现有菜单 ID、窗口标签和播放实例，避免将语言用作 React 根组件的 `key`。

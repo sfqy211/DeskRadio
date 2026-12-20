@@ -503,8 +503,6 @@ pub fn run() {
             commands::room::remove_favorite_emoticon,
             commands::room::update_favorite_order,
             commands::room::open_danmaku_window,
-            commands::room::open_danmaku_home,
-            commands::room::close_danmaku_window,
             commands::room::room_entry_action,
             commands::room::switch_room,
             commands::room::get_danmaku_input_only,
