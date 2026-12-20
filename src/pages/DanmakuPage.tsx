@@ -40,7 +40,14 @@ import { DanmakuWindow } from "@/components/danmaku/DanmakuWindow";
 import { DanmakuWindowAppearanceSettings } from "@/components/danmaku/DanmakuWindowAppearanceSettings";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { tauriCommands } from "@/lib/tauri";
-import { HIDE_APPEARANCE_KEYS, ACTIVITY_BAR_MODES, ACTIVITY_FILTERS } from "@/components/settings/constants";
+import {
+  HIDE_APPEARANCE_KEYS,
+  ACTIVITY_BAR_MODES,
+  ACTIVITY_FILTERS,
+  STATUS_BAR_ITEMS,
+  STATUS_BAR_LABEL_KEYS,
+  DEFAULT_STATUS_BAR_MERGED,
+} from "@/components/settings/constants";
 import { OpacitySlider } from "@/components/settings/OpacitySlider";
 import { useAuthStore } from "@/stores/auth-store";
 import { useDanmakuStore } from "@/stores/danmaku-store";
@@ -1027,6 +1034,36 @@ export function DanmakuPage() {
                     >
                       {translate("liveWindow.bubbleBackground")}
                     </PanelChip>
+                  </div>
+                </PanelSection>
+
+                <PanelSection
+                  title={translate("liveWindow.statusBar")}
+                  description={translate("liveWindow.statusBarHint")}
+                >
+                  <div className="flex flex-wrap gap-1.5">
+                    {STATUS_BAR_ITEMS.map((key) => {
+                      const merged = settings.appearance.statusBarMerged?.[key] ?? DEFAULT_STATUS_BAR_MERGED[key];
+                      return (
+                        <PanelChip
+                          key={key}
+                          selected={!merged}
+                          onClick={() =>
+                            commitSettings({
+                              appearance: {
+                                ...settings.appearance,
+                                statusBarMerged: {
+                                  ...(settings.appearance.statusBarMerged ?? DEFAULT_STATUS_BAR_MERGED),
+                                  [key]: !merged,
+                                },
+                              },
+                            })
+                          }
+                        >
+                          {translate(STATUS_BAR_LABEL_KEYS[key])}
+                        </PanelChip>
+                      );
+                    })}
                   </div>
                 </PanelSection>
 

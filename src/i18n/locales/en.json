@@ -377,7 +377,17 @@
       "connectionError": "Connection failed",
       "sendEmoteFailed": "Could not send emote",
       "guardCount_other": "{{count, number}} members",
-      "guardCount_one": "{{count, number}} member"
+      "guardCount_one": "{{count, number}} member",
+      "statusBar": "Status info",
+      "statusBarHint": "Selected items show separately in the top-right corner; the rest are grouped in the status popover.",
+      "statusDanmakuCount": "Danmaku",
+      "statusGiftTotal": "Revenue",
+      "statusSuperChatCount": "Super Chats",
+      "statusGuardCount": "Memberships",
+      "statusLiveDuration": "Stream time",
+      "statusOnlineCount": "Viewers",
+      "statusWatchedCount": "Watched",
+      "statusTotalLikeCount": "Likes"
     },
     "autoSend": {
       "text": "Text",

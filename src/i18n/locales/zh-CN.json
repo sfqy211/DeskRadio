@@ -372,7 +372,17 @@
       "reconnecting": "正在重连…",
       "connectionError": "连接失败",
       "sendEmoteFailed": "发送表情弹幕失败",
-      "guardCount_other": "{{count, number}}舰"
+      "guardCount_other": "{{count, number}}舰",
+      "statusBar": "状态信息",
+      "statusBarHint": "选中的项目单独显示在弹幕窗右上角，其余合并到状态弹窗。",
+      "statusDanmakuCount": "弹幕数",
+      "statusGiftTotal": "营收总数",
+      "statusSuperChatCount": "醒目留言",
+      "statusGuardCount": "舰长",
+      "statusLiveDuration": "开播时长",
+      "statusOnlineCount": "在线人数",
+      "statusWatchedCount": "看过人数",
+      "statusTotalLikeCount": "点赞数"
     },
     "autoSend": {
       "text": "文字",

@@ -337,6 +337,18 @@ export interface TitleBarButtons {
 /** 界面动效偏好：连接系统「减少动态效果」/ 强制开启 / 强制关闭 */
 export type MotionSetting = "system" | "enabled" | "reduced";
 
+/** 右上角信息栏各项的合并/单独显示配置（true = 合并到弹出面板，false = 单独显示在栏上） */
+export interface StatusBarMerged {
+  danmakuCount: boolean;
+  giftTotal: boolean;
+  superChatCount: boolean;
+  guardCount: boolean;
+  liveDuration: boolean;
+  onlineCount: boolean;
+  watchedCount: boolean;
+  totalLikeCount: boolean;
+}
+
 export interface Settings {
   locale: Locale;
   visual: VisualSetting;
@@ -379,6 +391,8 @@ export interface Settings {
     activityBarMode: "hidden" | "latest" | "scroll";
     /** 活动栏过滤：all 全部 / entry 只看进场 / like 只看点赞 */
     activityFilter: "all" | "entry" | "like";
+    /** 右上角信息栏各项的合并/单独显示：true = 合并进弹出面板，false = 单独显示在栏上 */
+    statusBarMerged: StatusBarMerged;
     /** 是否在弹幕栏额外显示简化版醒目留言（礼物栏完整卡片不受影响） */
     scInDanmaku: boolean;
     /** 关闭后 SC/礼物/舰长与普通弹幕一致：无价格胶囊与着色，只保留纯文字 */

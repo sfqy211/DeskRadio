@@ -47,7 +47,7 @@ const APPEARANCE_SUBSET: Partial<Record<string, (keyof Settings["appearance"])[]
   danmaku: [
     "fontSize", "showMedal", "showLevel", "hideGloryLevel", "hideFanMedal", "hideAdminBadge",
     "hideUserIdColor", "hideUsername", "hideContributionRank", "opacity", "emoticonStyle",
-    "activityBarMode", "activityFilter", "scInDanmaku", "dockAnimMs", "danmakuWindow", "titleBarButtons",
+    "activityBarMode", "activityFilter", "statusBarMerged", "scInDanmaku", "dockAnimMs", "danmakuWindow", "titleBarButtons",
   ],
 };
 

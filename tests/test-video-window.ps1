@@ -421,8 +421,11 @@ assert(document.querySelector('.danmaku-window-audio'), '真实直播页面使�
 assert(!document.querySelector('.video-window-timelines'), '直播页面挂载直播内容');
 await videoTest.emit('danmaku-received', {id:'live-dm',roomId:1001,type:'danmaku',uid:10,username:'测试观众',content:'直播消息接入回归',timestamp:Date.now()});
 await videoTest.emit('danmaku-received', {id:'live-sc',roomId:1001,type:'superChat',uid:11,username:'醒目留言观众',content:'直播醒目留言回归',price:30,timestamp:Date.now()});
+await videoTest.emit('danmaku-received', {id:'live-rank',roomId:1001,type:'onlineRank',uid:0,username:'',content:'在线榜',timestamp:Date.now()});
+await videoTest.emit('danmaku-received', {id:'live-entry',roomId:1001,type:'entry',uid:12,username:'进场观众',content:'进入了直播间',timestamp:Date.now()});
 await new Promise((resolve) => setTimeout(resolve, 300));
 assert(document.body.textContent.includes('直播消息接入回归'), '直播弹幕栏继续接收事件');
+assert(document.body.textContent.includes('进场观众') && !document.body.textContent.includes('在线榜'), '活动栏仅展示进场/点赞动态，不展示在线榜');
 const giftTab = [...document.querySelectorAll('button')].find((item) => item.textContent === '礼物');
 assert(giftTab, '窄窗口提供礼物栏切换按钮');
 giftTab.click(); await settle();
@@ -430,6 +433,22 @@ assert(document.body.textContent.includes('直播醒目留言回归'), '礼物�
 const danmakuTab = [...document.querySelectorAll('button')].find((item) => item.textContent === '弹幕');
 assert(danmakuTab, '窄窗口提供弹幕栏切换按钮');
 danmakuTab.click(); await settle();
+const statusButton = document.querySelector('button[title="状态信息"]');
+assert(statusButton, '右上角提供合并状态信息按钮');
+assert(!document.querySelector('.danmaku-window-status-popup.is-open'), '合并状态信息默认收起');
+assert(document.querySelector('.danmaku-window-audio span[title="营收总数"]').textContent.includes('30'), '营收总数默认单独显示并填入数据');
+assert(document.querySelector('.danmaku-window-audio span[title="在线人数"]'), '在线人数默认单独显示（无数据保留占位）');
+statusButton.click(); await settle();
+const statusPopup = document.querySelector('.danmaku-window-status-popup.is-open');
+assert(statusPopup, '点击状态信息按钮展开合并面板');
+const statusRows = [...statusPopup.querySelectorAll('.danmaku-window-status-row')];
+assert(statusRows.length === 6, '默认合并 6 项（在线人数与营收总数单独显示）');
+const danmakuStatRow = statusRows.find((row) => row.textContent.includes('弹幕数'));
+assert(danmakuStatRow && danmakuStatRow.querySelector('.danmaku-window-status-value').textContent === '1', '弹幕数在合并面板填入数据');
+const durationStatRow = statusRows.find((row) => row.textContent.includes('开播时长'));
+assert(durationStatRow && durationStatRow.querySelector('.danmaku-window-status-value').textContent === '', '无数据项保留展示且置空');
+statusButton.click(); await settle();
+assert(!document.querySelector('.danmaku-window-status-popup.is-open'), '再次点击收起合并面板');
 '@
     Invoke-Browser set viewport 720 640
     Assert-Page @'

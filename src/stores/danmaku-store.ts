@@ -66,7 +66,10 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
     // 分栏规则与共享包保持一致：chat / gift / activity
     const category = eventCategory(message.type);
     if (category === "activity") {
-      newActivity.push(message);
+      // 活动栏只展示进场与点赞动态；在线榜（onlineRank）等其他活动类事件不入活动栏
+      if (message.type === "entry" || message.type === "like") {
+        newActivity.push(message);
+      }
       continue;
     }
     if (category === "gift") {

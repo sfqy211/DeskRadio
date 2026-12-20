@@ -133,6 +133,9 @@ pub struct AppearanceSetting {
     /// 活动栏过滤：all / entry / like
     #[serde(default)]
     pub activity_filter: ActivityFilter,
+    /// 右上角信息栏各项的合并/单独显示：true = 合并进弹出面板，false = 单独显示在栏上
+    #[serde(default)]
+    pub status_bar_merged: StatusBarMerged,
     /// 是否在弹幕栏额外显示简化版醒目留言（默认开启：SC 同时出现在礼物栏与弹幕栏）
     #[serde(default = "default_true")]
     pub sc_in_danmaku: bool,
@@ -160,6 +163,36 @@ pub struct AppearanceSetting {
     /// 弹幕窗口外观（强调色 / 功能栏形态 / 收起条）
     #[serde(default)]
     pub danmaku_window: DanmakuWindowStyle,
+}
+
+/// 右上角信息栏各项的合并/单独显示配置（true = 合并到弹出面板，false = 单独显示）。
+/// 默认除在线人数与营收总数单独显示外，其余全部合并。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StatusBarMerged {
+    pub danmaku_count: bool,
+    pub gift_total: bool,
+    pub super_chat_count: bool,
+    pub guard_count: bool,
+    pub live_duration: bool,
+    pub online_count: bool,
+    pub watched_count: bool,
+    pub total_like_count: bool,
+}
+
+impl Default for StatusBarMerged {
+    fn default() -> Self {
+        Self {
+            danmaku_count: true,
+            gift_total: false,
+            super_chat_count: true,
+            guard_count: true,
+            live_duration: true,
+            online_count: false,
+            watched_count: true,
+            total_like_count: true,
+        }
+    }
 }
 
 /// 金额档位配色：醒目留言与礼物共用金额六档，大航海按等级单独配色。
@@ -640,6 +673,7 @@ impl Default for Settings {
                 emoticon_style: default_emoticon_style(),
                 activity_bar_mode: ActivityBarMode::default(),
                 activity_filter: ActivityFilter::default(),
+                status_bar_merged: StatusBarMerged::default(),
                 sc_in_danmaku: false,
                 plain_price_messages: false,
                 show_gift_icons: true,

@@ -5,6 +5,7 @@ import type { Settings } from "@/types/bilibili";
 import { DEFAULT_VISUAL, normalizeVisual } from "@/lib/visual-defaults";
 import { DEFAULT_PRICE_COLORS } from "@/lib/price-chip";
 import { DEFAULT_LOCALE, type Locale } from "@/i18n/languages";
+import { DEFAULT_STATUS_BAR_MERGED } from "@/components/settings/constants";
 
 /** 需要深合并的子对象键 */
 const DEEP_KEYS = [
@@ -78,6 +79,7 @@ export const defaultSettings: Settings = {
     emoticonStyle: "image",
     activityBarMode: "latest",
     activityFilter: "all",
+    statusBarMerged: { ...DEFAULT_STATUS_BAR_MERGED },
     scInDanmaku: true,
     plainPriceMessages: false,
     showGiftIcons: true,

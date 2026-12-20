@@ -1,7 +1,14 @@
 import { useTranslation as useDesktopTranslation } from "@/i18n";
 import { useState } from "react";
 import { Ghost, ListVideo, Lock, MousePointerClick, Pin, TextCursorInput, Unlock, X } from "lucide-react";
-import { ACTIVITY_BAR_MODES, ACTIVITY_FILTERS, HIDE_APPEARANCE_KEYS } from "./constants";
+import {
+  ACTIVITY_BAR_MODES,
+  ACTIVITY_FILTERS,
+  HIDE_APPEARANCE_KEYS,
+  STATUS_BAR_ITEMS,
+  STATUS_BAR_LABEL_KEYS,
+  DEFAULT_STATUS_BAR_MERGED,
+} from "./constants";
 import { SettingsChoice, SettingsGroup, SettingsRange, SettingsToggle, type SettingsPanelProps } from "./SettingsControls";
 import type { Settings } from "@/types/bilibili";
 
@@ -136,6 +143,38 @@ export function DanmakuSettings({ settings, patchSettings }: SettingsPanelProps)
           options={ACTIVITY_FILTERS.map((value) => ({ value, label: translate(`prefs.${value}`) }))}
           disabled={appearance.activityBarMode === "hidden"} description={appearance.activityBarMode === "hidden" ? translate("danmakuSettings.activityDisabled") : undefined}
           onChange={(activityFilter) => update({ activityFilter: activityFilter as Settings["appearance"]["activityFilter"] })} />
+      </SettingsGroup>
+      <SettingsGroup title={translate("liveWindow.statusBar")} description={translate("liveWindow.statusBarHint")}>
+        <div className="settings-row-block">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {STATUS_BAR_ITEMS.map((key) => {
+              const merged = appearance.statusBarMerged?.[key] ?? DEFAULT_STATUS_BAR_MERGED[key];
+              const standalone = !merged;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={standalone}
+                  onClick={() =>
+                    update({
+                      statusBarMerged: {
+                        ...(appearance.statusBarMerged ?? DEFAULT_STATUS_BAR_MERGED),
+                        [key]: standalone,
+                      },
+                    })
+                  }
+                  className={`rounded-lg border px-2 py-2 text-[12px] transition ${
+                    standalone
+                      ? "border-pink-500/40 bg-pink-500/10 text-ink"
+                      : "border-black/10 bg-transparent text-ink-muted hover:text-ink dark:border-white/10"
+                  }`}
+                >
+                  <span className="truncate">{translate(STATUS_BAR_LABEL_KEYS[key])}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </SettingsGroup>
       <SettingsGroup title={translate("danmakuSettings.liveInteractions")} description={translate("danmakuSettings.liveInteractionsHint")}>
         <SettingsToggle title={translate("danmakuSettings.reportEntry")}
