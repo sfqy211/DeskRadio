@@ -3,21 +3,27 @@
 use super::{args, current_room_id};
 use crate::ai::feed::{self, FeedOptions};
 use crate::ai::insights;
-use crate::ai::spec::ToolError;
+use crate::ai::spec::{ToolError, ToolOutput};
 use crate::AppState;
 use serde_json::{json, Value};
 
 /// 读取当前直播间的聚合片段（默认最近 60 秒；默认不带字幕）。
+///
+/// `includeFrame=true` 时附带当前直播画面帧（JPEG 图片）；抓帧失败不阻断解读，
+/// 回退为纯文本结果并在 `frame` 字段说明失败原因。
 pub async fn feed_get(
-    _app: &tauri::AppHandle,
+    app: &tauri::AppHandle,
     state: &AppState,
     raw: &Value,
-) -> Result<Value, ToolError> {
+) -> Result<ToolOutput, ToolError> {
     if super::current_room_id(state).is_none() {
         return Err(ToolError::not_in_room());
     }
     let window_seconds = args::capped(raw, "windowSeconds", 60, 5, 600);
     let include_transcript = args::bool_or(raw, "includeTranscript", false);
+    let include_frame = args::bool_or(raw, "includeFrame", false);
+    let frame_max_width = args::capped(raw, "frameMaxWidth", 1280, 320, 1920) as u32;
+    let fallback_to_keyframe = args::bool_or(raw, "fallbackToKeyframe", true);
     let result = feed::build_feed(
         state,
         &FeedOptions {
@@ -28,8 +34,41 @@ pub async fn feed_get(
     .map_err(ToolError::failed)?;
 
     let mut value = result.value;
-    value["hint"] = json!("用 live insight_push 把解读写回 AI 页；memory 字段是全局/主播的提示词与记忆，可用 memory set/append 更新");
-    Ok(value)
+    const HINT: &str = "用 live insight_push 把解读写回 AI 页；memory 字段是全局/主播的提示词与记忆，可用 memory set/append 更新";
+
+    if !include_frame {
+        value["hint"] = json!(HINT);
+        return Ok(ToolOutput::data(value));
+    }
+
+    match super::live::capture_current_frame(
+        app,
+        state,
+        None,
+        frame_max_width,
+        fallback_to_keyframe,
+    )
+    .await
+    {
+        Ok(capture) => {
+            value["frame"] = capture.metadata();
+            value["hint"] = json!(format!(
+                "{HINT}；本次结果已附带当前直播画面帧，作为 JPEG 图片随工具结果返回"
+            ));
+            Ok(ToolOutput::with_image(value, capture.tool_image()))
+        }
+        Err(error) => {
+            value["frame"] = json!({
+                "requested": true,
+                "available": false,
+                "error": error.message,
+            });
+            value["hint"] = json!(format!(
+                "{HINT}；请求的画面帧抓取失败，本次仅返回纯文本输入（原因见 frame.error）"
+            ));
+            Ok(ToolOutput::data(value))
+        }
+    }
 }
 
 /// 写入一条解读，推送到弹幕窗 AI 标签页。

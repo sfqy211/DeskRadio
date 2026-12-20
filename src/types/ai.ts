@@ -44,6 +44,8 @@ export interface InternalAiConfig {
   model: string;
   inputMode: "danmaku" | "danmaku+transcript";
   intervalSeconds: number;
+  /** 每次解读时附带当前直播画面帧（需多模态模型） */
+  includeFrame: boolean;
 }
 
 /** 内置 AI 运行状态 */

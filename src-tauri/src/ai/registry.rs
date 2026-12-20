@@ -21,6 +21,9 @@ pub async fn dispatch_tool(
     if name == "live_get_frame" {
         return tools::live::get_frame(app, state, args).await;
     }
+    if name == "live_feed_get" {
+        return tools::interpret::feed_get(app, state, args).await;
+    }
 
     let data = dispatch_plain(app, state, name, args).await?;
     Ok(ToolOutput::data(data))
@@ -57,7 +60,6 @@ async fn dispatch_plain(
         "live_watch_stop" => tools::watch::stop(app, state, args).await,
         "live_watch_list" => tools::watch::list(app, state, args).await,
         "live_watch_senders" => tools::watch::senders(app, state, args).await,
-        "live_feed_get" => tools::interpret::feed_get(app, state, args).await,
         "live_insight_push" => tools::interpret::insight_push(app, state, args).await,
 
         // ── 记忆 ──────────────────────────────────────────────
@@ -207,7 +209,8 @@ pub fn all_specs() -> Vec<ToolSpec> {
 用来判断主播在播什么：游戏画面、PPT、影视、摄像头场景等。建议和 live_get_context、live_query_transcript 一起用：弹幕说明观众反应，字幕说明主播说了什么，画面说明正在展示什么。\
 不传 roomId 时抓当前已进入的直播间；传 roomId 可抓任意正在直播的房间，不切换当前直播间。\
 实时抓帧需要本机窗口在线，通常延迟 1–3 秒；失败时会自动回退到 B 站每 5 分钟更新的关键帧快照（source=keyframe，可能落后至多 5 分钟）。\
-只在确实需要看画面时调用：一次实时抓帧会临时拉取一路视频流，约几秒、数 MB 流量。",
+只在确实需要看画面时调用：一次实时抓帧会临时拉取一路视频流，约几秒、数 MB 流量。\
+这是独立的抓帧工具，live_feed_get 的 includeFrame 与内置解读也复用同一抓帧逻辑。",
             risk: Risk::Read,
             input_schema: schema(json!({
                 "type": "object",
@@ -451,13 +454,16 @@ aggregate 合并相同表情计数。带表情的文字仍保留，并标 inline
         ToolSpec {
             name: "live_feed_get",
             title: "获取 AI 解读输入",
-            description: "取当前直播间最近一个时间窗的 AI 输入快照：相同弹幕已合并计数、纯表情合并、礼物/醒目留言/舰长汇总、不含任何用户身份（uid/用户名/头像移除）；同时返回全局/主播的提示词与记忆（memory）与最近解读。默认只看弹幕，includeTranscript=true 时附带语音字幕（需 STT 运行）。拿到后生成解读并调用 live_insight_push 写回 AI 页。",
+            description: "取当前直播间最近一个时间窗的 AI 输入快照：相同弹幕已合并计数、纯表情合并、礼物/醒目留言/舰长汇总、不含任何用户身份（uid/用户名/头像移除）；同时返回全局/主播的提示词与记忆（memory）与最近解读。默认只看弹幕，includeTranscript=true 时附带语音字幕（需 STT 运行）。includeFrame=true 时同时抓取当前直播画面，作为 JPEG 图片随结果返回（MCP image content）；抓帧失败不阻断，回退为纯文本并在 frame 字段说明原因。拿到后生成解读并调用 live_insight_push 写回 AI 页。",
             risk: Risk::Read,
             input_schema: schema(json!({
                 "type": "object",
                 "properties": {
                     "windowSeconds": { "type": "integer", "minimum": 5, "maximum": 600, "default": 60, "description": "回看窗口（秒）" },
-                    "includeTranscript": { "type": "boolean", "default": false, "description": "是否附带主播语音字幕" }
+                    "includeTranscript": { "type": "boolean", "default": false, "description": "是否附带主播语音字幕" },
+                    "includeFrame": { "type": "boolean", "default": false, "description": "是否附带当前直播画面帧（JPEG 图片）；失败时回退为纯文本并在 frame 字段说明" },
+                    "frameMaxWidth": { "type": "integer", "minimum": 320, "maximum": 1920, "default": 1280, "description": "includeFrame 时输出画面最长边（像素）" },
+                    "fallbackToKeyframe": { "type": "boolean", "default": true, "description": "includeFrame 实时抓帧失败时是否回退到关键帧快照" }
                 },
                 "additionalProperties": false
             })),
@@ -1186,7 +1192,7 @@ pub const DOMAINS: &[DomainSpec] = &[
     DomainSpec {
         name: "live",
         title: "直播间",
-        description: "直播间上下文与长会话。action: get_context（房间全貌，首选）、get_frame（抓当前画面，返回 JPEG）、query_danmaku（当前房间检索；带 roomId 做短采样）、query_transcript（当前房间语音字幕检索）、get_stats、stt_status / stt_start / stt_stop（语音字幕）、audio_play / audio_stop（弹幕窗音频）、watch_start / watch_collect / watch_digest / watch_status / watch_stop / watch_list / watch_senders（后台长会话；collect 默认合并重复且不带发送者，按需用 watch_senders 查）、feed（取合并后的 AI 解读输入，含记忆/提示词与最近解读）、insight_push（把解读写回 AI 页）。",
+        description: "直播间上下文与长会话。action: get_context（房间全貌，首选）、get_frame（直接抓当前画面，返回 JPEG；也是 feed 与内置解读共用的抓帧工具）、query_danmaku（当前房间检索；带 roomId 做短采样）、query_transcript（当前房间语音字幕检索）、get_stats、stt_status / stt_start / stt_stop（语音字幕）、audio_play / audio_stop（弹幕窗音频）、watch_start / watch_collect / watch_digest / watch_status / watch_stop / watch_list / watch_senders（后台长会话；collect 默认合并重复且不带发送者，按需用 watch_senders 查）、feed（取合并后的 AI 解读输入，含记忆/提示词与最近解读；includeFrame=true 可附带当前画面帧）、insight_push（把解读写回 AI 页）。",
         actions: &[
             ("get_context", "live_get_context"),
             ("get_frame", "live_get_frame"),
@@ -1514,6 +1520,16 @@ mod tests {
         assert_eq!(tools.len(), DOMAINS.len() + 1);
         let chars: usize = tools.iter().map(|tool| tool.to_string().chars().count()).sum();
         assert!(chars < 6000, "工具目录过大：{chars} 字符");
+    }
+
+    #[test]
+    fn feed_spec_documents_frame_options() {
+        let spec = find_spec("live_feed_get").expect("live_feed_get spec");
+        let properties = &spec.input_schema["properties"];
+        assert_eq!(properties["includeFrame"]["type"], "boolean");
+        assert_eq!(properties["includeFrame"]["default"], false);
+        assert_eq!(properties["frameMaxWidth"]["default"], 1280);
+        assert_eq!(properties["fallbackToKeyframe"]["default"], true);
     }
 
     #[test]

@@ -800,6 +800,8 @@
       "inputContent": "Input",
       "inputDanmaku": "Danmaku only",
       "inputDanmakuTranscript": "Danmaku + subtitles",
+      "includeFrame": "Include current frame",
+      "includeFrameHint": "Capture a JPEG of the live stream before each interpretation. Enable only for vision-capable models; capture failure falls back to text.",
       "intervalSeconds": "Interval",
       "secondsUnit": "s",
       "lastRunAt": "Last run",

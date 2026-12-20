@@ -517,16 +517,73 @@ pub(crate) fn compact_event(event: &crate::models::message::DanmakuEvent) -> ser
     value
 }
 
-/// 抓取直播间当前画面（或指定房间），返回 MCP image content。
+/// 一次抓帧的结果：图片数据 + 可直接放进工具结果的元数据。
+///
+/// 外部 MCP 的 `live_get_frame`、`live_feed_get` 的 `includeFrame` 以及内置解读
+/// 共用同一份类型，避免各路径重复拼装元数据。
+#[derive(Debug, Clone)]
+pub struct CapturedFrame {
+    pub room_id: u64,
+    pub room_title: String,
+    /// "live"（实时抓帧）或 "keyframe"（B 站关键帧回退）
+    pub source: &'static str,
+    pub image_base64: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub captured_at: Option<i64>,
+    pub age_secs: Option<i64>,
+    pub fallback_reason: Option<String>,
+}
+
+impl CapturedFrame {
+    /// 与 `live_get_frame` 返回一致的 JSON 元数据形状。
+    pub fn metadata(&self) -> serde_json::Value {
+        let note = if self.source == "live" {
+            "实时抓帧，通常比直播实时画面晚 1–3 秒"
+        } else {
+            "B 站关键帧快照，每 5 分钟更新一次，最多可能落后约 5 分钟"
+        };
+        let mut data = serde_json::json!({
+            "roomId": self.room_id,
+            "roomTitle": self.room_title,
+            "source": self.source,
+            "mimeType": "image/jpeg",
+            "width": self.width,
+            "height": self.height,
+            "capturedAt": self.captured_at,
+            "ageSecs": self.age_secs,
+            "stale": self.source != "live",
+            "note": note,
+        });
+        if let Some(reason) = &self.fallback_reason {
+            data["liveCaptureError"] = serde_json::Value::String(reason.clone());
+        }
+        data
+    }
+
+    /// 转成 MCP image content 附件。
+    pub fn tool_image(&self) -> ToolImage {
+        ToolImage {
+            mime_type: "image/jpeg".to_string(),
+            data: self.image_base64.clone(),
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
+/// 抓取当前直播间（或指定房间）的当前画面，供外部 MCP 与内置解读复用。
 ///
 /// 实时路径：Rust 拉视频 playinfo → 注册等待 → 前端隐藏 video 解码并回传 JPEG。
-/// 降级路径：实时抓帧失败时，取 B 站每 5 分钟更新的关键帧快照。
-pub async fn get_frame(
+/// 降级路径：实时抓帧失败且 `allow_fallback` 时，取 B 站每 5 分钟更新的关键帧快照。
+pub async fn capture_current_frame(
     app: &tauri::AppHandle,
     state: &AppState,
-    raw: &serde_json::Value,
-) -> Result<ToolOutput, ToolError> {
-    let room_id = match args::opt_u64(raw, "roomId") {
+    room_id: Option<u64>,
+    max_width: u32,
+    allow_fallback: bool,
+) -> Result<CapturedFrame, ToolError> {
+    let room_id = match room_id {
         Some(0) => return Err(ToolError::invalid_args("roomId 必须是有效直播间号")),
         Some(room_id) => room_id,
         None => super::current_room_id(state).ok_or_else(ToolError::not_in_room)?,
@@ -534,9 +591,6 @@ pub async fn get_frame(
     if room_id == crate::bili::mock::MOCK_ROOM_ID && crate::bili::mock::is_enabled() {
         return Err(ToolError::failed("虚拟直播间没有真实视频流，无法抓取画面"));
     }
-
-    let max_width = args::capped(raw, "maxWidth", 1280, 320, 1920) as u32;
-    let allow_fallback = args::bool_or(raw, "fallbackToKeyframe", true);
 
     // /live-video 只有一个代理槽位；串行执行，避免两次抓帧互相覆盖 URL。
     let _frame_guard = state.live_frame_lock.lock().await;
@@ -603,36 +657,39 @@ pub async fn get_frame(
 
     let now = now_secs() as i64;
     let age_secs = captured_at.map(|timestamp| (now - timestamp).max(0));
-    let note = if source == "live" {
-        "实时抓帧，通常比直播实时画面晚 1–3 秒"
-    } else {
-        "B 站关键帧快照，每 5 分钟更新一次，最多可能落后约 5 分钟"
-    };
-    let mut data = serde_json::json!({
-        "roomId": room_id,
-        "roomTitle": room_title,
-        "source": source,
-        "mimeType": "image/jpeg",
-        "width": image.width,
-        "height": image.height,
-        "capturedAt": captured_at,
-        "ageSecs": age_secs,
-        "stale": source != "live",
-        "note": note,
-    });
-    if let Some(reason) = fallback_reason {
-        data["liveCaptureError"] = serde_json::Value::String(reason);
-    }
 
-    Ok(ToolOutput::with_image(
-        data,
-        ToolImage {
-            mime_type: "image/jpeg".to_string(),
-            data: image.image_base64,
-            width: image.width,
-            height: image.height,
-        },
-    ))
+    Ok(CapturedFrame {
+        room_id,
+        room_title,
+        source,
+        image_base64: image.image_base64,
+        width: image.width,
+        height: image.height,
+        captured_at,
+        age_secs,
+        fallback_reason,
+    })
+}
+
+/// 抓取直播间当前画面（或指定房间），返回 MCP image content。
+///
+/// 实时路径：Rust 拉视频 playinfo → 注册等待 → 前端隐藏 video 解码并回传 JPEG。
+/// 降级路径：实时抓帧失败时，取 B 站每 5 分钟更新的关键帧快照。
+pub async fn get_frame(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    raw: &serde_json::Value,
+) -> Result<ToolOutput, ToolError> {
+    let room_id = match args::opt_u64(raw, "roomId") {
+        Some(0) => return Err(ToolError::invalid_args("roomId 必须是有效直播间号")),
+        Some(room_id) => Some(room_id),
+        None => None,
+    };
+    let max_width = args::capped(raw, "maxWidth", 1280, 320, 1920) as u32;
+    let allow_fallback = args::bool_or(raw, "fallbackToKeyframe", true);
+
+    let capture = capture_current_frame(app, state, room_id, max_width, allow_fallback).await?;
+    Ok(ToolOutput::with_image(capture.metadata(), capture.tool_image()))
 }
 
 struct FrameImage {

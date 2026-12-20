@@ -788,6 +788,8 @@
       "inputContent": "解读内容",
       "inputDanmaku": "只用弹幕",
       "inputDanmakuTranscript": "弹幕 + 语音字幕",
+      "includeFrame": "附带当前画面帧",
+      "includeFrameHint": "每次解读前抓取直播画面（JPEG）一并发送；仅在模型支持图片输入（多模态）时开启，抓帧失败会自动退回纯文本。",
       "intervalSeconds": "解读间隔",
       "secondsUnit": "秒",
       "lastRunAt": "上次解读",

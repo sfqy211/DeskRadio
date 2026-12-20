@@ -20,6 +20,8 @@ const EMPTY_PROMPT_LABEL: &str = "（未设置）";
 const INPUT_MODE_DANMAKU: &str = "danmaku";
 const INPUT_MODE_DANMAKU_TRANSCRIPT: &str = "danmaku+transcript";
 const MISSING_CONFIG_ERROR: &str = "未配置接口地址或模型";
+const FRAME_CAPTURE_MAX_WIDTH: u32 = 1280;
+const FRAME_SYSTEM_PROMPT_SUFFIX: &str = "\n\n本次附带一张直播间当前画面截图（JPEG），请结合画面与弹幕解读；画面与文本冲突时以实际画面为准。";
 
 /// 内置 AI 解读配置（对应前端 `InternalAiConfig`）
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,6 +37,9 @@ pub struct InternalAiConfig {
     pub input_mode: String,
     /// 解读周期（秒），限制在 10..=600
     pub interval_seconds: u64,
+    /// 每次解读时是否附带当前直播画面帧（部分模型不支持多模态，默认关闭）
+    #[serde(default)]
+    pub include_frame: bool,
 }
 
 impl Default for InternalAiConfig {
@@ -46,6 +51,7 @@ impl Default for InternalAiConfig {
             model: String::new(),
             input_mode: INPUT_MODE_DANMAKU.to_string(),
             interval_seconds: DEFAULT_INTERVAL_SECONDS,
+            include_frame: false,
         }
     }
 }
@@ -165,6 +171,51 @@ pub(crate) fn build_system_prompt(global_memory: &str, room_memory: &str) -> Str
     prompt
 }
 
+/// 在基础系统提示词后按是否附带画面追加对应指令。
+pub(crate) fn build_system_prompt_with_frame(
+    global_memory: &str,
+    room_memory: &str,
+    has_frame: bool,
+) -> String {
+    let mut prompt = build_system_prompt(global_memory, room_memory);
+    if has_frame {
+        prompt.push_str(FRAME_SYSTEM_PROMPT_SUFFIX);
+    }
+    prompt
+}
+
+/// 构造 OpenAI 兼容 Chat Completions 请求体。
+/// 未附带画面时用户消息保持纯文本字符串；附带画面时改为多模态内容数组。
+pub(crate) fn build_chat_body(
+    config: &InternalAiConfig,
+    feed: &crate::ai::feed::FeedResult,
+    frame: Option<&crate::ai::tools::live::CapturedFrame>,
+) -> serde_json::Value {
+    let system_prompt =
+        build_system_prompt_with_frame(&feed.global_memory, &feed.room_memory, frame.is_some());
+    let user_content = match frame {
+        Some(frame) => serde_json::json!([
+            { "type": "text", "text": &feed.text },
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": format!("data:image/jpeg;base64,{}", frame.image_base64),
+                }
+            }
+        ]),
+        None => serde_json::json!(&feed.text),
+    };
+    serde_json::json!({
+        "model": &config.model,
+        "messages": [
+            { "role": "system", "content": &system_prompt },
+            { "role": "user", "content": user_content },
+        ],
+        "temperature": 0.3,
+        "stream": false,
+    })
+}
+
 fn strip_code_fence(raw: &str) -> &str {
     let trimmed = raw.trim();
     let Some(after_open) = trimmed.strip_prefix("```") else {
@@ -245,18 +296,18 @@ async fn request_summary(
     state: &crate::AppState,
     config: &InternalAiConfig,
     feed: &crate::ai::feed::FeedResult,
+    frame: Option<&crate::ai::tools::live::CapturedFrame>,
 ) -> Result<String, String> {
-    let system_prompt = build_system_prompt(&feed.global_memory, &feed.room_memory);
+    if let Some(frame) = frame {
+        log::debug!(
+            "[ai] 内置解读附带画面：房间 {} source={} 标题={}",
+            frame.room_id,
+            frame.source,
+            frame.room_title
+        );
+    }
     let url = chat_completions_url(&config.base_url);
-    let body = serde_json::json!({
-        "model": &config.model,
-        "messages": [
-            { "role": "system", "content": &system_prompt },
-            { "role": "user", "content": &feed.text },
-        ],
-        "temperature": 0.3,
-        "stream": false,
-    });
+    let body = build_chat_body(config, feed, frame);
 
     let mut request = state
         .proxy_client
@@ -424,7 +475,28 @@ pub async fn tick(app: &tauri::AppHandle) {
         return;
     }
 
-    let content = match request_summary(state, &config, &feed).await {
+    // 可选附带当前直播画面帧；抓帧失败不阻断解读，退回仅文本
+    let frame = if config.include_frame {
+        match crate::ai::tools::live::capture_current_frame(
+            app,
+            state,
+            Some(room_id),
+            FRAME_CAPTURE_MAX_WIDTH,
+            true,
+        )
+        .await
+        {
+            Ok(frame) => Some(frame),
+            Err(error) => {
+                log::warn!("[ai] 内置解读抓帧失败，改为仅发送文本: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let content = match request_summary(state, &config, &feed, frame.as_ref()).await {
         Ok(content) => content,
         Err(error) => {
             log::warn!("[ai] 内置解读请求失败: {error}");
@@ -491,8 +563,10 @@ mod tests {
             model: "  gpt-test ".to_string(),
             input_mode: "unknown".to_string(),
             interval_seconds: 1,
+            include_frame: true,
         });
         assert!(normalized.enabled);
+        assert!(normalized.include_frame);
         assert_eq!(normalized.base_url, "https://api.example.com/v1/");
         assert_eq!(normalized.api_key, "sk-test");
         assert_eq!(normalized.model, "gpt-test");
@@ -508,6 +582,117 @@ mod tests {
         assert_eq!(transcript.interval_seconds, 600);
         assert_eq!(InternalAiConfig::default().interval_seconds, 30);
         assert_eq!(InternalAiConfig::default().input_mode, "danmaku");
+        assert!(!InternalAiConfig::default().include_frame);
+        assert!(!transcript.include_frame);
+    }
+
+    #[test]
+    fn config_include_frame_serde_defaults_and_round_trips() {
+        let old = serde_json::json!({
+            "enabled": true,
+            "baseUrl": "https://api.example.com/v1",
+            "apiKey": "",
+            "model": "gpt-test",
+            "inputMode": "danmaku",
+            "intervalSeconds": 30
+        });
+        let parsed: InternalAiConfig = serde_json::from_value(old).expect("旧配置应可反序列化");
+        assert!(!parsed.include_frame);
+
+        let with_frame: InternalAiConfig =
+            serde_json::from_value(serde_json::json!({ "includeFrame": true }))
+                .expect("新配置应可反序列化");
+        assert!(with_frame.include_frame);
+
+        let serialized = serde_json::to_value(InternalAiConfig {
+            include_frame: true,
+            ..InternalAiConfig::default()
+        })
+        .expect("序列化配置");
+        assert_eq!(serialized["includeFrame"], serde_json::json!(true));
+    }
+
+    fn sample_feed() -> crate::ai::feed::FeedResult {
+        crate::ai::feed::FeedResult {
+            value: serde_json::json!({}),
+            text: "弹幕：今晚聊新版本".to_string(),
+            room_id: 1001,
+            window_start: 100,
+            window_end: 130,
+            event_count: 2,
+            global_memory: "全局记忆".to_string(),
+            room_memory: "房间记忆".to_string(),
+        }
+    }
+
+    fn sample_frame() -> crate::ai::tools::live::CapturedFrame {
+        crate::ai::tools::live::CapturedFrame {
+            room_id: 1001,
+            room_title: "测试直播间".to_string(),
+            source: "live",
+            image_base64: "QUJDREVGRw==".to_string(),
+            width: Some(1280),
+            height: Some(720),
+            captured_at: Some(130),
+            age_secs: Some(1),
+            fallback_reason: None,
+        }
+    }
+
+    #[test]
+    fn build_chat_body_without_frame_keeps_text_content() {
+        let config = InternalAiConfig {
+            model: "gpt-test".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let feed = sample_feed();
+        let body = build_chat_body(&config, &feed, None);
+        assert_eq!(body["model"], serde_json::json!("gpt-test"));
+        let messages = body["messages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[1]["content"], serde_json::json!(feed.text));
+        let system_prompt = messages[0]["content"].as_str().expect("system content");
+        assert!(!system_prompt.contains("本次附带一张直播间当前画面截图"));
+        assert!(!body.to_string().contains("image_url"));
+    }
+
+    #[test]
+    fn build_chat_body_with_frame_uses_multimodal_content() {
+        let config = InternalAiConfig {
+            model: "gpt-test".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let feed = sample_feed();
+        let frame = sample_frame();
+        let body = build_chat_body(&config, &feed, Some(&frame));
+        let messages = body["messages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 2);
+        let system_prompt = messages[0]["content"].as_str().expect("system content");
+        assert!(system_prompt.contains("本次附带一张直播间当前画面截图（JPEG）"));
+        assert!(system_prompt.contains("以实际画面为准"));
+        assert!(!system_prompt.contains(&frame.image_base64));
+
+        let content = messages[1]["content"].as_array().expect("多模态数组");
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["type"], "text");
+        assert_eq!(content[0]["text"], serde_json::json!(feed.text));
+        assert_eq!(content[1]["type"], "image_url");
+        assert_eq!(
+            content[1]["image_url"]["url"],
+            serde_json::json!("data:image/jpeg;base64,QUJDREVGRw==")
+        );
+    }
+
+    #[test]
+    fn build_system_prompt_with_frame_appends_instruction_only_when_frame() {
+        let without = build_system_prompt_with_frame("g", "r", false);
+        assert_eq!(without, build_system_prompt("g", "r"));
+        assert!(!without.contains("本次附带一张直播间当前画面截图"));
+        let with = build_system_prompt_with_frame("g", "r", true);
+        assert!(with.starts_with(&without));
+        assert!(with.contains("本次附带一张直播间当前画面截图（JPEG）"));
     }
 
     #[test]

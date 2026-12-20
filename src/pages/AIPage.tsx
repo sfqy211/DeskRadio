@@ -518,6 +518,25 @@ export function AIPage() {
                   </div>
                 </div>
                 <div>
+                  <button
+                    type="button"
+                    disabled={internalBusy}
+                    aria-pressed={internalDraft.includeFrame}
+                    aria-describedby="internal-include-frame-hint"
+                    onClick={() => updateInternal({ includeFrame: !internalDraft.includeFrame })}
+                    className={
+                      internalDraft.includeFrame
+                        ? "rounded-md border border-brand/30 bg-brand/10 px-3 py-1.5 text-[12px] font-medium text-brand"
+                        : "rounded-md border border-subtle px-3 py-1.5 text-[12px] text-ink-muted hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                    }
+                  >
+                    {translate("mcp.includeFrame")}
+                  </button>
+                  <p id="internal-include-frame-hint" className="mt-1.5 text-[11px] text-ink-muted">
+                    {translate("mcp.includeFrameHint")}
+                  </p>
+                </div>
+                <div>
                   <label className="flex items-center gap-2">
                     <span className="text-xs font-medium text-ink">{translate("mcp.intervalSeconds")}</span>
                     <input
