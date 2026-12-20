@@ -29,7 +29,7 @@ export function useDividerDrag(
   containerRef: React.RefObject<HTMLDivElement | null>,
   options?: { storageKey?: string; defaultRatio?: number }
 ) {
-  const storageKey = options?.storageKey ?? "danmaku-divider-ratio";
+  const storageKey = options?.storageKey ?? "split-divider-ratio";
   const fallback = options?.defaultRatio ?? DEFAULT_RATIO;
 
   const [ratio, _setRatio] = useState(() => loadRatio(storageKey, fallback));

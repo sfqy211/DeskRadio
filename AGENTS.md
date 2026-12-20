@@ -99,7 +99,7 @@
 - New Tauri events should follow the existing pattern: emit in Rust (`app.emit` or `emit_to("main", ...)`), consume in frontend hooks/components via `useTauriEvent` / `listen`.
 - Settings merge is **two levels** in the frontend (`mergeSettings` in `src/stores/settings-store.ts`): top-level keys via `DEEP_KEYS`, then a second pass for object-valued fields inside `appearance` (e.g. `priceColors`, `titleBarButtons`, `danmakuWindow`). Adding a new nested settings object without that second level makes old persisted data crash the settings page. Rust side mirrors this with field-level `#[serde(default)]`. Always sanity-check with an old database.
 - Settings live in SQLite `app_metadata` (key `settings`), not `settings.json`; selections (`currentRoomId`, `favoriteRoomIds`, `roomViewMode`, `sidebarWidth`) and the danmaku window geometry (`window_state.rs` → `selections_store`) also live in `app_metadata`. Accounts/cookies use tauri-plugin-store (`credential.json`).
-- localStorage holds only: `ui-scale`, theme key, divider ratios (`danmaku-divider-ratio`, `activity-divider-ratio`, `split-divider-ratio`), `lastUpdateCheck`, and emoticon package hidden lists.
+- localStorage holds only: `ui-scale`, theme key, divider ratios (`activity-divider-ratio`, `split-divider-ratio`), `lastUpdateCheck`, and emoticon package hidden lists.
 
 ## Docs conventions
 - Guide pages must describe the UI that actually exists, using the exact on-screen labels. When a feature is absent (e.g. subtitle focus/cover toggle, drawer windows, mode switch), delete the claim rather than softening it.
@@ -111,6 +111,7 @@
 - `.danmaku-bg-main`, `.danmaku-bg-bar`, `.danmaku-bg-panel` use `var(--bg-a)` CSS variable for dynamic opacity.
 - `.danmaku-btn-active` for emerald background on active state buttons.
 - Interactive regions that must keep mouse events during 窗口透传 carry `data-interactive`.
+- 直播内容区（`LiveRoomContent.tsx`）：内容宽 ≥520px 时弹幕列（含活动栏）在左、礼物列在右并排，中缝为不可拖拽的 1px 分隔线；<520px 时单列，顶部「弹幕 / 礼物」按钮切换。三栏列表各自订阅 `danmaku-store` 的切片并由 `VirtualMessageList` 独立管理虚拟滚动与行高重测（只有容器宽度变化才重挂），消息到达不触发整页重渲染。
 
 ## Commit policy (hard rule, user-mandated)
 - **NEVER run `git commit` unless the user explicitly asks for a commit in their current message.** Implementing, finishing, or verifying a task is NOT commit consent. Leave changes in the working tree; the user commits (or asks) themselves.

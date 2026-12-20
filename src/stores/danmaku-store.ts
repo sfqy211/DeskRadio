@@ -44,6 +44,7 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
   const newActivity: DanmakuMessage[] = [];
   let { danmakuCount, superChatCount, guardCount } = state;
   let { droppedDanmaku, droppedGift, droppedActivity } = state;
+  let liveMarkerTs = state.liveMarkerTs;
   const cap = state.messageLimit > 0 ? state.messageLimit : Number.POSITIVE_INFINITY;
 
   for (const incoming of batch) {
@@ -79,6 +80,7 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
     } else {
       newDanmaku.push(message);
       if (message.type === "danmaku") danmakuCount += 1;
+      if (message.type === "live" && message.timestamp > liveMarkerTs) liveMarkerTs = message.timestamp;
     }
   }
 
@@ -114,6 +116,7 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
     droppedDanmaku,
     droppedGift,
     droppedActivity,
+    liveMarkerTs,
   };
 }
 
@@ -138,6 +141,8 @@ interface DanmakuState {
   droppedGift: number;
   /** 累计从活动列表头部裁掉的条数 */
   droppedActivity: number;
+  /** 最近一条「开播了」系统行的时间戳（秒），供弹幕页在开播时自动续播音频 */
+  liveMarkerTs: number;
   isMuted: boolean;
   muteRemainSec: number;
   autoSpamRunning: boolean;
@@ -184,6 +189,7 @@ export const useDanmakuStore = create<DanmakuState>((set) => ({
   droppedDanmaku: 0,
   droppedGift: 0,
   droppedActivity: 0,
+  liveMarkerTs: 0,
   isMuted: false,
   muteRemainSec: 0,
   autoSpamRunning: false,
@@ -261,6 +267,7 @@ export const useDanmakuStore = create<DanmakuState>((set) => ({
       droppedDanmaku: 0,
       droppedGift: 0,
       droppedActivity: 0,
+      liveMarkerTs: 0,
     });
   },
   setWsConnected: (wsConnected) => set({ wsConnected }),

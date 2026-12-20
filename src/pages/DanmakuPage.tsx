@@ -4,19 +4,15 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "@/i18n";
 import { useNavigate, useParams } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { useWindowDock } from "@/hooks/useWindowDock";
 import { toast } from "sonner";
 
 const appWindow = getCurrentWindow();
-import { ChevronDown, ClipboardList, Clock, Expand, Eye, Gift, MessageSquare, Plus, Send, Settings, ShieldBan, Smile, ThumbsUp, Users, Zap } from "lucide-react";
+import { ClipboardList, Expand, Gift, Plus, Send, Settings, ShieldBan, Smile, Zap } from "lucide-react";
 import { AccountSwitcher } from "@/components/danmaku/AccountSwitcher";
-import { ProxiedImage } from "@/components/ui/ProxiedImage";
 import { RoomSwitcher } from "@/components/danmaku/RoomSwitcher";
 import { AutoSendPanel } from "@/components/danmaku/AutoSendPanel";
 import { InlineMessage } from "@/components/ui/InlineMessage";
 import { MessageClipboardPanel } from "@/components/danmaku/MessageClipboardPanel";
-import { DanmakuMessageItem } from "@/components/danmaku/DanmakuMessageItem";
 import { EmoticonPickerPanel } from "@/components/danmaku/EmoticonPickerPanel";
 import { GiftPanel } from "@/components/danmaku/GiftPanel";
 import { FloatingPanel } from "@/components/danmaku/FloatingPanel";
@@ -29,12 +25,13 @@ import {
 } from "@/components/ui/DanmakuPanel";
 import { FilterPanel } from "@/components/danmaku/FilterPanel";
 import { SubtitleOverlay } from "@/components/danmaku/SubtitleOverlay";
+import { DanmakuStreamStatus } from "@/components/danmaku/DanmakuStreamStatus";
+import { LiveRoomContent } from "@/components/danmaku/LiveRoomContent";
 import { useDanmaku } from "@/hooks/useDanmaku";
 import { useAutoLike } from "@/hooks/useAutoLike";
 import { useAutoSend } from "@/hooks/useAutoSend";
 import { useAudioPlayer } from "@/hooks/useAudioPlayer";
 import { useDanmakuStream } from "@/hooks/useDanmakuStream";
-import { useDividerDrag } from "@/hooks/useDividerDrag";
 import { useSttTranscript } from "@/hooks/useSttTranscript";
 import { useDanmakuWindowAppearance } from "@/hooks/useDanmakuWindowAppearance";
 import { usePanelDismiss } from "@/hooks/usePanelDismiss";
@@ -44,13 +41,11 @@ import { DanmakuWindowAppearanceSettings } from "@/components/danmaku/DanmakuWin
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { tauriCommands } from "@/lib/tauri";
 import { HIDE_APPEARANCE_KEYS, ACTIVITY_BAR_MODES, ACTIVITY_FILTERS } from "@/components/settings/constants";
-import { formatNumber } from "@/i18n/format";
 import { OpacitySlider } from "@/components/settings/OpacitySlider";
 import { useAuthStore } from "@/stores/auth-store";
 import { useDanmakuStore } from "@/stores/danmaku-store";
 import { useRoomStore } from "@/stores/room-store";
 import { useSettingsStore } from "@/stores/settings-store";
-import type { DanmakuMessage } from "@/types/danmaku";
 import type { Emoticon, EmoticonPackage, Settings as SettingsType } from "@/types/bilibili";
 import { makePkgKey } from "@/types/bilibili";
 
@@ -66,9 +61,6 @@ function serializeEmoticonOptions(emoticon: Emoticon): string | undefined {
   return JSON.stringify({ emoticon_unique: emoticon.emoticonUnique });
 }
 
-function getMessageScrollKey(message: DanmakuMessage | undefined): string {
-  return message ? `${message.roomId}-${message.id}-${message.timestamp}` : "";
-}
 
 /** 直播中改标题/分区（ROOM_CHANGE）的载荷，字段来自共享核心的事件扩展。 */
 interface LiveRoomChange {
@@ -79,85 +71,6 @@ interface LiveRoomChange {
   parentAreaId?: number;
 }
 
-function useAutoScroll(messages: DanmakuMessage[]) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [isAtBottom, setIsAtBottom] = useState(true);
-  const isAtBottomRef = useRef(true);
-  const msgCountRef = useRef(messages.length);
-  const lastMessageKeyRef = useRef<string | null>(null);
-  const resizeObserverRef = useRef<ResizeObserver | null>(null);
-
-  // 回调 ref 同步维护 ResizeObserver：列表会随分割条折叠而卸载、恢复后重新挂载，
-  // 一次性 effect 会漏掉后挂载的节点。列表可视区变矮时保持吸底——输入框随多行
-  // 文字撑高会挤占上方列表的高度，而浏览器不会因为视口变小就调整 scrollTop
-  // （scrollHeight 没变、也不触发 scroll 事件），原本贴底的最新一行会被下边缘
-  // 裁掉半行。只有原本就贴底时才跟随，用户上翻查看历史时不打扰。
-  const attachScrollRef = useCallback((node: HTMLDivElement | null) => {
-    scrollRef.current = node;
-    resizeObserverRef.current?.disconnect();
-    resizeObserverRef.current = null;
-    if (!node) return;
-    const observer = new ResizeObserver(() => {
-      if (!isAtBottomRef.current) return;
-      node.scrollTop = node.scrollHeight;
-    });
-    observer.observe(node);
-    resizeObserverRef.current = observer;
-  }, []);
-
-  useEffect(() => () => resizeObserverRef.current?.disconnect(), []);
-
-  const checkAtBottom = useCallback(() => {
-    const container = scrollRef.current;
-    if (!container) return;
-    const threshold = 80;
-    const distanceFromBottom =
-      container.scrollHeight - container.scrollTop - container.clientHeight;
-    const atBottom = distanceFromBottom <= threshold;
-    isAtBottomRef.current = atBottom;
-    setIsAtBottom(atBottom);
-  }, []);
-
-  useEffect(() => {
-    const prevCount = msgCountRef.current;
-    const lastMessageKey = getMessageScrollKey(messages[messages.length - 1]);
-
-    if (lastMessageKeyRef.current === null) {
-      lastMessageKeyRef.current = lastMessageKey;
-      msgCountRef.current = messages.length;
-      return;
-    }
-
-    const hasNewTailMessage = lastMessageKey !== lastMessageKeyRef.current;
-
-    if (!hasNewTailMessage && messages.length === prevCount) return;
-
-    msgCountRef.current = messages.length;
-    lastMessageKeyRef.current = lastMessageKey;
-
-    if (!hasNewTailMessage || !isAtBottomRef.current) return;
-    const container = scrollRef.current;
-    if (!container) return;
-    const behavior = messages.length - prevCount > 3 ? "instant" : "smooth";
-    container.scrollTo({ top: container.scrollHeight, behavior });
-  }, [messages]);
-
-  const scrollToBottom = useCallback(() => {
-    const container = scrollRef.current;
-    if (!container) return;
-    isAtBottomRef.current = true;
-    setIsAtBottom(true);
-    container.scrollTo({ top: container.scrollHeight, behavior: "instant" });
-    // scrollTo 触发的 scroll 事件中 scrollHeight 可能还未更新，
-    // 延迟一帧重新确认底部状态
-    requestAnimationFrame(() => {
-      isAtBottomRef.current = true;
-      setIsAtBottom(true);
-    });
-  }, []);
-
-  return { scrollRef, attachScrollRef, isAtBottom, checkAtBottom, scrollToBottom };
-}
 
 const PANEL = {
   AUTO_SEND: "autoSend",
@@ -266,24 +179,7 @@ export function DanmakuPage() {
     }
   });
 
-  const storeDanmakuMessages = useDanmakuStore((state) => state.danmakuMessages);
-  const storeGiftMessages = useDanmakuStore((state) => state.giftMessages);
-  const totalLikeCount = useDanmakuStore((state) => state.totalLikeCount);
-  const wsStatus = useDanmakuStore((state) => state.wsStatus);
-  const wsError = useDanmakuStore((state) => state.lastError);
-  const guardCount = useDanmakuStore((state) => state.guardCount);
-
-  // 礼物栏筛选
-  const [showGift, setShowGift] = useState(true);
-  const [showSuperChat, setShowSuperChat] = useState(true);
-  const [showGuard, setShowGuard] = useState(true);
-  const [batteryFilter, setBatteryFilter] = useState(0);
-  const [batteryInput, setBatteryInput] = useState("");
-  const [showBatteryFilter, setShowBatteryFilter] = useState(false);
-  const onlineCount = useDanmakuStore((state) => state.onlineCount);
-  const watchedCount = useDanmakuStore((state) => state.watchedCount);
-  const danmakuCount = useDanmakuStore((state) => state.danmakuCount);
-  const superChatCount = useDanmakuStore((state) => state.superChatCount);
+  const liveMarkerTs = useDanmakuStore((state) => state.liveMarkerTs);
   const rooms = useRoomStore((state) => state.rooms);
   const activeAccountId = useAuthStore((state) => state.activeAccountId);
   const isAnonymous = useAuthStore((state) => state.isAnonymous);
@@ -509,14 +405,12 @@ export function DanmakuPage() {
   // 未开播时自动播放失败会停在错误态；收到"开播了"系统行且开着自动播放则自动续播
   const lastLiveMarkerRef = useRef(0);
   useEffect(() => {
-    const liveMarker = [...storeDanmakuMessages].reverse().find((m) => m.type === "live");
-    if (!liveMarker || liveMarker.timestamp <= lastLiveMarkerRef.current) return;
-    lastLiveMarkerRef.current = liveMarker.timestamp;
+    if (!liveMarkerTs || liveMarkerTs <= lastLiveMarkerRef.current) return;
+    lastLiveMarkerRef.current = liveMarkerTs;
     if (roomId && audioSettings.autoPlay && !audioPlaying && !audioConnecting) {
       void audioPlay();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storeDanmakuMessages]);
+  }, [liveMarkerTs, roomId, audioSettings.autoPlay, audioPlaying, audioConnecting, audioPlay]);
 
   // 音频播放 + 已启用实时字幕 → 启动 STT；任一条件消失就停止（包括在弹幕窗设置里
   // 关掉字幕）。只加启动不加停止的话，关掉开关后识别仍在后台跑，字幕也不会消失。
@@ -606,196 +500,11 @@ export function DanmakuPage() {
   // 循环发送（文字/表情）或自动点赞任一在跑，入口闪电都保持点亮
   const autoLoopRunning = autoSendRunning || likeIsRunning;
 
-  // ── 消息分流 ──
-  const giftMessages = useMemo(() => storeGiftMessages.filter((m) => {
-    const isGiftType = (m.type === "gift" && showGift) ||
-      (m.type === "superChat" && showSuperChat) ||
-      (m.type === "guard" && showGuard);
-    if (!isGiftType) return false;
-    if (batteryFilter > 0) {
-      // 电池筛选：10 电池 = 1 元。礼物 price 单位是金瓜子（1元=1000金瓜子），
-      // SC 的 price 是人民币直传，两者口径不同需分开折算
-      const yuan =
-        m.type === "superChat" ? (m.price ?? 0) : ((m.price ?? 0) / 1000);
-      return yuan * 10 >= batteryFilter;
-    }
-    return true;
-  }), [storeGiftMessages, showGift, showSuperChat, showGuard, batteryFilter]);
-  // 进场/点赞已拆分到活动栏（activityMessages），弹幕数组即所见
-  const danmakuMessages = storeDanmakuMessages;
-  const storeActivityMessages = useDanmakuStore((state) => state.activityMessages);
-  const droppedActivity = useDanmakuStore((state) => state.droppedActivity);
-  const activityBarMode = settings.appearance.activityBarMode;
-  const activityMessages = useMemo(() => {
-    const filter = settings.appearance.activityFilter;
-    if (filter === "all") return storeActivityMessages;
-    return storeActivityMessages.filter((m) => (filter === "entry" ? m.type === "entry" : m.type === "like"));
-  }, [storeActivityMessages, settings.appearance.activityFilter]);
-  const latestActivity = activityMessages.length > 0 ? activityMessages[activityMessages.length - 1] : null;
-  const giftTotal = useMemo(() => {
-    let total = 0;
-    for (const m of storeGiftMessages) {
-      if (m.type === "gift") {
-        total += (m.price ?? 0) * (m.count ?? 1) / 1000; // 金瓜子 → 人民币
-      } else if (m.type === "superChat") {
-        total += m.price ?? 0; // SC price 已是人民币
-      }
-    }
-    return total;
-  }, [storeGiftMessages]);
-  const giftSenderCount = useMemo(() => {
-    const uids = new Set<number>();
-    for (const m of storeGiftMessages) {
-      if ((m.type === "gift" || m.type === "superChat") && m.uid) {
-        uids.add(m.uid);
-      }
-    }
-    return uids.size;
-  }, [storeGiftMessages]);
   const anchorId = useMemo(() => {
     const room = rooms.find((item) => item.roomId === roomId);
     return room?.uid ?? 0;
   }, [rooms, roomId]);
 
-  // ── 分割栏拖拽 ──
-  const splitContainerRef = useRef<HTMLDivElement | null>(null);
-  const { ratio, setRatio, onDividerPointerDown, resetDivider } = useDividerDrag(splitContainerRef, { defaultRatio: 0.35 });
-  // 第二分割栏：弹幕栏 / 活动栏 的比例（容器为下部块）
-  const activitySplitRef = useRef<HTMLDivElement | null>(null);
-  const { ratio: activityRatio, setRatio: setActivityRatio, onDividerPointerDown: onActivityDividerPointerDown, resetDivider: resetActivityDivider } = useDividerDrag(activitySplitRef, {
-    storageKey: "activity-divider-ratio",
-    defaultRatio: 0.94,
-  });
-
-  // ── 各栏自动滚动 ──
-  const giftScroll = useAutoScroll(giftMessages);
-  const danmakuScroll = useAutoScroll(danmakuMessages);
-  const activityScroll = useAutoScroll(activityMessages);
-
-  // ── 虚拟滚动：行高按类型估算，实际高度由 measureElement 动态回填 ──
-  // 估计值必须＝真实行高：共享组件的 .danmaku-message 是 24px 行高 + 8px 下间距，
-  // 外层包裹容器实测 offsetHeight 为 32px。原来的 30 比真实值小 2px，新挂载的行在
-  // measureElement 回填前会先按偏小的高度排布，刷屏/滚动时一屏十几行就累积成
-  // 二十几像素的上移，表现为「行与行压在一起」。
-  const ROW_ESTIMATE_PX = 32;
-  const messageKey = (m: DanmakuMessage) => `${m.roomId}-${m.id}-${m.timestamp}`;
-  const giftVirtualizer = useVirtualizer({
-    count: giftMessages.length,
-    getScrollElement: () => giftScroll.scrollRef.current,
-    estimateSize: () => ROW_ESTIMATE_PX,
-    overscan: 10,
-    getItemKey: (index) => messageKey(giftMessages[index]),
-  });
-  const danmakuVirtualizer = useVirtualizer({
-    count: danmakuMessages.length,
-    getScrollElement: () => danmakuScroll.scrollRef.current,
-    estimateSize: () => ROW_ESTIMATE_PX,
-    overscan: 10,
-    getItemKey: (index) => messageKey(danmakuMessages[index]),
-  });
-  const activityVirtualizer = useVirtualizer({
-    count: activityMessages.length,
-    getScrollElement: () => activityScroll.scrollRef.current,
-    estimateSize: () => ROW_ESTIMATE_PX,
-    overscan: 10,
-    getItemKey: (index) => messageKey(activityMessages[index]),
-  });
-
-  // 虚拟滚动下新行渲染后才会回填真实高度，总高度随之增长；贴底时跟随吸底，避免漂移
-  useEffect(() => {
-    if (giftScroll.isAtBottom) giftScroll.scrollToBottom();
-  }, [giftVirtualizer.getTotalSize()]);
-  useEffect(() => {
-    if (danmakuScroll.isAtBottom) danmakuScroll.scrollToBottom();
-  }, [danmakuVirtualizer.getTotalSize()]);
-  useEffect(() => {
-    if (activityScroll.isAtBottom) activityScroll.scrollToBottom();
-  }, [activityVirtualizer.getTotalSize()]);
-
-  // ── 列表滑窗裁剪 / 容器尺寸变化后的虚拟器自愈 ──
-  // 两种情况都会让按 key 的行高缓存与实际渲染不符（滑窗索引移位、宽度变化导致
-  // 文本重新换行），表现为行重叠/顶部空白。measure() 只清缓存不重触发行的
-  // ref 测量，因此这里递增 epoch 编进行 key，强制可见行卸载重挂、完整重测量。
-  const droppedDanmaku = useDanmakuStore((state) => state.droppedDanmaku);
-  const droppedGift = useDanmakuStore((state) => state.droppedGift);
-  const [listEpoch, setListEpoch] = useState(0);
-  // 吸附展开后的 RO 抑制窗口：窗口放大瞬间容器尺寸变化会触发 epoch 重挂载，
-  // 三列可见行全部卸载重测正好砸在滑入动画中间（展开卡顿的一个来源），故暂时忽略 RO
-  const suppressRoUntilRef = useRef(0);
-  useEffect(() => {
-    if (!droppedDanmaku && !droppedGift && !droppedActivity) return;
-    setListEpoch((epoch) => epoch + 1);
-  }, [droppedDanmaku, droppedGift, droppedActivity]);
-  // 各栏滚动位置补偿：贴底直接吸底；翻阅时按内容高度差回滚（双 rAF 等重挂载行完成测量）
-  useEffect(() => {
-    if (!droppedDanmaku) return;
-    const container = danmakuScroll.scrollRef.current;
-    const atBottom = danmakuScroll.isAtBottom;
-    const sizeBefore = danmakuVirtualizer.getTotalSize();
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        if (!container) return;
-        if (atBottom) {
-          container.scrollTo({ top: container.scrollHeight });
-        } else {
-          const delta = sizeBefore - danmakuVirtualizer.getTotalSize();
-          if (delta > 0) container.scrollTop = Math.max(0, container.scrollTop - delta);
-        }
-      }),
-    );
-  }, [droppedDanmaku]);
-  useEffect(() => {
-    if (!droppedGift) return;
-    const container = giftScroll.scrollRef.current;
-    const atBottom = giftScroll.isAtBottom;
-    const sizeBefore = giftVirtualizer.getTotalSize();
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        if (!container) return;
-        if (atBottom) {
-          container.scrollTo({ top: container.scrollHeight });
-        } else {
-          const delta = sizeBefore - giftVirtualizer.getTotalSize();
-          if (delta > 0) container.scrollTop = Math.max(0, container.scrollTop - delta);
-        }
-      }),
-    );
-  }, [droppedGift]);
-  useEffect(() => {
-    if (!droppedActivity) return;
-    const container = activityScroll.scrollRef.current;
-    const atBottom = activityScroll.isAtBottom;
-    const sizeBefore = activityVirtualizer.getTotalSize();
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        if (!container) return;
-        if (atBottom) {
-          container.scrollTo({ top: container.scrollHeight });
-        } else {
-          const delta = sizeBefore - activityVirtualizer.getTotalSize();
-          if (delta > 0) container.scrollTop = Math.max(0, container.scrollTop - delta);
-        }
-      }),
-    );
-  }, [droppedActivity]);
-  useEffect(() => {
-    const targets = [giftScroll.scrollRef.current, danmakuScroll.scrollRef.current, activityScroll.scrollRef.current].filter(
-      (el): el is HTMLDivElement => el != null,
-    );
-    if (targets.length === 0) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const observer = new ResizeObserver(() => {
-      // 吸附展开瞬间的容器变化不触发重挂载（抑制期见 suppressRoUntilRef 定义处）
-      if (Date.now() < suppressRoUntilRef.current) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => setListEpoch((epoch) => epoch + 1), 200);
-    });
-    targets.forEach((el) => observer.observe(el));
-    return () => {
-      observer.disconnect();
-      clearTimeout(timer);
-    };
-  }, []);
 
   usePanelDismiss({
     open: activePanel !== null || barMenuOpen,
@@ -936,55 +645,13 @@ export function DanmakuPage() {
     [effectiveSendingId, currentFavorites]
   );
 
-  // ── 分割栏是否折叠 ──
-  const showGifts = ratio > 0.02;
-  const showDanmaku = ratio < 0.98;
 
   const bgAlpha = opacity / 100;
   // 仅输入框模式的描边强度跟背景不透明度反向联动：不透明度越高（窗口越实）描边越浅，
   // 越低（越透）描边越深。紧凑栏本身没有底色，描边是唯一的视觉边界，所以留 0.15 作为下限
   const inputOnlyRingAlpha = Math.round((0.15 + (1 - bgAlpha) * 0.3) * 100) / 100;
 
-  // 空白区域拖动页面：仅当左键直接点在容器自身空白（非子元素、非滚动条）时才拖动。
-  // 滚动条不属于任何子元素，e.target 也是容器本身，因此必须额外排除落在滚动条上的点击，
-  // 否则拖动滚动条会被误判为拖动页面。
-  const handleBlankAreaMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>, locked: boolean, passthrough: boolean) => {
-    if (locked || passthrough || e.button !== 0) return;
-    if (e.target !== e.currentTarget) return;
-    const el = e.currentTarget;
-    const rect = el.getBoundingClientRect();
-    // 滚动条实际宽度 = offsetWidth(含滚动条+边框) - clientWidth(含 padding，不含滚动条)。
-    // 只排除滚动条真正占据的那一段 [rect.right - sb, rect.right]，不牵连 padding，
-    // 这样判定宽度与滚动条实际宽度一致（经典与 overlay 滚动条都适用，overlay 时 sb=0）。
-    const vScrollWidth = el.offsetWidth - el.clientWidth;
-    if (vScrollWidth > 0 && e.clientX >= rect.right - vScrollWidth) return;
-    const hScrollHeight = el.offsetHeight - el.clientHeight;
-    if (hScrollHeight > 0 && e.clientY >= rect.bottom - hScrollHeight) return;
-    void appWindow.startDragging();
-  }, []);
 
-  // 侧边吸附的收缩条与滑入/滑出动画已抽进共享的 DanmakuWindow 组件
-  // （直播与视频弹幕窗两种内容形态共用同一实现），本页只用 phase 做滚动归位
-  const { phase: dockPhase } = useWindowDock();
-  const prevDockPhaseRef = useRef(dockPhase);
-
-  // 从吸附收起状态展开时，强制滚动到最新弹幕；进入展开态时同时抑制展开瞬间
-  // 容器 ResizeObserver 触发的 epoch 重挂载（见 suppressRoUntilRef 定义处）
-  useEffect(() => {
-    const prev = prevDockPhaseRef.current;
-    prevDockPhaseRef.current = dockPhase;
-    if (dockPhase === "expanded" && prev !== "expanded") {
-      suppressRoUntilRef.current = Date.now() + 600;
-    }
-    if (prev === "collapsed" && (dockPhase === "expanded" || dockPhase === "normal")) {
-      // 等容器挂载完成后再滚
-      requestAnimationFrame(() => {
-        danmakuScroll.scrollToBottom();
-        giftScroll.scrollToBottom();
-        activityScroll.scrollToBottom();
-      });
-    }
-  }, [dockPhase, danmakuScroll, giftScroll, activityScroll]);
 
   return (
     <>
@@ -1053,55 +720,7 @@ export function DanmakuPage() {
           else audioToggleMute();
         },
         onVolumeChange: (volume) => { if (audioMuted) audioToggleMute(); audioSetVolume(volume / 100); },
-        status: (<span className="ml-auto flex items-center gap-3 text-[11px] text-ink-muted">
-          {wsStatus === "connecting" || wsStatus === "reconnecting" || wsStatus === "error" ? (
-            <span role="status" title={wsError ?? undefined}>
-              {translate(wsStatus === "error" ? "liveWindow.connectionError" : `liveWindow.${wsStatus}`)}
-            </span>
-          ) : null}
-          {danmakuCount > 0 && (
-            <span className="flex items-center gap-1">
-              <MessageSquare className="h-3 w-3" />
-              {danmakuCount}
-            </span>
-          )}
-          {giftTotal > 0 && (
-            <span className="flex items-center gap-1">
-              <Gift className="h-3 w-3" />
-              {formatNumber(giftTotal, { style: "currency", currency: "CNY", currencyDisplay: "narrowSymbol" })}
-              {superChatCount > 0 && (
-                <span className="text-ink-muted">({superChatCount}SC)</span>
-              )}
-              {guardCount > 0 && (
-                <span className="text-ink-muted">({translate("liveWindow.guardCount", { count: guardCount })})</span>
-              )}
-            </span>
-          )}
-          {liveDuration && (
-            <span className="flex items-center gap-1">
-              <Clock className="h-3 w-3" />
-              {liveDuration}
-            </span>
-          )}
-          {onlineCount > 0 && (
-            <span className="flex items-center gap-1">
-              <Users className="h-3 w-3" />
-              {formatNumber(onlineCount, { notation: "compact", maximumFractionDigits: 1 })}
-            </span>
-          )}
-          {watchedCount > 0 && (
-            <span className="flex items-center gap-1" title={translate("liveWindow.watched")}>
-              <Eye className="h-3 w-3" />
-              {formatNumber(watchedCount, { notation: "compact", maximumFractionDigits: 1 })}
-            </span>
-          )}
-          {totalLikeCount > 0 && (
-            <span className="flex items-center gap-1">
-              <ThumbsUp className="h-3 w-3" />
-              {formatNumber(totalLikeCount, { notation: "compact", maximumFractionDigits: 1 })}
-            </span>
-          )}
-        </span>),
+        status: <DanmakuStreamStatus liveDuration={liveDuration} />,
       }}
       footer={
         /* 发送栏 */
@@ -1277,353 +896,16 @@ export function DanmakuPage() {
     >
       {(win) => (
       <>
-      {/* 上方区域：礼物 + 分割栏 + 弹幕 — 始终渲染三栏，折叠时 flex=0 但分割栏仍可拖拽恢复 */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={splitContainerRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-
-        {/* 礼物栏 — 始终渲染，flex=ratio 控制大小 */}
-        <div className="relative flex min-h-0 flex-col overflow-hidden" style={{ flex: ratio }}>
-          {showGifts && (
-            <>
-              <div data-interactive="" className="flex shrink-0 items-center gap-1 px-2.5 py-1">
-                {showBatteryFilter ? (
-                  <div className="flex w-full items-center gap-1">
-                    <span className="shrink-0 text-xs text-ink-muted">{translate("liveWindow.batteryMinimum")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={batteryInput}
-                      onChange={(e) => setBatteryInput(e.target.value.replace(/\D/g, ""))}
-                      placeholder="0"
-                      className="h-5 min-w-0 flex-1 appearance-none rounded border border-neutral-200 bg-[#f8f8f8] px-1.5 text-xs text-ink-muted outline-none focus:ring-2 focus:ring-brand/30 dark:border-neutral-700 dark:bg-[#1a1c24] text-ink"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const val = Math.max(0, Math.floor(Number(batteryInput) || 0));
-                        setBatteryFilter(val);
-                        setShowBatteryFilter(false);
-                      }}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-xs text-brand transition hover:bg-brand/10"
-                    >
-                      {translate("liveWindow.confirm")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBatteryFilter(0);
-                        setBatteryInput("");
-                        setShowBatteryFilter(false);
-                      }}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-xs text-ink-muted transition hover:bg-[#ebebeb] dark:hover:bg-white/[0.04]"
-                    >
-                      {translate("liveWindow.cancel")}
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setShowGift((v) => !v)}
-                      className={`rounded px-1.5 py-0.5 text-xs transition ${showGift ? "bg-brand/10 text-brand" : "text-ink-muted"} hover:bg-[#ebebeb] dark:hover:bg-white/[0.04]`}
-                    >
-                      {translate("liveWindow.giftFilter")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowGuard((v) => !v)}
-                      className={`rounded px-1.5 py-0.5 text-xs transition ${showGuard ? "bg-brand/10 text-brand" : "text-ink-muted"} hover:bg-[#ebebeb] dark:hover:bg-white/[0.04]`}
-                    >
-                      {translate("liveWindow.guardFilter")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowSuperChat((v) => !v)}
-                      className={`rounded px-1.5 py-0.5 text-xs transition ${showSuperChat ? "bg-brand/10 text-brand" : "text-ink-muted"} hover:bg-[#ebebeb] dark:hover:bg-white/[0.04]`}
-                    >
-                      {translate("liveWindow.superChat")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowBatteryFilter(true)}
-                      className={`ml-auto inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-xs transition ${batteryFilter > 0 ? "bg-brand/10 text-brand" : "text-ink-muted"} hover:bg-[#ebebeb] dark:hover:bg-white/[0.04]`}
-                      title={translate("liveWindow.filterByPrice")}
-                    >
-                      {translate("liveWindow.priceFilter")}
-                    </button>
-                  </>
-                )}
-              </div>
-              <div
-                ref={giftScroll.attachScrollRef}
-                onScroll={giftScroll.checkAtBottom}
-                onMouseDown={(event) => handleBlankAreaMouseDown(event, win.locked, win.passthrough)}
-                className="relative min-h-0 flex-1 overflow-y-auto pt-2.5 pr-2.5 pb-1 pl-1"
-                style={{ fontSize: `${fontSize}px` }}
-              >
-                {giftMessages.length === 0 ? (
-                  <div className="flex h-full items-center justify-center text-xs text-ink-muted select-none pointer-events-none">
-                    {translate("liveWindow.noGifts")}
-                  </div>
-                ) : (
-                  <div
-                    key={`gift-${listEpoch}`}
-                    className="pointer-events-none relative w-full"
-                    style={{ height: giftVirtualizer.getTotalSize() }}
-                  >
-                    {giftVirtualizer.getVirtualItems().map((virtualItem) => {
-                      const item = giftMessages[virtualItem.index];
-                      return (
-                        <div
-                          key={`${listEpoch}-${virtualItem.key}`}
-                          data-index={virtualItem.index}
-                          ref={giftVirtualizer.measureElement}
-                          className="absolute top-0 left-0 w-full"
-                          style={{ transform: `translateY(${virtualItem.start}px)` }}
-                        >
-                          <DanmakuMessageItem
-                            item={item}
-                            fontSize={fontSize}
-                            cachedEmotUrls={cachedEmotUrls}
-                            onMention={handleMention}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-              {!giftScroll.isAtBottom && (
-                <button
-                  data-interactive=""
-                  onClick={giftScroll.scrollToBottom}
-                  className="absolute bottom-1.5 left-1/2 flex -translate-x-1/2 items-center justify-center rounded-full bg-black/30 px-2.5 py-1 text-white/85 backdrop-blur-sm transition hover:bg-black/45 hover:text-white dark:bg-white/15 dark:hover:bg-white/25"
-                >
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* 分割栏 — 始终渲染，可拖拽/键盘调整/双击重置 */}
-        <div
-          data-interactive=""
-          role="separator"
-          aria-orientation="horizontal"
-          aria-valuenow={Math.round(ratio * 100)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          tabIndex={0}
-          onPointerDown={onDividerPointerDown}
-          onDoubleClick={() => resetDivider()}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              setRatio((r: number) => Math.min(1, r + 0.05));
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setRatio((r: number) => Math.max(0, r - 0.05));
-            }
-          }}
-          className="group flex h-2 shrink-0 cursor-row-resize items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
-        >
-          <div className="h-px w-full bg-subtle transition-all group-hover:h-0.5 group-hover:bg-brand/50 dark:bg-white/[0.08] dark:group-hover:bg-brand/35" />
-        </div>
-
-        {/* 弹幕 + 活动 下部块 — flex=1-ratio 控制大小 */}
-        <div ref={activitySplitRef} className="flex min-h-0 flex-col" style={{ flex: 1 - ratio }}>
-          {/* 弹幕栏 */}
-          <div className="relative min-h-0 overflow-hidden" style={{ flex: activityBarMode === "scroll" ? activityRatio : 1 }}>
-            {showDanmaku && (
-              <>
-                <div
-                  ref={danmakuScroll.attachScrollRef}
-                  onScroll={danmakuScroll.checkAtBottom}
-                  onMouseDown={(event) => handleBlankAreaMouseDown(event, win.locked, win.passthrough)}
-                  onContextMenu={(e) => {
-                    // 生产环境禁用空白区域右键菜单，开发环境保留（可检查元素）
-                    if (!import.meta.env.DEV && e.target === e.currentTarget) {
-                      e.preventDefault();
-                    }
-                  }}
-                  className="h-full overflow-y-auto px-2.5 py-1"
-                  style={{ fontSize: `${fontSize}px` }}
-                >
-                  {danmakuMessages.length === 0 ? (
-                    <div className="flex h-full items-center justify-center text-xs text-ink-muted select-none pointer-events-none">
-                      {t("noMessages")}
-                    </div>
-                  ) : (
-                    <div
-                      key={`danmaku-${listEpoch}`}
-                      className="pointer-events-none relative w-full"
-                      style={{ height: danmakuVirtualizer.getTotalSize() }}
-                    >
-                      {danmakuVirtualizer.getVirtualItems().map((virtualItem) => {
-                        const item = danmakuMessages[virtualItem.index];
-                        return (
-                          <div
-                            key={`${listEpoch}-${virtualItem.key}`}
-                            data-index={virtualItem.index}
-                            ref={danmakuVirtualizer.measureElement}
-                            className="absolute top-0 left-0 w-full"
-                            style={{ transform: `translateY(${virtualItem.start}px)` }}
-                          >
-                            <DanmakuMessageItem item={item} fontSize={fontSize} cachedEmotUrls={cachedEmotUrls} onMention={handleMention} />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-                {!danmakuScroll.isAtBottom && (
-                  <button
-                    data-interactive=""
-                    onClick={danmakuScroll.scrollToBottom}
-                    className="absolute bottom-1.5 left-1/2 flex -translate-x-1/2 items-center justify-center rounded-full bg-black/30 px-2.5 py-1 text-white/85 backdrop-blur-sm transition hover:bg-black/45 hover:text-white dark:bg-white/15 dark:hover:bg-white/25"
-                  >
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* 第二分割栏（弹幕栏 / 活动栏）— 仅滚动模式渲染 */}
-          {activityBarMode === "scroll" && (
-            <div
-              data-interactive=""
-              role="separator"
-              aria-orientation="horizontal"
-              aria-valuenow={Math.round(activityRatio * 100)}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              tabIndex={0}
-              onPointerDown={onActivityDividerPointerDown}
-              onDoubleClick={resetActivityDivider}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setActivityRatio((r: number) => Math.min(1, r + 0.05));
-                } else if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setActivityRatio((r: number) => Math.max(0, r - 0.05));
-                }
-              }}
-              className="group flex h-2 shrink-0 cursor-row-resize items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
-            >
-              <div className="h-px w-full bg-subtle transition-all group-hover:h-0.5 group-hover:bg-brand/50 dark:bg-white/[0.08] dark:group-hover:bg-brand/35" />
-            </div>
-          )}
-
-          {/* 活动栏（进场/点赞）— 三态：scroll 可拖拽滚动 / latest 固定一行 / hidden 隐藏 */}
-          {activityBarMode !== "hidden" && (
-            <div
-              className="relative flex shrink-0 flex-col overflow-hidden"
-              style={activityBarMode === "latest" ? { height: 32 } : { flex: 1 - activityRatio, minHeight: 0 }}
-            >
-              {activityBarMode === "latest" ? (
-                <div
-                  className="danmaku-activity-latest flex h-full items-center overflow-hidden px-2.5"
-                  onMouseDown={(event) => handleBlankAreaMouseDown(event, win.locked, win.passthrough)}
-                  onContextMenu={(e) => {
-                    if (!import.meta.env.DEV && e.target === e.currentTarget) {
-                      e.preventDefault();
-                    }
-                  }}
-                >
-                  {latestActivity ? (
-                    <div className="w-full pointer-events-none">
-                      <DanmakuMessageItem item={latestActivity} fontSize={fontSize} cachedEmotUrls={cachedEmotUrls} onMention={handleMention} />
-                    </div>
-                  ) : (
-                    <span className="text-xs text-ink-muted select-none pointer-events-none">
-                      {translate("liveWindow.noActivity")}
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <>
-                  {/* 内容过滤 — 与礼物栏过滤按钮同款式、同位置（栏内顶部左侧） */}
-                  <div data-interactive="" className="flex shrink-0 items-center gap-1 px-2.5 py-1">
-                    {([
-                      ["all", translate("liveWindow.all")],
-                      ["entry", translate("liveWindow.entries")],
-                      ["like", translate("liveWindow.likes")],
-                    ] as const).map(([value, label]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        onClick={() => commitSettings({ appearance: { ...settings.appearance, activityFilter: value } })}
-                        className={`rounded px-1.5 py-0.5 text-xs transition ${
-                          settings.appearance.activityFilter === value
-                            ? "bg-brand/10 text-brand"
-                            : "text-ink-muted"
-                        } hover:bg-[#ebebeb] dark:hover:bg-white/[0.04]`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div
-                    ref={activityScroll.attachScrollRef}
-                    onScroll={activityScroll.checkAtBottom}
-                    onMouseDown={(event) => handleBlankAreaMouseDown(event, win.locked, win.passthrough)}
-                    onContextMenu={(e) => {
-                      if (!import.meta.env.DEV && e.target === e.currentTarget) {
-                        e.preventDefault();
-                      }
-                    }}
-                    className="relative min-h-0 flex-1 overflow-y-auto px-2.5 py-1"
-                    style={{ fontSize: `${fontSize}px` }}
-                  >
-                    {activityMessages.length === 0 ? (
-                      <div className="flex h-full items-center justify-center text-xs text-ink-muted select-none pointer-events-none">
-                        {translate("liveWindow.noActivity")}
-                      </div>
-                    ) : (
-                      <div
-                        key={`activity-${listEpoch}`}
-                        className="pointer-events-none relative w-full"
-                        style={{ height: activityVirtualizer.getTotalSize() }}
-                      >
-                        {activityVirtualizer.getVirtualItems().map((virtualItem) => {
-                          const item = activityMessages[virtualItem.index];
-                          return (
-                            <div
-                              key={`${listEpoch}-${virtualItem.key}`}
-                              data-index={virtualItem.index}
-                              ref={activityVirtualizer.measureElement}
-                              className="absolute top-0 left-0 w-full"
-                              style={{ transform: `translateY(${virtualItem.start}px)` }}
-                            >
-                              <DanmakuMessageItem item={item} fontSize={fontSize} cachedEmotUrls={cachedEmotUrls} onMention={handleMention} />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                  {!activityScroll.isAtBottom && (
-                    <button
-                      data-interactive=""
-                      onClick={activityScroll.scrollToBottom}
-                      className="absolute bottom-1.5 left-1/2 flex -translate-x-1/2 items-center justify-center rounded-full bg-black/30 px-2.5 py-1 text-white/85 backdrop-blur-sm transition hover:bg-black/45 hover:text-white dark:bg-white/15 dark:hover:bg-white/25"
-                    >
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* 关掉字幕开关时立即隐藏：不等识别队列自然淡出，否则最后半句会再挂一会儿 */}
-        {sttAvailable && sttSettings.enabled && <SubtitleOverlay text={sttText} isSpeaking={sttSpeaking} />}
-      </div>
+      {/* 上方区域：宽度足够时弹幕/礼物左右并排；小窗单列 + 顶部按钮切换 */}
+      <LiveRoomContent
+        fontSize={fontSize}
+        cachedEmotUrls={cachedEmotUrls}
+        onMention={handleMention}
+        locked={win.locked}
+        passthrough={win.passthrough}
+        overlay={sttAvailable && sttSettings.enabled ? <SubtitleOverlay text={sttText} isSpeaking={sttSpeaking} /> : null}
+      />
 
       {/* 浮动面板（覆盖在内容区上方） */}
       {activePanel && (

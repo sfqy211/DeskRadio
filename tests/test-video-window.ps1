@@ -422,7 +422,24 @@ assert(!document.querySelector('.video-window-timelines'), '直播页面挂载�
 await videoTest.emit('danmaku-received', {id:'live-dm',roomId:1001,type:'danmaku',uid:10,username:'测试观众',content:'直播消息接入回归',timestamp:Date.now()});
 await videoTest.emit('danmaku-received', {id:'live-sc',roomId:1001,type:'superChat',uid:11,username:'醒目留言观众',content:'直播醒目留言回归',price:30,timestamp:Date.now()});
 await new Promise((resolve) => setTimeout(resolve, 300));
-assert(document.body.textContent.includes('直播消息接入回归') && document.body.textContent.includes('直播醒目留言回归'), '直播弹幕与礼物区继续接收事件');
+assert(document.body.textContent.includes('直播消息接入回归'), '直播弹幕栏继续接收事件');
+const giftTab = [...document.querySelectorAll('button')].find((item) => item.textContent === '礼物');
+assert(giftTab, '窄窗口提供礼物栏切换按钮');
+giftTab.click(); await settle();
+assert(document.body.textContent.includes('直播醒目留言回归'), '礼物栏切换后继续接收醒目留言');
+const danmakuTab = [...document.querySelectorAll('button')].find((item) => item.textContent === '弹幕');
+assert(danmakuTab, '窄窗口提供弹幕栏切换按钮');
+danmakuTab.click(); await settle();
+'@
+    Invoke-Browser set viewport 720 640
+    Assert-Page @'
+await settle();
+assert(document.body.textContent.includes('直播消息接入回归') && document.body.textContent.includes('直播醒目留言回归'), '宽窗口同时显示弹幕列与礼物列');
+assert(![...document.querySelectorAll('button')].some((item) => item.textContent === '礼物'), '宽窗口隐藏切换按钮');
+'@
+    Invoke-Browser set viewport 460 640
+    Assert-Page @'
+await settle();
 button('静音').click(); await settle(); assert(button('取消静音'), '共享音量栏支持直播静音');
 button('取消静音').click(); await settle(); assert(button('静音'), '直播解除静音');
 document.querySelector('button[title="设置"]').click(); await settle();
