@@ -382,7 +382,10 @@
       "statusLiveDuration": "开播时长",
       "statusOnlineCount": "在线人数",
       "statusWatchedCount": "看过人数",
-      "statusTotalLikeCount": "点赞数"
+      "statusTotalLikeCount": "点赞数",
+      "aiTab": "AI",
+      "aiReservedTitle": "AI 实时解读",
+      "aiReservedHint": "功能预留：后续在这里展示弹幕与语音字幕的 AI 解读结果。"
     },
     "autoSend": {
       "text": "文字",

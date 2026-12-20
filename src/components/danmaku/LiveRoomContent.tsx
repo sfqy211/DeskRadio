@@ -5,6 +5,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useWindowDock } from "@/hooks/useWindowDock";
 import { DanmakuColumn } from "@/components/danmaku/DanmakuColumn";
 import { GiftColumn, type GiftFilterState } from "@/components/danmaku/GiftColumn";
+import { AiInsightsPanel } from "@/components/danmaku/AiInsightsPanel";
 
 const appWindow = getCurrentWindow();
 
@@ -41,7 +42,8 @@ export interface LiveRoomContentProps {
 /**
  * 直播弹幕内容区：
  * - 宽度足够时弹幕（左）与礼物（右）两列并排，中缝一条不可拖拽的分隔线；
- * - 小窗时只显示一列，顶部用按钮在两列之间切换（默认弹幕）。
+ * - 小窗时只显示一列，顶部用按钮在弹幕 / 礼物 / AI 之间切换（默认弹幕）；
+ * - AI 页目前为预留占位，未接入任何数据。
  * 各栏自身是独立的 store 订阅组件，普通弹幕/礼物/活动消息互不触发重渲染。
  */
 export const LiveRoomContent = memo(function LiveRoomContent({
@@ -55,7 +57,10 @@ export const LiveRoomContent = memo(function LiveRoomContent({
   const { t } = useTranslation("danmaku");
   const { t: translate } = useTranslation("desktop");
   const isWide = useMediaQuery(WIDE_LAYOUT_QUERY);
-  const [narrowTab, setNarrowTab] = useState<"danmaku" | "gift">("danmaku");
+  const [activeTab, setActiveTab] = useState<"danmaku" | "gift" | "ai">("danmaku");
+  const isAiView = activeTab === "ai";
+  // 宽屏双列模式没有 Tab 栏；AI 视图下保留 Tab 栏，方便切回弹幕/礼物
+  const showTabBar = !isWide || isAiView;
   const [giftFilter, setGiftFilter] = useState<GiftFilterState>({
     showGift: true,
     showSuperChat: true,
@@ -87,19 +92,20 @@ export const LiveRoomContent = memo(function LiveRoomContent({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {!isWide && (
+        {showTabBar && (
           <div data-interactive="" className="flex shrink-0 items-center gap-1 px-2.5 py-1">
             {([
               ["danmaku", t("messages")],
               ["gift", translate("liveWindow.gifts")],
+              ["ai", translate("liveWindow.aiTab")],
             ] as const).map(([tab, label]) => (
               <button
                 key={tab}
                 type="button"
-                aria-pressed={narrowTab === tab}
-                onClick={() => setNarrowTab(tab)}
+                aria-pressed={activeTab === tab}
+                onClick={() => setActiveTab(tab)}
                 className={`rounded px-1.5 py-0.5 text-xs transition ${
-                  narrowTab === tab ? "bg-brand/10 text-brand" : "text-ink-muted"
+                  activeTab === tab ? "bg-brand/10 text-brand" : "text-ink-muted"
                 } hover:bg-[#ebebeb] dark:hover:bg-white/[0.04]`}
               >
                 {label}
@@ -108,7 +114,9 @@ export const LiveRoomContent = memo(function LiveRoomContent({
           </div>
         )}
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {isWide ? (
+          {isAiView ? (
+            <AiInsightsPanel onBlankMouseDown={onBlankMouseDown} />
+          ) : isWide ? (
             <>
               <DanmakuColumn
                 fontSize={fontSize}
@@ -132,7 +140,7 @@ export const LiveRoomContent = memo(function LiveRoomContent({
                 onFilterChange={setGiftFilter}
               />
             </>
-          ) : narrowTab === "danmaku" ? (
+          ) : activeTab === "danmaku" ? (
             <DanmakuColumn
               fontSize={fontSize}
               cachedEmotUrls={cachedEmotUrls}

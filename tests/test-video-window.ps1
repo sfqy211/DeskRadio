@@ -433,6 +433,13 @@ assert(document.body.textContent.includes('直播醒目留言回归'), '礼物�
 const danmakuTab = [...document.querySelectorAll('button')].find((item) => item.textContent === '弹幕');
 assert(danmakuTab, '窄窗口提供弹幕栏切换按钮');
 danmakuTab.click(); await settle();
+const aiTab = [...document.querySelectorAll('button')].find((item) => item.textContent === 'AI');
+assert(aiTab, '窄窗口提供 AI Tab');
+aiTab.click(); await settle();
+assert(document.body.textContent.includes('AI 实时解读'), 'AI Tab 展示预留占位');
+const backToDanmakuTab = [...document.querySelectorAll('button')].find((item) => item.textContent === '弹幕');
+assert(backToDanmakuTab, 'AI 视图保留切换回弹幕的 Tab');
+backToDanmakuTab.click(); await settle();
 const statusButton = document.querySelector('button[title="状态信息"]');
 assert(statusButton, '右上角提供合并状态信息按钮');
 assert(!document.querySelector('.danmaku-window-status-popup.is-open'), '合并状态信息默认收起');

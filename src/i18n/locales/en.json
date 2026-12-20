@@ -387,7 +387,10 @@
       "statusLiveDuration": "Stream time",
       "statusOnlineCount": "Viewers",
       "statusWatchedCount": "Watched",
-      "statusTotalLikeCount": "Likes"
+      "statusTotalLikeCount": "Likes",
+      "aiTab": "AI",
+      "aiReservedTitle": "AI live insights",
+      "aiReservedHint": "Reserved: AI interpretations of chat and speech subtitles will appear here."
     },
     "autoSend": {
       "text": "Text",
