@@ -121,16 +121,16 @@ pub(crate) fn chat_completions_url(base_url: &str) -> String {
     format!("{}/chat/completions", base_url.trim().trim_end_matches('/'))
 }
 
-pub(crate) fn build_system_prompt(global_prompt: &str, room_prompt: &str) -> String {
-    let global_text = if global_prompt.trim().is_empty() {
+pub(crate) fn build_system_prompt(global_memory: &str, room_memory: &str) -> String {
+    let global_text = if global_memory.trim().is_empty() {
         EMPTY_PROMPT_LABEL
     } else {
-        global_prompt
+        global_memory
     };
-    let room_text = if room_prompt.trim().is_empty() {
+    let room_text = if room_memory.trim().is_empty() {
         EMPTY_PROMPT_LABEL
     } else {
-        room_prompt
+        room_memory
     };
 
     let mut prompt = String::new();
@@ -150,17 +150,17 @@ pub(crate) fn build_system_prompt(global_prompt: &str, room_prompt: &str) -> Str
         "5. 只输出一个 JSON 对象，不要使用 Markdown 代码块，也不要输出任何额外文字。JSON 格式：\n",
     );
     prompt.push_str(
-        "{\"summary\":\"本次解读正文（可多段，纯文本）\",\"roomPrompt\":\"可选：整合后的完整 UP 主提示词，只在发现值得长期保留的稳定信息（常聊话题、口癖、直播间规则、观众梗等）时提供\",\"globalPrompt\":\"可选：整合后的完整全局提示词，只在确有必要时提供\"}\n",
+        "{\"summary\":\"本次解读正文（可多段，纯文本）\",\"roomMemory\":\"可选：整合后的完整 UP 主提示词与记忆，只在发现值得长期保留的稳定信息（常聊话题、口癖、直播间规则、观众梗等）时提供\",\"globalMemory\":\"可选：整合后的完整全局提示词与记忆，只在确有必要时提供\"}\n",
     );
     prompt.push_str(
-        "6. 没有需要更新的提示词时，请省略 roomPrompt 和 globalPrompt，或将它们设为 null。\n",
+        "6. 没有需要更新的记忆时，请省略 roomMemory 和 globalMemory，或将它们设为 null。\n",
     );
     prompt.push_str(
-        "7. 不要因为一次性或临时信息更新提示词；如提供 roomPrompt 或 globalPrompt，必须是整合现有提示词后的完整文本，而不是增量片段。\n",
+        "7. 不要因为一次性或临时信息更新记忆；如提供 roomMemory 或 globalMemory，必须是整合现有内容后的完整文本，而不是增量片段。\n",
     );
-    prompt.push_str("\n[全局提示词]\n");
+    prompt.push_str("\n[全局提示词与记忆]\n");
     prompt.push_str(global_text);
-    prompt.push_str("\n\n[当前主播提示词]\n");
+    prompt.push_str("\n\n[当前主播提示词与记忆]\n");
     prompt.push_str(room_text);
     prompt
 }
@@ -190,14 +190,14 @@ fn strip_code_fence(raw: &str) -> &str {
 struct ModelReply {
     #[serde(default)]
     summary: Option<String>,
-    #[serde(default, rename = "roomPrompt")]
-    room_prompt: Option<String>,
-    #[serde(default, rename = "globalPrompt")]
-    global_prompt: Option<String>,
+    #[serde(default, rename = "roomMemory")]
+    room_memory: Option<String>,
+    #[serde(default, rename = "globalMemory")]
+    global_memory: Option<String>,
 }
 
 /// 解析模型回复。支持可选的 Markdown 代码围栏；解析失败或 summary 为空时，
-/// 将整段清理后的文本当作解读正文（不做提示词更新）。
+/// 将整段清理后的文本当作解读正文（不做记忆更新）。
 pub(crate) fn parse_reply(content: &str) -> (String, Option<String>, Option<String>) {
     let cleaned = strip_code_fence(content).trim();
     if let Ok(reply) = serde_json::from_str::<ModelReply>(cleaned) {
@@ -207,19 +207,19 @@ pub(crate) fn parse_reply(content: &str) -> (String, Option<String>, Option<Stri
             .map(str::trim)
             .filter(|text| !text.is_empty())
         {
-            let room_prompt = reply
-                .room_prompt
+            let room_memory = reply
+                .room_memory
                 .as_deref()
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
                 .map(str::to_string);
-            let global_prompt = reply
-                .global_prompt
+            let global_memory = reply
+                .global_memory
                 .as_deref()
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
                 .map(str::to_string);
-            return (summary.to_string(), room_prompt, global_prompt);
+            return (summary.to_string(), room_memory, global_memory);
         }
     }
     (cleaned.to_string(), None, None)
@@ -246,7 +246,7 @@ async fn request_summary(
     config: &InternalAiConfig,
     feed: &crate::ai::feed::FeedResult,
 ) -> Result<String, String> {
-    let system_prompt = build_system_prompt(&feed.global_prompt, &feed.room_prompt);
+    let system_prompt = build_system_prompt(&feed.global_memory, &feed.room_memory);
     let url = chat_completions_url(&config.base_url);
     let body = serde_json::json!({
         "model": &config.model,
@@ -302,7 +302,7 @@ async fn request_summary(
     Ok(content.to_string())
 }
 
-fn apply_prompt_update(
+fn apply_memory_update(
     app: &tauri::AppHandle,
     state: &crate::AppState,
     scope: &str,
@@ -314,21 +314,21 @@ fn apply_prompt_update(
         let guard = match state.db.lock() {
             Ok(guard) => guard,
             Err(_) => {
-                log::warn!("[ai] 自动更新 {scope} 提示词失败: 数据库锁获取失败");
+                log::warn!("[ai] 自动更新 {scope} 记忆失败: 数据库锁获取失败");
                 return;
             }
         };
         let Some(connection) = guard.as_ref() else {
-            log::warn!("[ai] 自动更新 {scope} 提示词失败: 数据库尚未初始化");
+            log::warn!("[ai] 自动更新 {scope} 记忆失败: 数据库尚未初始化");
             return;
         };
-        crate::ai::prompts::set(connection, scope, room_id, content)
+        crate::ai::memory::set(connection, scope, room_id, content)
     };
 
     match saved {
         Ok(entry) => {
             let _ = app.emit(
-                "ai-prompt-changed",
+                "ai-memory-changed",
                 serde_json::json!({
                     "scope": scope,
                     "roomId": room_id,
@@ -336,7 +336,7 @@ fn apply_prompt_update(
                 }),
             );
         }
-        Err(error) => log::warn!("[ai] 自动更新 {scope} 提示词失败: {error}"),
+        Err(error) => log::warn!("[ai] 自动更新 {scope} 记忆失败: {error}"),
     }
 }
 
@@ -453,14 +453,14 @@ pub async fn tick(app: &tauri::AppHandle) {
         );
     }
 
-    if let Some(room_prompt) = room_update.as_deref() {
-        if !room_prompt.is_empty() && room_prompt != feed.room_prompt.trim() {
-            apply_prompt_update(app, state, "room", feed.room_id, room_prompt);
+    if let Some(room_memory) = room_update.as_deref() {
+        if !room_memory.is_empty() && room_memory != feed.room_memory.trim() {
+            apply_memory_update(app, state, "room", feed.room_id, room_memory);
         }
     }
-    if let Some(global_prompt) = global_update.as_deref() {
-        if !global_prompt.is_empty() && global_prompt != feed.global_prompt.trim() {
-            apply_prompt_update(app, state, "global", 0, global_prompt);
+    if let Some(global_memory) = global_update.as_deref() {
+        if !global_memory.is_empty() && global_memory != feed.global_memory.trim() {
+            apply_memory_update(app, state, "global", 0, global_memory);
         }
     }
 
@@ -527,13 +527,13 @@ mod tests {
         let global = "全局规则：保持简洁";
         let room = "主播常聊：明日方舟";
         let prompt = build_system_prompt(global, room);
-        assert!(prompt.contains("[全局提示词]"));
-        assert!(prompt.contains("[当前主播提示词]"));
+        assert!(prompt.contains("[全局提示词与记忆]"));
+        assert!(prompt.contains("[当前主播提示词与记忆]"));
         assert!(prompt.contains(global));
         assert!(prompt.contains(room));
         assert!(prompt.contains("\"summary\""));
-        assert!(prompt.contains("\"roomPrompt\""));
-        assert!(prompt.contains("\"globalPrompt\""));
+        assert!(prompt.contains("\"roomMemory\""));
+        assert!(prompt.contains("\"globalMemory\""));
         assert!(prompt.contains("JSON"));
 
         let empty = build_system_prompt("  ", "");
@@ -542,13 +542,13 @@ mod tests {
 
     #[test]
     fn parse_reply_reads_json_and_strips_fences() {
-        let content = "```json\n{\"summary\":\" 今晚在聊新版本 \",\"roomPrompt\":\" 主播常聊新版本 \",\"globalPrompt\":null}\n```";
+        let content = "```json\n{\"summary\":\" 今晚在聊新版本 \",\"roomMemory\":\" 主播常聊新版本 \",\"globalMemory\":null}\n```";
         let (summary, room, global) = parse_reply(content);
         assert_eq!(summary, "今晚在聊新版本");
         assert_eq!(room.as_deref(), Some("主播常聊新版本"));
         assert_eq!(global, None);
 
-        let single_line = "```json {\"summary\":\"单行\",\"roomPrompt\":\"r\"}```";
+        let single_line = "```json {\"summary\":\"单行\",\"roomMemory\":\"r\"}```";
         let (summary, room, global) = parse_reply(single_line);
         assert_eq!(summary, "单行");
         assert_eq!(room.as_deref(), Some("r"));
@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn parse_reply_treats_empty_prompts_as_none() {
-        let content = "{\"summary\":\"解读\",\"roomPrompt\":\"\",\"globalPrompt\":\"   \"}";
+        let content = "{\"summary\":\"解读\",\"roomMemory\":\"\",\"globalMemory\":\"   \"}";
         let (summary, room, global) = parse_reply(content);
         assert_eq!(summary, "解读");
         assert_eq!(room, None);
@@ -576,7 +576,7 @@ mod tests {
         assert_eq!(room, None);
         assert_eq!(global, None);
 
-        let content = "{\"roomPrompt\":\"只有提示词\"}";
+        let content = "{\"roomMemory\":\"只有提示词\"}";
         let (summary, room, global) = parse_reply(content);
         assert_eq!(summary, content);
         assert_eq!(room, None);

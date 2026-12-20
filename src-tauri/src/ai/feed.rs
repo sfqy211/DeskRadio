@@ -33,8 +33,8 @@ pub struct FeedResult {
     pub window_start: u64,
     pub window_end: u64,
     pub event_count: usize,
-    pub global_prompt: String,
-    pub room_prompt: String,
+    pub global_memory: String,
+    pub room_memory: String,
 }
 
 /// 以当前时间为窗口终点，构建最近 `window_seconds` 秒的聚合片段。
@@ -155,12 +155,26 @@ pub fn build_feed_since(
         .or_else(|| display.as_ref().map(|(_, title)| title.clone()))
         .unwrap_or_default();
 
-    // 提示词：缺库时按空处理
-    let (global_prompt, room_prompt) = {
+    // 提示词与记忆是同一份内容：全局 + 当前直播间（UP 主）；缺库时按空处理
+    let (global_memory, room_memory) = {
         match state.db.lock() {
             Ok(guard) => match guard.as_ref() {
                 Some(connection) => {
-                    crate::ai::prompts::load_pair(connection, collected.room_id).unwrap_or_default()
+                    let global = crate::ai::memory::get(connection, "global", 0)
+                        .ok()
+                        .flatten()
+                        .map(|entry| entry.content)
+                        .unwrap_or_default();
+                    let room = if collected.room_id == 0 {
+                        String::new()
+                    } else {
+                        crate::ai::memory::get(connection, "room", collected.room_id)
+                            .ok()
+                            .flatten()
+                            .map(|entry| entry.content)
+                            .unwrap_or_default()
+                    };
+                    (global, room)
                 }
                 None => (String::new(), String::new()),
             },
@@ -227,9 +241,9 @@ pub fn build_feed_since(
             "likeCount": collected.like_count,
             "danmakuPerMinute": collected.danmaku_per_minute,
         },
-        "prompts": {
-            "global": global_prompt.clone(),
-            "room": room_prompt.clone(),
+        "memory": {
+            "global": global_memory.clone(),
+            "room": room_memory.clone(),
         },
         "recentInsights": recent_insights,
         "danmaku": danmaku_aggregate.groups,
@@ -268,8 +282,8 @@ pub fn build_feed_since(
         window_start,
         window_end,
         event_count,
-        global_prompt,
-        room_prompt,
+        global_memory,
+        room_memory,
     })
 }
 

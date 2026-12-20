@@ -7,6 +7,7 @@ use crate::ai::memory;
 use crate::ai::spec::ToolError;
 use crate::AppState;
 use serde_json::{json, Value};
+use tauri::Emitter;
 
 fn with_db<T>(
     state: &AppState,
@@ -47,7 +48,7 @@ pub async fn get(
 
 /// 覆盖写入。
 pub async fn set(
-    _app: &tauri::AppHandle,
+    app: &tauri::AppHandle,
     state: &AppState,
     raw: &Value,
 ) -> Result<Value, ToolError> {
@@ -56,6 +57,10 @@ pub async fn set(
     let entry = with_db(state, |connection| {
         memory::set(connection, &scope, room_id, &content)
     })?;
+    let _ = app.emit(
+        "ai-memory-changed",
+        json!({ "scope": entry.scope, "roomId": entry.room_id, "updatedAt": entry.updated_at }),
+    );
     Ok(json!({
         "saved": true,
         "scope": entry.scope,
@@ -67,7 +72,7 @@ pub async fn set(
 
 /// 追加一段（保留已有内容）。
 pub async fn append(
-    _app: &tauri::AppHandle,
+    app: &tauri::AppHandle,
     state: &AppState,
     raw: &Value,
 ) -> Result<Value, ToolError> {
@@ -76,6 +81,10 @@ pub async fn append(
     let entry = with_db(state, |connection| {
         memory::append(connection, &scope, room_id, &content)
     })?;
+    let _ = app.emit(
+        "ai-memory-changed",
+        json!({ "scope": entry.scope, "roomId": entry.room_id, "updatedAt": entry.updated_at }),
+    );
     Ok(json!({
         "appended": true,
         "scope": entry.scope,
@@ -97,7 +106,7 @@ pub async fn list(
 
 /// 删除某个 scope 的记忆。
 pub async fn delete(
-    _app: &tauri::AppHandle,
+    app: &tauri::AppHandle,
     state: &AppState,
     raw: &Value,
 ) -> Result<Value, ToolError> {
@@ -105,5 +114,9 @@ pub async fn delete(
     let deleted = with_db(state, |connection| {
         memory::delete(connection, &scope, room_id)
     })?;
+    let _ = app.emit(
+        "ai-memory-changed",
+        json!({ "scope": scope, "roomId": room_id, "updatedAt": crate::ai::context::now_secs().max(0) }),
+    );
     Ok(json!({ "deleted": deleted, "scope": scope, "roomId": room_id }))
 }

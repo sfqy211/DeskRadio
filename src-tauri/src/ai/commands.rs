@@ -203,50 +203,6 @@ pub async fn ai_insights_clear(state: State<'_, AppState>, room_id: u64) -> Resu
     Ok(())
 }
 
-/// 读取提示词（global / room）
-#[tauri::command]
-pub async fn ai_prompt_get(
-    state: State<'_, AppState>,
-    scope: String,
-    room_id: Option<u64>,
-) -> Result<Option<crate::ai::prompts::PromptEntry>, String> {
-    let guard = state
-        .db
-        .lock()
-        .map_err(|_| "数据库锁获取失败".to_string())?;
-    let connection = guard.as_ref().ok_or("数据库尚未初始化")?;
-    crate::ai::prompts::get(connection, &scope, room_id.unwrap_or(0))
-}
-
-/// 覆盖写入提示词；content 为空表示清空
-#[tauri::command]
-pub async fn ai_prompt_set(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    scope: String,
-    room_id: Option<u64>,
-    content: String,
-) -> Result<crate::ai::prompts::PromptEntry, String> {
-    let entry = {
-        let guard = state
-            .db
-            .lock()
-            .map_err(|_| "数据库锁获取失败".to_string())?;
-        let connection = guard.as_ref().ok_or("数据库尚未初始化")?;
-        crate::ai::prompts::set(connection, &scope, room_id.unwrap_or(0), &content)?
-    };
-    use tauri::Emitter;
-    let _ = app.emit(
-        "ai-prompt-changed",
-        serde_json::json!({
-            "scope": entry.scope,
-            "roomId": entry.room_id,
-            "updatedAt": entry.updated_at,
-        }),
-    );
-    Ok(entry)
-}
-
 /// 内置解读配置（含 API Key；仅本地界面读取）
 #[tauri::command]
 pub async fn ai_internal_config_get(

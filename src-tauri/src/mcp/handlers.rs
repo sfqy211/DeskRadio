@@ -48,7 +48,7 @@ pub async fn handle_message(
 开始任务前先 app{action:status} 了解登录态与当前房间；理解直播间用 live{action:get_context}；\
 需要看主播正在播什么画面时用 live{action:get_frame}（返回 JPEG 图片）；\
 把实时解读显示到弹幕窗「AI」页：用 live{action:feed} 取合并后的弹幕/字幕与全局+主播提示词，生成解读后调用 live{action:insight_push, params:{text}} 写回；\
-提示词可用 memory{action:prompt_get / prompt_set} 读取或更新。\
+全局/主播的提示词与记忆可用 memory{action:get / set / append} 读取或更新。\
 写操作会被应用的权限模式约束，可能需要用户确认。",
             }),
         ),

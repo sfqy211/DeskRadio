@@ -36,15 +36,6 @@ export interface AiInsight {
   model?: string;
 }
 
-/** AI 提示词（全局 / 房间级） */
-export interface AiPromptEntry {
-  scope: "global" | "room";
-  roomId: number;
-  content: string;
-  updatedAt: number;
-  chars: number;
-}
-
 /** 内置 AI 解读配置 */
 export interface InternalAiConfig {
   enabled: boolean;

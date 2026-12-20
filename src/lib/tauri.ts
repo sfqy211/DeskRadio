@@ -4,7 +4,6 @@ import type {
   AiInsight,
   AiMemoryEntry,
   AiPermissionMode,
-  AiPromptEntry,
   InternalAiConfig,
   InternalAiStatus,
   McpStatus,
@@ -338,10 +337,6 @@ export const tauriCommands = {
       invoke<boolean>("ai_memory_delete", { scope, roomId: roomId ?? null }),
     insightsList: (roomId: number) => invoke<AiInsight[]>("ai_insights_list", { roomId }),
     insightsClear: (roomId: number) => invoke<void>("ai_insights_clear", { roomId }),
-    promptGet: (scope: "global" | "room", roomId?: number) =>
-      invoke<AiPromptEntry | null>("ai_prompt_get", { scope, roomId: roomId ?? null }),
-    promptSet: (scope: "global" | "room", roomId: number | undefined, content: string) =>
-      invoke<AiPromptEntry>("ai_prompt_set", { scope, roomId: roomId ?? null, content }),
     internalConfigGet: () => invoke<InternalAiConfig>("ai_internal_config_get"),
     internalConfigSet: (config: InternalAiConfig) =>
       invoke<InternalAiConfig>("ai_internal_config_set", { config }),

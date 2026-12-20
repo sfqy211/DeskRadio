@@ -17,7 +17,6 @@ pub mod insights;
 pub mod internal;
 pub mod memory;
 pub mod policy;
-pub mod prompts;
 pub mod registry;
 pub mod spec;
 pub mod tools;

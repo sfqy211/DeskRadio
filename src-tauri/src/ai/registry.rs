@@ -66,9 +66,6 @@ async fn dispatch_plain(
         "memory_append" => tools::memory::append(app, state, args).await,
         "memory_list" => tools::memory::list(app, state, args).await,
         "memory_delete" => tools::memory::delete(app, state, args).await,
-        "prompt_get" => tools::interpret::prompt_get(app, state, args).await,
-        "prompt_set" => tools::interpret::prompt_set(app, state, args).await,
-        "prompt_list" => tools::interpret::prompt_list(app, state, args).await,
 
         // ── 账号 ──────────────────────────────────────────────
         "account_list" => tools::account::list(app, state, args).await,
@@ -454,7 +451,7 @@ aggregate 合并相同表情计数。带表情的文字仍保留，并标 inline
         ToolSpec {
             name: "live_feed_get",
             title: "获取 AI 解读输入",
-            description: "取当前直播间最近一个时间窗的 AI 输入快照：相同弹幕已合并计数、纯表情合并、礼物/醒目留言/舰长汇总、不含任何用户身份（uid/用户名/头像移除）；同时返回全局提示词、主播提示词与最近解读。默认只看弹幕，includeTranscript=true 时附带语音字幕（需 STT 运行）。拿到后生成解读并调用 live_insight_push 写回 AI 页。",
+            description: "取当前直播间最近一个时间窗的 AI 输入快照：相同弹幕已合并计数、纯表情合并、礼物/醒目留言/舰长汇总、不含任何用户身份（uid/用户名/头像移除）；同时返回全局/主播的提示词与记忆（memory）与最近解读。默认只看弹幕，includeTranscript=true 时附带语音字幕（需 STT 运行）。拿到后生成解读并调用 live_insight_push 写回 AI 页。",
             risk: Risk::Read,
             input_schema: schema(json!({
                 "type": "object",
@@ -484,7 +481,7 @@ aggregate 合并相同表情计数。带表情的文字仍保留，并标 inline
         ToolSpec {
             name: "memory_get",
             title: "读取记忆",
-            description: "读取房间或全局记忆的完整内容。scope=room 时 roomId 用真实房间号（room_get 返回值）。\n\
+            description: "读取房间或全局记忆的完整内容（它同时是 AI 的提示词）。scope=room 时 roomId 用真实房间号（room_get 返回值）。\n\
 watch_start 已自动附带房间摘要，需要完整内容时再用它。",
             risk: Risk::Read,
             input_schema: schema(json!({
@@ -500,8 +497,8 @@ watch_start 已自动附带房间摘要，需要完整内容时再用它。",
         ToolSpec {
             name: "memory_set",
             title: "覆盖记忆",
-            description: "覆盖写入某个范围的记忆（Markdown，最多 8000 字）。清空请用 memory_delete。\n\
-适合在总结一整场直播后，把过时内容整体替换掉。",
+            description: "覆盖写入某个范围的记忆/提示词（Markdown，最多 8000 字）。清空请用 memory_delete。\n\
+适合在总结一整场直播后，把过时内容整体替换掉，或更新对主播的提示词。",
             risk: Risk::Write,
             input_schema: schema(json!({
                 "type": "object",
@@ -551,44 +548,6 @@ watch_start 已自动附带房间摘要，需要完整内容时再用它。",
                 "required": ["scope"],
                 "additionalProperties": false
             })),
-        },
-        ToolSpec {
-            name: "prompt_get",
-            title: "读取提示词",
-            description: "读取全局提示词或某个直播间（UP 主）的提示词。提示词随 live_feed_get / 内置解读一起发给 AI；默认均为空。",
-            risk: Risk::Read,
-            input_schema: schema(json!({
-                "type": "object",
-                "properties": {
-                    "scope": { "type": "string", "enum": ["global", "room"] },
-                    "roomId": { "type": "integer", "description": "scope=room 时必填（真实房间号）" }
-                },
-                "required": ["scope"],
-                "additionalProperties": false
-            })),
-        },
-        ToolSpec {
-            name: "prompt_set",
-            title: "更新提示词",
-            description: "覆盖写入全局或某个直播间（UP 主）的提示词（最多 4000 字）；content 为空字符串表示清空。可在总结直播后更新，让后续解读更贴合该主播。",
-            risk: Risk::Write,
-            input_schema: schema(json!({
-                "type": "object",
-                "properties": {
-                    "scope": { "type": "string", "enum": ["global", "room"] },
-                    "roomId": { "type": "integer", "description": "scope=room 时必填（真实房间号）" },
-                    "content": { "type": "string", "description": "完整提示词；空串清空" }
-                },
-                "required": ["scope", "content"],
-                "additionalProperties": false
-            })),
-        },
-        ToolSpec {
-            name: "prompt_list",
-            title: "提示词列表",
-            description: "列出全部全局/直播间提示词（含字数与更新时间）。",
-            risk: Risk::Read,
-            input_schema: schema(json!({ "type": "object", "properties": {}, "additionalProperties": false })),
         },
         // ── 账号 ──────────────────────────────────────────────
         ToolSpec {
@@ -1227,7 +1186,7 @@ pub const DOMAINS: &[DomainSpec] = &[
     DomainSpec {
         name: "live",
         title: "直播间",
-        description: "直播间上下文与长会话。action: get_context（房间全貌，首选）、get_frame（抓当前画面，返回 JPEG）、query_danmaku（当前房间检索；带 roomId 做短采样）、query_transcript（当前房间语音字幕检索）、get_stats、stt_status / stt_start / stt_stop（语音字幕）、audio_play / audio_stop（弹幕窗音频）、watch_start / watch_collect / watch_digest / watch_status / watch_stop / watch_list / watch_senders（后台长会话；collect 默认合并重复且不带发送者，按需用 watch_senders 查）、feed（取合并后的 AI 解读输入，含提示词与最近解读）、insight_push（把解读写回 AI 页）。",
+        description: "直播间上下文与长会话。action: get_context（房间全貌，首选）、get_frame（抓当前画面，返回 JPEG）、query_danmaku（当前房间检索；带 roomId 做短采样）、query_transcript（当前房间语音字幕检索）、get_stats、stt_status / stt_start / stt_stop（语音字幕）、audio_play / audio_stop（弹幕窗音频）、watch_start / watch_collect / watch_digest / watch_status / watch_stop / watch_list / watch_senders（后台长会话；collect 默认合并重复且不带发送者，按需用 watch_senders 查）、feed（取合并后的 AI 解读输入，含记忆/提示词与最近解读）、insight_push（把解读写回 AI 页）。",
         actions: &[
             ("get_context", "live_get_context"),
             ("get_frame", "live_get_frame"),
@@ -1338,18 +1297,15 @@ pub const DOMAINS: &[DomainSpec] = &[
     },
     DomainSpec {
         name: "memory",
-        title: "直播记忆",
-        description: "房间 / 全局两级 Markdown 记忆。action: get、set（覆盖）、append、list、delete（不可逆）。\
-房间记忆用真实房间号；总量每个范围 8000 字。另含 AI 提示词：prompt_get / prompt_set / prompt_list（全局/直播间提示词，最多 4000 字）。",
+        title: "记忆与提示词",
+        description: "房间 / 全局两级 Markdown 记忆，同时也是 AI 解读的提示词（同一份内容，每次解读会一起发给 AI）。action: get、set（覆盖）、append、list、delete（不可逆）。\
+房间用真实房间号；总量每个范围 8000 字。",
         actions: &[
             ("get", "memory_get"),
             ("set", "memory_set"),
             ("append", "memory_append"),
             ("list", "memory_list"),
             ("delete", "memory_delete"),
-            ("prompt_get", "prompt_get"),
-            ("prompt_set", "prompt_set"),
-            ("prompt_list", "prompt_list"),
         ],
     },
 ];

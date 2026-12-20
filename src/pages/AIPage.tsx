@@ -6,7 +6,6 @@ import {
   Check,
   Clock,
   Copy,
-  FileText,
   RefreshCw,
   RotateCcw,
   Settings2,
@@ -127,11 +126,6 @@ export function AIPage() {
   const [internalStatus, setInternalStatus] = useState<InternalAiStatus | null>(null);
   const [internalBusy, setInternalBusy] = useState(false);
   const [internalSaved, setInternalSaved] = useState(false);
-  const [promptScope, setPromptScope] = useState("global");
-  const [promptContent, setPromptContent] = useState("");
-  const [promptMeta, setPromptMeta] = useState<{ chars: number; updatedAt: number } | null>(null);
-  const [promptBusy, setPromptBusy] = useState(false);
-  const [promptSaved, setPromptSaved] = useState(false);
   const [mcpDialogOpen, setMcpDialogOpen] = useState(false);
   const [permissionDialogOpen, setPermissionDialogOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -212,64 +206,6 @@ export function AIPage() {
     void loadMemory(memoryScope);
   }, [memoryScope, loadMemory]);
 
-  const loadPrompt = useCallback(async (scopeValue: string) => {
-    const global = scopeValue === "global";
-    try {
-      const entry = await tauriCommands.ai.promptGet(
-        global ? "global" : "room",
-        global ? undefined : Number(scopeValue),
-      );
-      setPromptContent(entry?.content ?? "");
-      setPromptMeta(entry ? { chars: entry.chars, updatedAt: entry.updatedAt } : null);
-    } catch (reason) {
-      setError(String(reason));
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadPrompt(promptScope);
-  }, [promptScope, loadPrompt]);
-
-  const savePrompt = async (content: string) => {
-    setPromptBusy(true);
-    setError(null);
-    try {
-      const global = promptScope === "global";
-      const entry = await tauriCommands.ai.promptSet(
-        global ? "global" : "room",
-        global ? undefined : Number(promptScope),
-        content,
-      );
-      setPromptContent(entry?.content ?? "");
-      setPromptMeta(entry ? { chars: entry.chars, updatedAt: entry.updatedAt } : null);
-      setPromptSaved(true);
-      setTimeout(() => setPromptSaved(false), 1500);
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setPromptBusy(false);
-    }
-  };
-
-  const clearPrompt = async () => {
-    setPromptBusy(true);
-    setError(null);
-    try {
-      const global = promptScope === "global";
-      const entry = await tauriCommands.ai.promptSet(
-        global ? "global" : "room",
-        global ? undefined : Number(promptScope),
-        "",
-      );
-      setPromptContent(entry?.content ?? "");
-      setPromptMeta(entry ? { chars: entry.chars, updatedAt: entry.updatedAt } : null);
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setPromptBusy(false);
-    }
-  };
-
   const saveMemory = async () => {
     if (!memoryContent.trim()) {
       setError(translate("mcp.emptyMemory"));
@@ -318,13 +254,13 @@ export function AIPage() {
   });
 
   useTauriEvent<{ scope: string; roomId?: number; updatedAt?: number }>(
-    "ai-prompt-changed",
+    "ai-memory-changed",
     (payload) => {
       if (
-        (payload.scope === "global" && promptScope === "global") ||
-        (payload.scope === "room" && promptScope === String(payload.roomId ?? ""))
+        (payload.scope === "global" && memoryScope === "global") ||
+        (payload.scope === "room" && memoryScope === String(payload.roomId ?? ""))
       ) {
-        void loadPrompt(promptScope);
+        void loadMemory(memoryScope);
       }
     },
   );
@@ -722,66 +658,6 @@ export function AIPage() {
           </div>
         </section>
 
-        {/* ── 提示词 ─────────────────────────────────────── */}
-        <section className="border-t border-subtle py-5">
-          <h3 className="flex items-center gap-2 text-[13px] font-medium text-ink">
-            <FileText className="h-4 w-4" />{translate("mcp.prompts")}
-          </h3>
-          <p className="mt-1 text-xs text-ink-muted">
-            {translate("mcp.promptsHint")}
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <div className="settings-select-wrap" style={{ width: 240 }}>
-              <Select value={promptScope} onValueChange={setPromptScope}>
-                <SelectTrigger aria-label={translate("mcp.scope")} className="settings-select-trigger" />
-                <SelectContent>
-                  <SelectItem value="global">{translate("mcp.globalPrompt")}</SelectItem>
-                  {memoryRooms.map((room) => (
-                    <SelectItem key={room.roomId} value={String(room.roomId)}>
-                      {room.roomId} · {room.uname}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {promptMeta && (
-              <span className="text-[11px] text-ink-muted">
-                {translate("mcp.updatedAt") + " "}{formatDate(new Date(promptMeta.updatedAt * 1000), { dateStyle: "short", timeStyle: "short" })}
-              </span>
-            )}
-          </div>
-          <textarea
-            rows={8}
-            value={promptContent}
-            onChange={(event) => setPromptContent(event.target.value)}
-            placeholder={translate("mcp.promptPlaceholder")}
-            className="mt-2 w-full resize-y rounded-md border border-subtle bg-transparent px-3 py-2 text-[12px] leading-relaxed text-ink outline-none focus:border-brand/50"
-          />
-          <div className="mt-2 flex items-center justify-between gap-3">
-            <span className="numeric text-[11px] text-ink-muted">
-              {promptContent.length}{" " + translate("mcp.characterLimit")}
-              {!promptContent.trim() && (" · " + translate("mcp.promptEmptyHint"))}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={promptBusy}
-                onClick={() => void clearPrompt()}
-                className="rounded-md border border-subtle px-3 py-1.5 text-[12px] text-ink-muted hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-500/10"
-              >
-                {translate("mcp.clear")}
-              </button>
-              <button
-                type="button"
-                disabled={promptBusy}
-                onClick={() => void savePrompt(promptContent)}
-                className="workspace-button"
-              >
-                {promptSaved ? translate("mcp.saved") : translate("mcp.save")}
-              </button>
-            </div>
-          </div>
-        </section>
       </div>
 
       {mcpDialogOpen && (
