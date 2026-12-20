@@ -9,6 +9,7 @@ pub mod account;
 pub mod app;
 pub mod danmaku;
 pub mod gift;
+pub mod interpret;
 pub mod live;
 pub mod memory;
 pub mod room;

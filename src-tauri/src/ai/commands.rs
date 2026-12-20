@@ -178,3 +178,96 @@ pub async fn ai_mcp_regenerate_token(app: tauri::AppHandle) -> Result<String, St
     let state = app.state::<AppState>();
     crate::mcp::token::regenerate(state.inner())
 }
+
+/// AI Tab 解读列表（最新在前）
+#[tauri::command]
+pub async fn ai_insights_list(
+    state: State<'_, AppState>,
+    room_id: u64,
+) -> Result<Vec<crate::ai::insights::AiInsight>, String> {
+    let store = state
+        .ai_insights
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    Ok(store.list(room_id))
+}
+
+/// 清空某个直播间的解读记录
+#[tauri::command]
+pub async fn ai_insights_clear(state: State<'_, AppState>, room_id: u64) -> Result<(), String> {
+    let mut store = state
+        .ai_insights
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    store.clear(room_id);
+    Ok(())
+}
+
+/// 读取提示词（global / room）
+#[tauri::command]
+pub async fn ai_prompt_get(
+    state: State<'_, AppState>,
+    scope: String,
+    room_id: Option<u64>,
+) -> Result<Option<crate::ai::prompts::PromptEntry>, String> {
+    let guard = state
+        .db
+        .lock()
+        .map_err(|_| "数据库锁获取失败".to_string())?;
+    let connection = guard.as_ref().ok_or("数据库尚未初始化")?;
+    crate::ai::prompts::get(connection, &scope, room_id.unwrap_or(0))
+}
+
+/// 覆盖写入提示词；content 为空表示清空
+#[tauri::command]
+pub async fn ai_prompt_set(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    scope: String,
+    room_id: Option<u64>,
+    content: String,
+) -> Result<crate::ai::prompts::PromptEntry, String> {
+    let entry = {
+        let guard = state
+            .db
+            .lock()
+            .map_err(|_| "数据库锁获取失败".to_string())?;
+        let connection = guard.as_ref().ok_or("数据库尚未初始化")?;
+        crate::ai::prompts::set(connection, &scope, room_id.unwrap_or(0), &content)?
+    };
+    use tauri::Emitter;
+    let _ = app.emit(
+        "ai-prompt-changed",
+        serde_json::json!({
+            "scope": entry.scope,
+            "roomId": entry.room_id,
+            "updatedAt": entry.updated_at,
+        }),
+    );
+    Ok(entry)
+}
+
+/// 内置解读配置（含 API Key；仅本地界面读取）
+#[tauri::command]
+pub async fn ai_internal_config_get(
+    state: State<'_, AppState>,
+) -> Result<crate::ai::internal::InternalAiConfig, String> {
+    Ok(crate::ai::internal::load_config(state.inner()))
+}
+
+/// 保存内置解读配置，返回规整后的配置
+#[tauri::command]
+pub async fn ai_internal_config_set(
+    state: State<'_, AppState>,
+    config: crate::ai::internal::InternalAiConfig,
+) -> Result<crate::ai::internal::InternalAiConfig, String> {
+    crate::ai::internal::save_config(state.inner(), config)
+}
+
+/// 内置解读运行状态
+#[tauri::command]
+pub async fn ai_internal_status(
+    state: State<'_, AppState>,
+) -> Result<crate::ai::internal::InternalAiStatus, String> {
+    Ok(crate::ai::internal::status(state.inner()))
+}

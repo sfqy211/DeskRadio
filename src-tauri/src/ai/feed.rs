@@ -1,0 +1,909 @@
+//! 聚合匿名化的直播间片段（feed）：给内置模型 / MCP AI 做解读用的输入。
+//!
+//! 所有输出都不包含 uid / 用户名 / 头像。弹幕按文本与表情分别合并计数，
+//! 礼物按（名称, 单价）汇总，活动只保留进场次数。
+
+use crate::ai::context::{now_secs, TranscriptEntry};
+use crate::ai::emoticon;
+use crate::models::message::DanmakuEvent;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+/// 弹幕（含表情）合并后的最大组数
+const MAX_DANMAKU_GROUPS: usize = 150;
+/// 礼物/SC/舰长 列表最大条数
+const MAX_GIFT_ENTRIES: usize = 60;
+/// 字幕最多带最近多少条
+const MAX_TRANSCRIPT_ENTRIES: usize = 120;
+/// 附带最近解读的条数与单条文本截断长度
+const MAX_RECENT_INSIGHTS: usize = 3;
+const RECENT_INSIGHT_CHARS: usize = 600;
+
+#[derive(Debug, Clone)]
+pub struct FeedOptions {
+    pub window_seconds: u64,
+    pub include_transcript: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct FeedResult {
+    pub value: serde_json::Value,
+    pub text: String,
+    pub room_id: u64,
+    pub window_start: u64,
+    pub window_end: u64,
+    pub event_count: usize,
+    pub global_prompt: String,
+    pub room_prompt: String,
+}
+
+/// 以当前时间为窗口终点，构建最近 `window_seconds` 秒的聚合片段。
+pub fn build_feed(
+    state: &crate::AppState,
+    options: &FeedOptions,
+) -> Result<FeedResult, String> {
+    {
+        let context = state
+            .live_context
+            .lock()
+            .map_err(|_| "读取直播间上下文失败（锁中毒）".to_string())?;
+        if context.room_id.is_none() {
+            return Err("未进入任何直播间".to_string());
+        }
+    }
+    let window_end = now_secs().max(0) as u64;
+    let window_start = window_end.saturating_sub(options.window_seconds);
+    build_feed_since(state, window_start, window_end, options.include_transcript)
+}
+
+/// 构建指定时间窗口 [window_start, window_end] 的聚合片段。
+pub fn build_feed_since(
+    state: &crate::AppState,
+    window_start: u64,
+    window_end: u64,
+    include_transcript: bool,
+) -> Result<FeedResult, String> {
+    struct Collected {
+        room_id: u64,
+        connected: bool,
+        online_count: Option<u64>,
+        watched_count: Option<u64>,
+        like_count: Option<u64>,
+        danmaku_per_minute: u32,
+        title: Option<String>,
+        danmaku: Vec<DanmakuEvent>,
+        gifts: Vec<DanmakuEvent>,
+        activity: Vec<DanmakuEvent>,
+        transcripts: Vec<TranscriptEntry>,
+    }
+
+    let collected = {
+        let context = state
+            .live_context
+            .lock()
+            .map_err(|_| "读取直播间上下文失败（锁中毒）".to_string())?;
+        let room_id = context
+            .room_id
+            .ok_or_else(|| "未进入任何直播间".to_string())?;
+
+        let danmaku: Vec<DanmakuEvent> = context
+            .recent_danmaku(usize::MAX)
+            .into_iter()
+            .filter(|event| in_window(event.timestamp, window_start, window_end))
+            .cloned()
+            .collect();
+        let gifts: Vec<DanmakuEvent> = context
+            .recent_gifts(usize::MAX)
+            .into_iter()
+            .filter(|event| in_window(event.timestamp, window_start, window_end))
+            .cloned()
+            .collect();
+        let activity: Vec<DanmakuEvent> = context
+            .recent_activity(usize::MAX)
+            .into_iter()
+            .filter(|event| in_window(event.timestamp, window_start, window_end))
+            .cloned()
+            .collect();
+        let transcripts: Vec<TranscriptEntry> = if include_transcript {
+            let mut items: Vec<TranscriptEntry> = context
+                .recent_transcripts(usize::MAX)
+                .into_iter()
+                .filter(|entry| {
+                    entry.timestamp >= 0
+                        && in_window(entry.timestamp as u64, window_start, window_end)
+                })
+                .collect();
+            if items.len() > MAX_TRANSCRIPT_ENTRIES {
+                items = items.split_off(items.len() - MAX_TRANSCRIPT_ENTRIES);
+            }
+            items
+        } else {
+            Vec::new()
+        };
+
+        Collected {
+            room_id,
+            connected: context.connected,
+            online_count: context.online_count,
+            watched_count: context.watched_count,
+            like_count: context.like_count,
+            danmaku_per_minute: context.danmaku_per_minute(),
+            title: context.title.clone(),
+            danmaku,
+            gifts,
+            activity,
+            transcripts,
+        }
+    };
+
+    // 房间静态信息优先用已保存记录；虚拟直播间回退到内置占位信息
+    let mock_info = (collected.room_id == crate::bili::mock::MOCK_ROOM_ID
+        && crate::bili::mock::is_enabled())
+    .then(|| crate::models::room::RoomInfo::mock(collected.room_id));
+    let display = crate::room_store::get_room_display_info(state, collected.room_id).or_else(|| {
+        mock_info
+            .as_ref()
+            .map(|info| (info.room.uname.clone(), info.room.title.clone()))
+    });
+    let uname = display
+        .as_ref()
+        .map(|(uname, _)| uname.clone())
+        .unwrap_or_default();
+    let room_title = collected
+        .title
+        .clone()
+        .or_else(|| display.as_ref().map(|(_, title)| title.clone()))
+        .unwrap_or_default();
+
+    // 提示词：缺库时按空处理
+    let (global_prompt, room_prompt) = {
+        match state.db.lock() {
+            Ok(guard) => match guard.as_ref() {
+                Some(connection) => {
+                    crate::ai::prompts::load_pair(connection, collected.room_id).unwrap_or_default()
+                }
+                None => (String::new(), String::new()),
+            },
+            Err(_) => (String::new(), String::new()),
+        }
+    };
+
+    // 最近的 AI 解读（供模型避免重复）
+    let recent_insight_items = {
+        let store = state
+            .ai_insights
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        store.recent(collected.room_id, MAX_RECENT_INSIGHTS)
+    };
+    let recent_insights: Vec<Value> = recent_insight_items
+        .iter()
+        .map(|insight| {
+            json!({
+                "createdAt": insight.created_at,
+                "kind": insight.kind,
+                "text": truncate_chars(&insight.text, RECENT_INSIGHT_CHARS),
+            })
+        })
+        .collect();
+
+    let danmaku_aggregate = aggregate_danmaku(&collected.danmaku);
+    let gift_aggregate = aggregate_gifts(&collected.gifts);
+    let activity_entries = collected
+        .activity
+        .iter()
+        .filter(|event| event.event_type == "entry")
+        .count();
+    let event_count = total_event_count(
+        &danmaku_aggregate,
+        &gift_aggregate,
+        collected.transcripts.len(),
+    );
+
+    let transcripts_value: Vec<Value> = collected
+        .transcripts
+        .iter()
+        .map(|entry| {
+            json!({
+                "text": entry.text,
+                "timestampSecs": entry.timestamp,
+            })
+        })
+        .collect();
+
+    let mut value = json!({
+        "roomId": collected.room_id,
+        "uname": uname,
+        "roomTitle": room_title,
+        "window": {
+            "startedAt": window_start,
+            "endedAt": window_end,
+            "seconds": window_end.saturating_sub(window_start),
+        },
+        "metrics": {
+            "connected": collected.connected,
+            "onlineCount": collected.online_count,
+            "watchedCount": collected.watched_count,
+            "likeCount": collected.like_count,
+            "danmakuPerMinute": collected.danmaku_per_minute,
+        },
+        "prompts": {
+            "global": global_prompt.clone(),
+            "room": room_prompt.clone(),
+        },
+        "recentInsights": recent_insights,
+        "danmaku": danmaku_aggregate.groups,
+        "gifts": gift_aggregate.entries,
+        "transcripts": transcripts_value,
+        "activity": { "entries": activity_entries },
+        "eventCount": event_count,
+    });
+    if danmaku_aggregate.truncated {
+        value["danmakuTruncated"] = json!(true);
+    }
+
+    let text = build_feed_text(
+        collected.room_id,
+        &uname,
+        &room_title,
+        window_start,
+        window_end,
+        collected.connected,
+        collected.online_count,
+        collected.watched_count,
+        collected.like_count,
+        collected.danmaku_per_minute,
+        &danmaku_aggregate,
+        &gift_aggregate,
+        &collected.transcripts,
+        include_transcript,
+        activity_entries,
+        &recent_insights,
+    );
+
+    Ok(FeedResult {
+        value,
+        text,
+        room_id: collected.room_id,
+        window_start,
+        window_end,
+        event_count,
+        global_prompt,
+        room_prompt,
+    })
+}
+
+fn in_window(timestamp: u64, start: u64, end: u64) -> bool {
+    timestamp >= start && timestamp <= end
+}
+
+/// 截断到 max 个字符（超出时追加省略号）
+fn truncate_chars(text: &str, max: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max {
+        return trimmed.to_string();
+    }
+    let mut result: String = trimmed.chars().take(max).collect();
+    result.push('…');
+    result
+}
+
+struct DanmakuAggregate {
+    groups: Vec<Value>,
+    truncated: bool,
+    /// 窗口内原始弹幕事件数（含纯表情）
+    raw_count: usize,
+}
+
+struct GiftAggregate {
+    entries: Vec<Value>,
+    /// 窗口内礼物 / SC / 舰长原始事件数
+    raw_count: usize,
+}
+
+fn total_event_count(
+    danmaku: &DanmakuAggregate,
+    gifts: &GiftAggregate,
+    transcript_count: usize,
+) -> usize {
+    danmaku.raw_count + gifts.raw_count + transcript_count
+}
+
+/// 合并窗口内的弹幕：文字按 trim 后正文合并，纯表情按表情身份合并；
+/// 结果按出现次数降序、首次出现时间升序排列，最多保留 150 组。
+fn aggregate_danmaku(events: &[DanmakuEvent]) -> DanmakuAggregate {
+    struct Group {
+        is_emoticon: bool,
+        content: String,
+        count: u64,
+        first_at: u64,
+        last_at: u64,
+    }
+
+    let mut groups: HashMap<String, Group> = HashMap::new();
+    let mut raw_count = 0usize;
+
+    for event in events {
+        if event.event_type != "danmaku" {
+            continue;
+        }
+        raw_count += 1;
+
+        let (key, is_emoticon, content) = if emoticon::is_pure_emoticon(event) {
+            let (identity, label) = match emoticon::emoticon_meta(event) {
+                Some(meta) => {
+                    let name = meta.name.trim();
+                    let name = if name.is_empty() {
+                        event.content.trim().to_string()
+                    } else {
+                        name.to_string()
+                    };
+                    (format!("emoticon:{}", meta.unique), name)
+                }
+                None => {
+                    let text = event.content.trim().to_string();
+                    (format!("emoji:{text}"), text)
+                }
+            };
+            let content = if label.is_empty() {
+                format!("[表情:{}]", event.content.trim())
+            } else {
+                format!("[表情:{label}]")
+            };
+            (format!("e:{identity}"), true, content)
+        } else {
+            let text = event.content.trim();
+            if text.is_empty() {
+                continue;
+            }
+            (format!("t:{text}"), false, text.to_string())
+        };
+
+        let group = groups.entry(key).or_insert_with(|| Group {
+            is_emoticon,
+            content,
+            count: 0,
+            first_at: event.timestamp,
+            last_at: event.timestamp,
+        });
+        group.count += 1;
+        group.first_at = group.first_at.min(event.timestamp);
+        group.last_at = group.last_at.max(event.timestamp);
+    }
+
+    let mut ordered: Vec<Group> = groups.into_values().collect();
+    ordered.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.first_at.cmp(&b.first_at))
+            .then_with(|| a.content.cmp(&b.content))
+    });
+    let truncated = ordered.len() > MAX_DANMAKU_GROUPS;
+    ordered.truncate(MAX_DANMAKU_GROUPS);
+
+    let groups = ordered
+        .into_iter()
+        .map(|group| {
+            json!({
+                "type": if group.is_emoticon { "emoticon" } else { "danmaku" },
+                "content": group.content,
+                "count": group.count,
+                "firstAtSecs": group.first_at,
+                "lastAtSecs": group.last_at,
+            })
+        })
+        .collect();
+
+    DanmakuAggregate {
+        groups,
+        truncated,
+        raw_count,
+    }
+}
+
+/// 合并礼物（按名称+单价）、保留醒目留言、合并舰长；
+/// 总条目数上限 60。
+fn aggregate_gifts(events: &[DanmakuEvent]) -> GiftAggregate {
+    struct GiftGroup {
+        name: String,
+        price: u32,
+        count: u64,
+        total_units: f64,
+    }
+
+    let mut gift_groups: HashMap<(String, u32), GiftGroup> = HashMap::new();
+    let mut guard_counts: HashMap<String, u64> = HashMap::new();
+    let mut super_chats: Vec<Value> = Vec::new();
+    let mut raw_count = 0usize;
+
+    for event in events {
+        match event.event_type.as_str() {
+            "gift" => {
+                raw_count += 1;
+                let name = event
+                    .gift_name
+                    .clone()
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| event.event_type.clone());
+                let price = event.price.unwrap_or(0);
+                let count = event.count.unwrap_or(1) as u64;
+                let group = gift_groups
+                    .entry((name.clone(), price))
+                    .or_insert_with(|| GiftGroup {
+                        name,
+                        price,
+                        count: 0,
+                        total_units: 0.0,
+                    });
+                group.count += count;
+                group.total_units += price as f64 * count as f64;
+            }
+            "superChat" => {
+                raw_count += 1;
+                let mut item = json!({
+                    "type": "super_chat",
+                    "content": event.content.trim(),
+                    "priceYuan": event.price.unwrap_or(0),
+                    "timestampSecs": event.timestamp,
+                });
+                if let Some(translated) = event
+                    .content_trans
+                    .as_ref()
+                    .map(|text| text.trim())
+                    .filter(|text| !text.is_empty())
+                {
+                    item["translated"] = json!(translated);
+                }
+                super_chats.push(item);
+            }
+            "guard" => {
+                raw_count += 1;
+                let name = event
+                    .gift_name
+                    .clone()
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| event.content.trim().to_string());
+                let name = if name.is_empty() {
+                    event.event_type.clone()
+                } else {
+                    name
+                };
+                let count = event.count.unwrap_or(1) as u64;
+                *guard_counts.entry(name).or_insert(0) += count;
+            }
+            _ => {}
+        }
+    }
+
+    let mut gifts: Vec<GiftGroup> = gift_groups.into_values().collect();
+    gifts.sort_by(|a, b| {
+        b.total_units
+            .partial_cmp(&a.total_units)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.price.cmp(&b.price))
+    });
+
+    let mut guards: Vec<(String, u64)> = guard_counts.into_iter().collect();
+    guards.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let mut entries: Vec<Value> = Vec::new();
+    for gift in gifts {
+        entries.push(json!({
+            "type": "gift",
+            "name": gift.name,
+            "count": gift.count,
+            "totalYuan": round2(gift.total_units / 1000.0),
+        }));
+    }
+    entries.extend(super_chats);
+    for (name, count) in guards {
+        entries.push(json!({
+            "type": "guard",
+            "name": name,
+            "count": count,
+        }));
+    }
+    entries.truncate(MAX_GIFT_ENTRIES);
+
+    GiftAggregate {
+        entries,
+        raw_count,
+    }
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_feed_text(
+    room_id: u64,
+    uname: &str,
+    room_title: &str,
+    window_start: u64,
+    window_end: u64,
+    connected: bool,
+    online_count: Option<u64>,
+    watched_count: Option<u64>,
+    like_count: Option<u64>,
+    danmaku_per_minute: u32,
+    danmaku: &DanmakuAggregate,
+    gifts: &GiftAggregate,
+    transcripts: &[TranscriptEntry],
+    include_transcript: bool,
+    activity_entries: usize,
+    recent_insights: &[Value],
+) -> String {
+    let mut out = String::new();
+    out.push_str("直播间片段（已匿名化，不含用户名/UID）\n");
+    out.push_str(&format!(
+        "直播间：{}（房间 {}）｜标题：{}\n",
+        if uname.trim().is_empty() {
+            "未知"
+        } else {
+            uname.trim()
+        },
+        room_id,
+        if room_title.trim().is_empty() {
+            "无标题"
+        } else {
+            room_title.trim()
+        },
+    ));
+    out.push_str(&format!(
+        "时间窗口：{} 秒（{} ~ {}）\n",
+        window_end.saturating_sub(window_start),
+        window_start,
+        window_end
+    ));
+    out.push_str(&format!(
+        "指标：连接={}｜在线={}｜看过={}｜点赞={}｜弹幕速率={}/分钟\n",
+        if connected { "是" } else { "否" },
+        format_opt(online_count),
+        format_opt(watched_count),
+        format_opt(like_count),
+        danmaku_per_minute,
+    ));
+
+    out.push_str(&format!(
+        "弹幕：原始 {} 条，合并后 {} 组{}\n",
+        danmaku.raw_count,
+        danmaku.groups.len(),
+        if danmaku.truncated { "（已截断）" } else { "" }
+    ));
+    if danmaku.groups.is_empty() {
+        out.push_str("（无弹幕）\n");
+    } else {
+        for group in &danmaku.groups {
+            let count = group.get("count").and_then(Value::as_u64).unwrap_or(0);
+            let content = group.get("content").and_then(Value::as_str).unwrap_or("");
+            out.push_str(&format!("- ×{count} {content}\n"));
+        }
+    }
+
+    out.push_str("礼物与醒目留言：\n");
+    if gifts.entries.is_empty() {
+        out.push_str("（无）\n");
+    } else {
+        for item in &gifts.entries {
+            match item.get("type").and_then(Value::as_str).unwrap_or_default() {
+                "gift" => {
+                    let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+                    let count = item.get("count").and_then(Value::as_u64).unwrap_or(0);
+                    let total = item
+                        .get("totalYuan")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0);
+                    out.push_str(&format!("- 礼物 {name} ×{count}，合计 {total:.2} 元\n"));
+                }
+                "super_chat" => {
+                    let content = item.get("content").and_then(Value::as_str).unwrap_or("");
+                    let price = item
+                        .get("priceYuan")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    out.push_str(&format!("- SC ¥{price}：{content}"));
+                    if let Some(translated) = item.get("translated").and_then(Value::as_str) {
+                        out.push_str(&format!("（译：{translated}）"));
+                    }
+                    out.push('\n');
+                }
+                "guard" => {
+                    let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+                    let count = item.get("count").and_then(Value::as_u64).unwrap_or(0);
+                    out.push_str(&format!("- 舰长 {name} ×{count}\n"));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    out.push_str(&format!("进场：{activity_entries} 次\n"));
+
+    if include_transcript {
+        out.push_str("语音字幕：\n");
+        if transcripts.is_empty() {
+            out.push_str("（无）\n");
+        } else {
+            for entry in transcripts {
+                out.push_str(&format!("- {}\n", entry.text));
+            }
+        }
+    }
+
+    if !recent_insights.is_empty() {
+        out.push_str("最近 AI 解读：\n");
+        for insight in recent_insights {
+            let kind = insight
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("summary");
+            let text = insight.get("text").and_then(Value::as_str).unwrap_or("");
+            out.push_str(&format!("- [{kind}] {text}\n"));
+        }
+    }
+
+    out
+}
+
+fn format_opt(value: Option<u64>) -> String {
+    value
+        .map(|number| number.to_string())
+        .unwrap_or_else(|| "未知".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(value: Value) -> DanmakuEvent {
+        serde_json::from_value(value).expect("event")
+    }
+
+    fn danmaku(content: &str, username: &str, timestamp: u64) -> DanmakuEvent {
+        event(json!({
+            "id": "1",
+            "roomId": 1,
+            "type": "danmaku",
+            "username": username,
+            "content": content,
+            "timestamp": timestamp,
+            "uid": 42,
+            "color": 16777215,
+            "guardLevel": 0,
+            "isAdmin": false,
+            "dmType": 0
+        }))
+    }
+
+    fn sticker(content: &str, unique: &str, name: &str, username: &str, timestamp: u64) -> DanmakuEvent {
+        event(json!({
+            "id": "s",
+            "roomId": 1,
+            "type": "danmaku",
+            "username": username,
+            "content": content,
+            "timestamp": timestamp,
+            "uid": 42,
+            "color": 16777215,
+            "guardLevel": 0,
+            "isAdmin": false,
+            "dmType": 1,
+            "emots": {
+                "笑": { "emotion_unique": unique, "descript": name }
+            }
+        }))
+    }
+
+    fn gift(name: &str, price: u32, count: u32, username: &str, timestamp: u64) -> DanmakuEvent {
+        event(json!({
+            "id": "g",
+            "roomId": 1,
+            "type": "gift",
+            "username": username,
+            "content": format!("投喂 {name}"),
+            "timestamp": timestamp,
+            "uid": 42,
+            "color": 16777215,
+            "guardLevel": 0,
+            "isAdmin": false,
+            "dmType": 0,
+            "giftName": name,
+            "price": price,
+            "count": count
+        }))
+    }
+
+    fn super_chat(
+        content: &str,
+        price: u32,
+        translated: Option<&str>,
+        username: &str,
+        timestamp: u64,
+    ) -> DanmakuEvent {
+        let mut value = json!({
+            "id": "sc",
+            "roomId": 1,
+            "type": "superChat",
+            "username": username,
+            "content": content,
+            "timestamp": timestamp,
+            "uid": 42,
+            "color": 16777215,
+            "guardLevel": 0,
+            "isAdmin": false,
+            "dmType": 0,
+            "giftName": "醒目留言",
+            "price": price,
+            "count": 1
+        });
+        if let Some(translated) = translated {
+            value["contentTrans"] = json!(translated);
+        }
+        event(value)
+    }
+
+    fn guard(name: &str, count: u32, username: &str, timestamp: u64) -> DanmakuEvent {
+        event(json!({
+            "id": "guard",
+            "roomId": 1,
+            "type": "guard",
+            "username": username,
+            "content": format!("开通了 {name} ×{count}"),
+            "timestamp": timestamp,
+            "uid": 42,
+            "color": 16777215,
+            "guardLevel": 3,
+            "isAdmin": false,
+            "dmType": 0,
+            "giftName": name,
+            "price": 198000,
+            "count": count
+        }))
+    }
+
+    #[test]
+    fn merges_text_and_emoticons_without_identity() {
+        let events = vec![
+            danmaku("哈哈", "alice", 100),
+            danmaku("哈哈", "bob", 105),
+            danmaku("2333", "alice", 101),
+            danmaku("👀", "alice", 102),
+            danmaku("👀", "bob", 103),
+            sticker("[笑]", "emoji_1", "笑", "alice", 104),
+            sticker("[笑]", "emoji_1", "笑", "bob", 106),
+            gift("小花花", 1000, 1, "alice", 107), // 非弹幕不参与
+        ];
+        let aggregate = aggregate_danmaku(&events);
+        assert_eq!(aggregate.raw_count, 7);
+        assert!(!aggregate.truncated);
+        assert_eq!(aggregate.groups.len(), 4);
+
+        assert_eq!(aggregate.groups[0]["type"], "danmaku");
+        assert_eq!(aggregate.groups[0]["content"], "哈哈");
+        assert_eq!(aggregate.groups[0]["count"], 2);
+        assert_eq!(aggregate.groups[0]["firstAtSecs"], 100);
+        assert_eq!(aggregate.groups[0]["lastAtSecs"], 105);
+
+        let emoji = aggregate
+            .groups
+            .iter()
+            .find(|group| group["content"] == "[表情:👀]")
+            .expect("emoji group");
+        assert_eq!(emoji["type"], "emoticon");
+        assert_eq!(emoji["count"], 2);
+
+        let emote = aggregate
+            .groups
+            .iter()
+            .find(|group| group["content"] == "[表情:笑]")
+            .expect("sticker group");
+        assert_eq!(emote["type"], "emoticon");
+        assert_eq!(emote["count"], 2);
+
+        let serialized = serde_json::to_string(&aggregate.groups).expect("json");
+        assert!(!serialized.contains("alice"));
+        assert!(!serialized.contains("bob"));
+        assert!(!serialized.contains("\"uid\""));
+        assert!(!serialized.contains("username"));
+    }
+
+    #[test]
+    fn caps_danmaku_groups_and_flags_truncation() {
+        let events: Vec<DanmakuEvent> = (0..(MAX_DANMAKU_GROUPS + 10))
+            .map(|index| danmaku(&format!("内容{index}"), "u", 100 + index as u64))
+            .collect();
+        let aggregate = aggregate_danmaku(&events);
+        assert_eq!(aggregate.raw_count, MAX_DANMAKU_GROUPS + 10);
+        assert_eq!(aggregate.groups.len(), MAX_DANMAKU_GROUPS);
+        assert!(aggregate.truncated);
+    }
+
+    #[test]
+    fn aggregates_gifts_super_chats_and_guards() {
+        let events = vec![
+            gift("小花花", 1000, 2, "alice", 10),
+            gift("小花花", 1000, 3, "bob", 11),
+            gift("辣条", 100, 4, "alice", 12),
+            super_chat("加油", 30, Some("go"), "alice", 13),
+            super_chat("再来", 50, None, "bob", 14),
+            guard("舰长", 1, "alice", 15),
+            guard("舰长", 2, "bob", 16),
+            danmaku("哈哈", "alice", 17), // 非礼物不参与
+        ];
+        let aggregate = aggregate_gifts(&events);
+        assert_eq!(aggregate.raw_count, 7);
+        assert_eq!(aggregate.entries.len(), 5);
+
+        let flower = aggregate
+            .entries
+            .iter()
+            .find(|entry| entry["name"] == "小花花")
+            .expect("flower");
+        assert_eq!(flower["type"], "gift");
+        assert_eq!(flower["count"], 5);
+        assert_eq!(flower["totalYuan"], 5.0);
+
+        let spicy = aggregate
+            .entries
+            .iter()
+            .find(|entry| entry["name"] == "辣条")
+            .expect("spicy");
+        assert_eq!(spicy["count"], 4);
+        assert_eq!(spicy["totalYuan"], 0.4);
+
+        let chat = aggregate
+            .entries
+            .iter()
+            .find(|entry| entry["content"] == "加油")
+            .expect("sc");
+        assert_eq!(chat["type"], "super_chat");
+        assert_eq!(chat["priceYuan"], 30);
+        assert_eq!(chat["translated"], "go");
+        assert_eq!(chat["timestampSecs"], 13);
+
+        let plain_chat = aggregate
+            .entries
+            .iter()
+            .find(|entry| entry["content"] == "再来")
+            .expect("sc 2");
+        assert!(plain_chat.get("translated").is_none());
+
+        let guard_entry = aggregate
+            .entries
+            .iter()
+            .find(|entry| entry["type"] == "guard")
+            .expect("guard");
+        assert_eq!(guard_entry["name"], "舰长");
+        assert_eq!(guard_entry["count"], 3);
+
+        let serialized = serde_json::to_string(&aggregate.entries).expect("json");
+        assert!(!serialized.contains("alice"));
+        assert!(!serialized.contains("bob"));
+        assert!(!serialized.contains("\"uid\""));
+    }
+
+    #[test]
+    fn total_event_count_sums_raw_events_and_included_transcripts() {
+        let danmaku_events = vec![
+            danmaku("哈哈", "a", 1),
+            danmaku("👀", "a", 2),
+            danmaku("2333", "b", 3),
+        ];
+        let gift_events = vec![gift("小花花", 1000, 2, "a", 4), guard("舰长", 1, "b", 5)];
+        let danmaku_aggregate = aggregate_danmaku(&danmaku_events);
+        let gift_aggregate = aggregate_gifts(&gift_events);
+        assert_eq!(total_event_count(&danmaku_aggregate, &gift_aggregate, 4), 9);
+        assert_eq!(total_event_count(&danmaku_aggregate, &gift_aggregate, 0), 5);
+    }
+
+    #[test]
+    fn truncate_chars_marks_long_text() {
+        assert_eq!(truncate_chars("  你好  ", 10), "你好");
+        let truncated = truncate_chars("一二三四五", 3);
+        assert_eq!(truncated, "一二三…");
+    }
+}

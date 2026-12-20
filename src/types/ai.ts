@@ -25,6 +25,43 @@ export interface AiMemoryEntry {
   chars: number;
 }
 
+/** 实时解读结果（Rust 侧 `ai/insights.rs`） */
+export interface AiInsight {
+  id: string;
+  roomId: number;
+  createdAt: number; // unix secs
+  kind: string;      // "summary" | "note" | "alert"
+  text: string;
+  source: "internal" | "mcp" | string;
+  model?: string;
+}
+
+/** AI 提示词（全局 / 房间级） */
+export interface AiPromptEntry {
+  scope: "global" | "room";
+  roomId: number;
+  content: string;
+  updatedAt: number;
+  chars: number;
+}
+
+/** 内置 AI 解读配置 */
+export interface InternalAiConfig {
+  enabled: boolean;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  inputMode: "danmaku" | "danmaku+transcript";
+  intervalSeconds: number;
+}
+
+/** 内置 AI 运行状态 */
+export interface InternalAiStatus {
+  lastRunAt?: number | null;
+  lastError?: string | null;
+  lastRoomId?: number | null;
+}
+
 /** 确认弹窗收到的事件载荷 */
 export interface AiConfirmRequest {
   id: string;

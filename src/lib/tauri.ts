@@ -1,6 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Locale } from "@/i18n/languages";
-import type { AiMemoryEntry, AiPermissionMode, McpStatus } from "@/types/ai";
+import type {
+  AiInsight,
+  AiMemoryEntry,
+  AiPermissionMode,
+  AiPromptEntry,
+  InternalAiConfig,
+  InternalAiStatus,
+  McpStatus,
+} from "@/types/ai";
 import type {
   AudioStreamInfo,
   CommentPage,
@@ -328,6 +336,16 @@ export const tauriCommands = {
       invoke<AiMemoryEntry>("ai_memory_set", { scope, roomId: roomId ?? null, content }),
     memoryDelete: (scope: "global" | "room", roomId?: number) =>
       invoke<boolean>("ai_memory_delete", { scope, roomId: roomId ?? null }),
+    insightsList: (roomId: number) => invoke<AiInsight[]>("ai_insights_list", { roomId }),
+    insightsClear: (roomId: number) => invoke<void>("ai_insights_clear", { roomId }),
+    promptGet: (scope: "global" | "room", roomId?: number) =>
+      invoke<AiPromptEntry | null>("ai_prompt_get", { scope, roomId: roomId ?? null }),
+    promptSet: (scope: "global" | "room", roomId: number | undefined, content: string) =>
+      invoke<AiPromptEntry>("ai_prompt_set", { scope, roomId: roomId ?? null, content }),
+    internalConfigGet: () => invoke<InternalAiConfig>("ai_internal_config_get"),
+    internalConfigSet: (config: InternalAiConfig) =>
+      invoke<InternalAiConfig>("ai_internal_config_set", { config }),
+    internalStatus: () => invoke<InternalAiStatus>("ai_internal_status"),
   },
   brand: {
     setAccent: (accent: string) => invoke<void>("set_brand_accent", { accent }),

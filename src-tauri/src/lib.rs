@@ -116,6 +116,10 @@ pub struct AppState {
     pub live_watch: ai::watch::WatchManager,
     /// 当前房间的 STT 定稿片段广播（长会话据此写入字幕事件）
     pub transcript_bus: tokio::sync::broadcast::Sender<stt::SttTranscript>,
+    /// AI 实时解读结果（按直播间，内存环形缓冲；弹幕窗 AI Tab 从这里读取）
+    pub ai_insights: std::sync::Mutex<ai::insights::AiInsightStore>,
+    /// 内置 AI 解读运行状态（最近运行/错误/窗口游标）
+    pub ai_internal_status: std::sync::Mutex<ai::internal::InternalAiStatus>,
     /// 当前主题强调色（托盘/窗口图标着色用；新窗口创建时继承）
     pub brand_accent: std::sync::Mutex<Option<(u8, u8, u8)>>,
 }
@@ -222,6 +226,8 @@ pub fn run() {
                 let (sender, _receiver) = tokio::sync::broadcast::channel(256);
                 sender
             },
+            ai_insights: std::sync::Mutex::new(ai::insights::AiInsightStore::new()),
+            ai_internal_status: std::sync::Mutex::new(ai::internal::InternalAiStatus::default()),
             brand_accent: std::sync::Mutex::new(None),
         }
         })
@@ -372,6 +378,9 @@ pub fn run() {
 
             // AI 专用日志：启动时轮转过大文件并记录当前工具清单
             ai::audit::log_startup(app.handle());
+
+            // 内置 AI 解读：后台轮询配置与当前直播间数据，定时把聚合后的弹幕/字幕交给模型并写入 AI Tab
+            ai::internal::spawn_runner(app.handle().clone());
 
             // MCP server：默认随应用启动，供外部 AI 客户端连入。
             // 绑定失败只降级（AIPage 显示错误），不影响应用其余功能
@@ -598,6 +607,13 @@ pub fn run() {
             ai::commands::ai_mcp_stop,
             ai::commands::ai_mcp_token,
             ai::commands::ai_mcp_regenerate_token,
+            ai::commands::ai_insights_list,
+            ai::commands::ai_insights_clear,
+            ai::commands::ai_prompt_get,
+            ai::commands::ai_prompt_set,
+            ai::commands::ai_internal_config_get,
+            ai::commands::ai_internal_config_set,
+            ai::commands::ai_internal_status,
             tray::quit_app_cmd,
             tray::main_window_events_ready
         ])

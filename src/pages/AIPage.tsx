@@ -1,10 +1,12 @@
 import { useTranslation as useDesktopTranslation } from "@/i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Bot,
   Brain,
   Check,
   Clock,
   Copy,
+  FileText,
   RefreshCw,
   RotateCcw,
   Settings2,
@@ -22,7 +24,12 @@ import {
 } from "@/components/ui/select";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { tauriCommands } from "@/lib/tauri";
-import type { AiPermissionMode, McpStatus } from "@/types/ai";
+import type {
+  AiPermissionMode,
+  InternalAiConfig,
+  InternalAiStatus,
+  McpStatus,
+} from "@/types/ai";
 import { formatDate } from "@/i18n/format";
 import type { Room } from "@/types/bilibili";
 
@@ -116,6 +123,15 @@ export function AIPage() {
   const [memoryMeta, setMemoryMeta] = useState<{ chars: number; updatedAt: number } | null>(null);
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [memorySaved, setMemorySaved] = useState(false);
+  const [internalDraft, setInternalDraft] = useState<InternalAiConfig | null>(null);
+  const [internalStatus, setInternalStatus] = useState<InternalAiStatus | null>(null);
+  const [internalBusy, setInternalBusy] = useState(false);
+  const [internalSaved, setInternalSaved] = useState(false);
+  const [promptScope, setPromptScope] = useState("global");
+  const [promptContent, setPromptContent] = useState("");
+  const [promptMeta, setPromptMeta] = useState<{ chars: number; updatedAt: number } | null>(null);
+  const [promptBusy, setPromptBusy] = useState(false);
+  const [promptSaved, setPromptSaved] = useState(false);
   const [mcpDialogOpen, setMcpDialogOpen] = useState(false);
   const [permissionDialogOpen, setPermissionDialogOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,14 +141,19 @@ export function AIPage() {
   const refresh = useCallback(async () => {
     setError(null);
     try {
-      const [mcpStatus, permissionMode, watchMaxMinutes] = await Promise.all([
-        tauriCommands.ai.mcpStatus(),
-        tauriCommands.ai.getPermissionMode(),
-        tauriCommands.ai.getWatchMaxMinutes(),
-      ]);
+      const [mcpStatus, permissionMode, watchMaxMinutes, internalConfig, internalState] =
+        await Promise.all([
+          tauriCommands.ai.mcpStatus(),
+          tauriCommands.ai.getPermissionMode(),
+          tauriCommands.ai.getWatchMaxMinutes(),
+          tauriCommands.ai.internalConfigGet().catch(() => null),
+          tauriCommands.ai.internalStatus().catch(() => null),
+        ]);
       setStatus(mcpStatus);
       setMode(permissionMode);
       setWatchMinutes(watchMaxMinutes);
+      if (internalConfig) setInternalDraft(internalConfig);
+      if (internalState) setInternalStatus(internalState);
     } catch (reason) {
       setError(String(reason));
     }
@@ -145,6 +166,33 @@ export function AIPage() {
   useEffect(() => {
     void tauriCommands.state.getRooms().then(setMemoryRooms).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void tauriCommands.ai.internalStatus().then(setInternalStatus).catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const updateInternal = (patch: Partial<InternalAiConfig>) => {
+    setInternalDraft((draft) => (draft ? { ...draft, ...patch } : draft));
+  };
+
+  const saveInternal = async () => {
+    if (!internalDraft) return;
+    setInternalBusy(true);
+    setError(null);
+    try {
+      const saved = await tauriCommands.ai.internalConfigSet(internalDraft);
+      setInternalDraft(saved);
+      setInternalSaved(true);
+      setTimeout(() => setInternalSaved(false), 1500);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setInternalBusy(false);
+    }
+  };
 
   const loadMemory = useCallback(async (scopeValue: string) => {
     const global = scopeValue === "global";
@@ -163,6 +211,64 @@ export function AIPage() {
   useEffect(() => {
     void loadMemory(memoryScope);
   }, [memoryScope, loadMemory]);
+
+  const loadPrompt = useCallback(async (scopeValue: string) => {
+    const global = scopeValue === "global";
+    try {
+      const entry = await tauriCommands.ai.promptGet(
+        global ? "global" : "room",
+        global ? undefined : Number(scopeValue),
+      );
+      setPromptContent(entry?.content ?? "");
+      setPromptMeta(entry ? { chars: entry.chars, updatedAt: entry.updatedAt } : null);
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPrompt(promptScope);
+  }, [promptScope, loadPrompt]);
+
+  const savePrompt = async (content: string) => {
+    setPromptBusy(true);
+    setError(null);
+    try {
+      const global = promptScope === "global";
+      const entry = await tauriCommands.ai.promptSet(
+        global ? "global" : "room",
+        global ? undefined : Number(promptScope),
+        content,
+      );
+      setPromptContent(entry?.content ?? "");
+      setPromptMeta(entry ? { chars: entry.chars, updatedAt: entry.updatedAt } : null);
+      setPromptSaved(true);
+      setTimeout(() => setPromptSaved(false), 1500);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setPromptBusy(false);
+    }
+  };
+
+  const clearPrompt = async () => {
+    setPromptBusy(true);
+    setError(null);
+    try {
+      const global = promptScope === "global";
+      const entry = await tauriCommands.ai.promptSet(
+        global ? "global" : "room",
+        global ? undefined : Number(promptScope),
+        "",
+      );
+      setPromptContent(entry?.content ?? "");
+      setPromptMeta(entry ? { chars: entry.chars, updatedAt: entry.updatedAt } : null);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setPromptBusy(false);
+    }
+  };
 
   const saveMemory = async () => {
     if (!memoryContent.trim()) {
@@ -210,6 +316,18 @@ export function AIPage() {
   useTauriEvent<AiPermissionMode>("ai-permission-changed", (next) => {
     setMode(next);
   });
+
+  useTauriEvent<{ scope: string; roomId?: number; updatedAt?: number }>(
+    "ai-prompt-changed",
+    (payload) => {
+      if (
+        (payload.scope === "global" && promptScope === "global") ||
+        (payload.scope === "room" && promptScope === String(payload.roomId ?? ""))
+      ) {
+        void loadPrompt(promptScope);
+      }
+    },
+  );
 
   const copy = async (text: string, key: string) => {
     try {
@@ -376,6 +494,142 @@ export function AIPage() {
           </div>
         </section>
 
+        {/* ── 内置解读 ───────────────────────────────────── */}
+        <section className="border-t border-subtle py-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <h3 className="flex items-center gap-2 text-[13px] font-medium text-ink">
+                <Bot className="h-4 w-4" />{translate("mcp.internalAi")}
+              </h3>
+              <p className="mt-1 text-xs text-ink-muted">
+                {translate("mcp.internalAiHint")}
+              </p>
+            </div>
+            {internalDraft && (
+              <button
+                type="button"
+                disabled={internalBusy}
+                aria-pressed={internalDraft.enabled}
+                onClick={() => updateInternal({ enabled: !internalDraft.enabled })}
+                className={
+                  internalDraft.enabled
+                    ? "shrink-0 rounded-md border border-brand/30 bg-brand/10 px-3 py-1.5 text-[12px] font-medium text-brand"
+                    : "shrink-0 rounded-md border border-subtle px-3 py-1.5 text-[12px] text-ink-muted hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                }
+              >
+                {translate(internalDraft.enabled ? "mcp.enabled" : "mcp.disabled")}
+              </button>
+            )}
+          </div>
+          {internalDraft && (
+            <>
+              <div className="mt-3 space-y-3">
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-medium text-ink">{translate("mcp.baseUrl")}</span>
+                  <input
+                    type="text"
+                    value={internalDraft.baseUrl}
+                    onChange={(event) => updateInternal({ baseUrl: event.target.value })}
+                    placeholder={translate("mcp.baseUrlPlaceholder")}
+                    className="w-full rounded-md border border-subtle bg-transparent px-3 py-2 text-[12px] text-ink outline-none focus:border-brand/50"
+                  />
+                </label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium text-ink">{translate("mcp.apiKey")}</span>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={internalDraft.apiKey}
+                      onChange={(event) => updateInternal({ apiKey: event.target.value })}
+                      placeholder={translate("mcp.apiKeyPlaceholder")}
+                      className="w-full rounded-md border border-subtle bg-transparent px-3 py-2 text-[12px] text-ink outline-none focus:border-brand/50"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium text-ink">{translate("mcp.model")}</span>
+                    <input
+                      type="text"
+                      value={internalDraft.model}
+                      onChange={(event) => updateInternal({ model: event.target.value })}
+                      placeholder={translate("mcp.modelPlaceholder")}
+                      className="w-full rounded-md border border-subtle bg-transparent px-3 py-2 text-[12px] text-ink outline-none focus:border-brand/50"
+                    />
+                  </label>
+                </div>
+                <div>
+                  <span className="block text-xs font-medium text-ink">{translate("mcp.inputContent")}</span>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {(["danmaku", "danmaku+transcript"] as const).map((value) => {
+                      const active = internalDraft.inputMode === value;
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          disabled={internalBusy}
+                          aria-pressed={active}
+                          onClick={() => updateInternal({ inputMode: value })}
+                          className={
+                            active
+                              ? "rounded-md border border-brand/30 bg-brand/10 px-3 py-1.5 text-[12px] font-medium text-brand"
+                              : "rounded-md border border-subtle px-3 py-1.5 text-[12px] text-ink-muted hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                          }
+                        >
+                          {translate(value === "danmaku" ? "mcp.inputDanmaku" : "mcp.inputDanmakuTranscript")}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <label className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-ink">{translate("mcp.intervalSeconds")}</span>
+                    <input
+                      type="number"
+                      min={10}
+                      max={600}
+                      step={5}
+                      value={internalDraft.intervalSeconds}
+                      onChange={(event) => {
+                        const next = Number(event.target.value);
+                        updateInternal({ intervalSeconds: Number.isFinite(next) ? next : 0 });
+                      }}
+                      className="w-24 rounded-md border border-subtle bg-transparent px-3 py-1.5 text-[12px] text-ink outline-none focus:border-brand/50"
+                    />
+                    <span className="text-[12px] text-ink-muted">{translate("mcp.secondsUnit")}</span>
+                  </label>
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-muted">
+                  <span>
+                    {translate("mcp.lastRunAt") + " "}
+                    {internalStatus?.lastRunAt
+                      ? formatDate(new Date(internalStatus.lastRunAt * 1000), {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })
+                      : translate("mcp.neverRun")}
+                  </span>
+                  {internalStatus?.lastError && (
+                    <span className="text-rose-600 dark:text-rose-400">
+                      {translate("mcp.lastError") + " "}{internalStatus.lastError}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={internalBusy}
+                  onClick={() => void saveInternal()}
+                  className="workspace-button"
+                >
+                  {internalSaved ? translate("mcp.saved") : translate("mcp.save")}
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+
         {/* ── 长会话 ─────────────────────────────────────── */}
         <section className="border-t border-subtle py-5">
           <h3 className="flex items-center gap-2 text-[13px] font-medium text-ink">
@@ -463,6 +717,67 @@ export function AIPage() {
                 className="workspace-button"
               >
                 {memorySaved ? translate("mcp.saved") : translate("mcp.save")}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* ── 提示词 ─────────────────────────────────────── */}
+        <section className="border-t border-subtle py-5">
+          <h3 className="flex items-center gap-2 text-[13px] font-medium text-ink">
+            <FileText className="h-4 w-4" />{translate("mcp.prompts")}
+          </h3>
+          <p className="mt-1 text-xs text-ink-muted">
+            {translate("mcp.promptsHint")}
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="settings-select-wrap" style={{ width: 240 }}>
+              <Select value={promptScope} onValueChange={setPromptScope}>
+                <SelectTrigger aria-label={translate("mcp.scope")} className="settings-select-trigger" />
+                <SelectContent>
+                  <SelectItem value="global">{translate("mcp.globalPrompt")}</SelectItem>
+                  {memoryRooms.map((room) => (
+                    <SelectItem key={room.roomId} value={String(room.roomId)}>
+                      {room.roomId} · {room.uname}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {promptMeta && (
+              <span className="text-[11px] text-ink-muted">
+                {translate("mcp.updatedAt") + " "}{formatDate(new Date(promptMeta.updatedAt * 1000), { dateStyle: "short", timeStyle: "short" })}
+              </span>
+            )}
+          </div>
+          <textarea
+            rows={8}
+            value={promptContent}
+            onChange={(event) => setPromptContent(event.target.value)}
+            placeholder={translate("mcp.promptPlaceholder")}
+            className="mt-2 w-full resize-y rounded-md border border-subtle bg-transparent px-3 py-2 text-[12px] leading-relaxed text-ink outline-none focus:border-brand/50"
+          />
+          <div className="mt-2 flex items-center justify-between gap-3">
+            <span className="numeric text-[11px] text-ink-muted">
+              {promptContent.length}{" " + translate("mcp.characterLimit")}
+              {!promptContent.trim() && (" · " + translate("mcp.promptEmptyHint"))}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={promptBusy}
+                onClick={() => void clearPrompt()}
+                className="rounded-md border border-subtle px-3 py-1.5 text-[12px] text-ink-muted hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-500/10"
+              >
+                {translate("mcp.clear")}
+              </button>
+              <button
+                type="button"
+                disabled={promptBusy}
+                onClick={() => void savePrompt(promptContent)}
+                className="workspace-button"
+              >
+                {promptSaved ? translate("mcp.saved") : translate("mcp.save")}
               </button>
             </div>
           </div>

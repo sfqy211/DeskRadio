@@ -907,6 +907,7 @@ export function DanmakuPage() {
       <div className="relative flex min-h-0 flex-1 flex-col">
       {/* 上方区域：宽度足够时弹幕/礼物左右并排；小窗单列 + 顶部按钮切换 */}
       <LiveRoomContent
+        roomId={roomId ?? 0}
         fontSize={fontSize}
         cachedEmotUrls={cachedEmotUrls}
         onMention={handleMention}

@@ -30,6 +30,7 @@ function handleBlankAreaMouseDown(event: React.MouseEvent<HTMLDivElement>, locke
 }
 
 export interface LiveRoomContentProps {
+  roomId: number;
   fontSize: number;
   cachedEmotUrls: Set<string>;
   onMention: (username: string) => void;
@@ -43,10 +44,11 @@ export interface LiveRoomContentProps {
  * 直播弹幕内容区：
  * - 宽度足够时弹幕（左）与礼物（右）两列并排，中缝一条不可拖拽的分隔线；
  * - 小窗时只显示一列，顶部用按钮在弹幕 / 礼物 / AI 之间切换（默认弹幕）；
- * - AI 页目前为预留占位，未接入任何数据。
+ * - AI 页展示当前房间的实时解读结果。
  * 各栏自身是独立的 store 订阅组件，普通弹幕/礼物/活动消息互不触发重渲染。
  */
 export const LiveRoomContent = memo(function LiveRoomContent({
+  roomId,
   fontSize,
   cachedEmotUrls,
   onMention,
@@ -115,7 +117,7 @@ export const LiveRoomContent = memo(function LiveRoomContent({
         )}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {isAiView ? (
-            <AiInsightsPanel onBlankMouseDown={onBlankMouseDown} />
+            <AiInsightsPanel roomId={roomId} onBlankMouseDown={onBlankMouseDown} />
           ) : isWide ? (
             <>
               <DanmakuColumn
