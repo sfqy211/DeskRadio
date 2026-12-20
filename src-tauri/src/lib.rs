@@ -556,7 +556,6 @@ pub fn run() {
             commands::danmaku::stop_auto_send,
             commands::danmaku::start_auto_like,
             commands::danmaku::stop_auto_like,
-            commands::gift::gift_send_enabled,
             commands::gift::get_room_gifts,
             commands::gift::get_gift_bag,
             commands::gift::get_gift_wallet,

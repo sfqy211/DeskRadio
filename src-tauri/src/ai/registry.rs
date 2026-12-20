@@ -136,7 +136,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "app_get_status",
             title: "应用总览",
-            description: "一次性拿到应用整体状态：版本、登录态、当前房间、WebSocket 连接、礼物功能是否可用、AI 权限模式、MCP 服务状态、是否处于虚拟直播间。\
+            description: "一次性拿到应用整体状态：版本、登录态、当前房间、WebSocket 连接、AI 权限模式、MCP 服务状态、是否处于虚拟直播间。\
 任何任务开始的第一个调用，用来判断当前环境能做什么。",
             risk: Risk::Read,
             input_schema: schema(json!({
@@ -573,7 +573,7 @@ watch_start 已自动附带房间摘要，需要完整内容时再用它。",
         ToolSpec {
             name: "account_get_wallet",
             title: "瓜子余额",
-            description: "查询金瓜子/银瓜子余额。送礼前用它可以核对预算。礼物功能未编译时返回 FEATURE_DISABLED。",
+            description: "查询金瓜子/银瓜子余额。送礼前用它可以核对预算。",
             risk: Risk::Read,
             input_schema: schema(json!({
                 "type": "object",
@@ -1181,7 +1181,7 @@ pub const DOMAINS: &[DomainSpec] = &[
     DomainSpec {
         name: "app",
         title: "应用与窗口",
-        description: "应用状态与窗口控制。action: status（登录态/当前房间/权限/MCP/礼物可用性）、refresh_rooms、reveal_window、permission（读取 AI 权限模式）。参数放 params。",
+        description: "应用状态与窗口控制。action: status（登录态/当前房间/权限/MCP）、refresh_rooms、reveal_window、permission（读取 AI 权限模式）。参数放 params。",
         actions: &[
             ("status", "app_get_status"),
             ("refresh_rooms", "app_refresh_rooms"),

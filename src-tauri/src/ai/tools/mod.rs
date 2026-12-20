@@ -118,12 +118,5 @@ pub fn classify_business_error(error: String) -> ToolError {
     if lowered.contains("未登录") || lowered.contains("not logged") || lowered.contains("未登录") {
         return ToolError::not_logged_in();
     }
-    if lowered.contains("礼物打赏功能未随此构建启用") {
-        return ToolError::new(
-            "FEATURE_DISABLED",
-            "本构建未启用礼物打赏功能（官方发布默认关闭，涉及真实扣费）",
-        )
-        .with_hint("这是编译期开关，无法在运行时打开；不要重试送礼");
-    }
     ToolError::failed(error)
 }

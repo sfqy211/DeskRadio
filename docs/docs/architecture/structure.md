@@ -106,7 +106,7 @@ src-tauri/
 │   └── main.rs             # 可执行入口
 ├── capabilities/default.json # 权限（windows: main, danmaku, video-danmaku）
 ├── icons/                  # 应用图标
-├── Cargo.toml              # Rust 依赖与 gift-send feature
+├── Cargo.toml              # Rust 依赖
 └── tauri.conf.json         # Tauri 配置
 ```
 

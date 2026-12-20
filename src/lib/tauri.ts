@@ -185,8 +185,6 @@ export const tauriCommands = {
     stopAutoLike: () => invoke<void>("stop_auto_like")
   },
   gift: {
-    /** 礼物打赏是否随此构建启用（gift-send cargo feature，官方发布默认关闭） */
-    isEnabled: () => invoke<boolean>("gift_send_enabled"),
     getRoomGifts: (roomId: number) => invoke<GiftConfig[]>("get_room_gifts", { roomId }),
     getGiftBag: (roomId: number) => invoke<GiftBagItem[]>("get_gift_bag", { roomId }),
     getGiftWallet: (roomId: number) => invoke<WalletInfo>("get_gift_wallet", { roomId }),

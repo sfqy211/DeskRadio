@@ -1,7 +1,6 @@
 //! 应用级只读工具：状态汇总。
 
 use crate::ai::spec::ToolError;
-use crate::ai::tools::settings;
 use crate::AppState;
 
 pub async fn get_status(
@@ -44,12 +43,6 @@ pub async fn get_status(
     let mode = crate::ai::policy::load_mode(state);
     let mcp = crate::mcp::server::status(app);
 
-    let settings_snapshot = settings::load(state).await?;
-    let gift_send_enabled = settings_snapshot
-        .get("giftSendEnabled")
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false);
-
     Ok(serde_json::json!({
         "appVersion": env!("CARGO_PKG_VERSION"),
         "loggedIn": credential.is_some(),
@@ -64,7 +57,6 @@ pub async fn get_status(
             "wsConnected": live.1,
             "title": live.2,
         },
-        "giftSendEnabled": gift_send_enabled,
         "permissionMode": mode.as_str(),
         "permissionModeLabel": mode.label(),
         "mcp": {

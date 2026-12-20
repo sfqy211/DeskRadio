@@ -1,24 +1,11 @@
 //! 礼物工具：只读列表 + 真实扣费发送。
 //!
-//! 送礼是 `Costly` 风险，在自主模式下会走确认通道；官方构建未编译 `gift-send`
-//! 时全部返回 `FEATURE_DISABLED`。
+//! 送礼是 `Costly` 风险，在自主模式下会走确认通道。
 
 use super::{api_with_main, api_with_sending, args};
 use crate::ai::spec::ToolError;
 use crate::ai::tools::classify_business_error;
 use crate::AppState;
-
-fn ensure_enabled() -> Result<(), ToolError> {
-    if cfg!(feature = "gift-send") {
-        Ok(())
-    } else {
-        Err(ToolError::new(
-            "FEATURE_DISABLED",
-            "本构建未启用礼物打赏功能（官方发布默认关闭，涉及真实扣费）",
-        )
-        .with_hint("这是编译期开关，运行时无法打开；向用户说明后放弃送礼"))
-    }
-}
 
 fn resolve_room(raw: &serde_json::Value, state: &AppState) -> Result<u64, ToolError> {
     args::opt_u64(raw, "roomId")
@@ -32,7 +19,6 @@ pub async fn list(
     state: &AppState,
     raw: &serde_json::Value,
 ) -> Result<serde_json::Value, ToolError> {
-    ensure_enabled()?;
     let room_id = resolve_room(raw, state)?;
 
     if room_id == crate::bili::mock::MOCK_ROOM_ID && crate::bili::mock::is_enabled() {
@@ -57,7 +43,6 @@ pub async fn bag(
     state: &AppState,
     raw: &serde_json::Value,
 ) -> Result<serde_json::Value, ToolError> {
-    ensure_enabled()?;
     let room_id = resolve_room(raw, state)?;
 
     if room_id == crate::bili::mock::MOCK_ROOM_ID && crate::bili::mock::is_enabled() {
@@ -82,7 +67,6 @@ pub async fn send(
     state: &AppState,
     raw: &serde_json::Value,
 ) -> Result<serde_json::Value, ToolError> {
-    ensure_enabled()?;
     let room_id = resolve_room(raw, state)?;
     let gift_id = args::u64_required(raw, "giftId")?;
     let gift_num = args::capped(raw, "giftNum", 1, 1, 999) as u32;

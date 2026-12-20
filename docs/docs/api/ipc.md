@@ -78,11 +78,10 @@ const settings = await tauriCommands.settings.get()
 
 ## 礼物命令 (`gift`)
 
-全部受 cargo feature `gift-send` 门控；未启用时一律返回错误。
+所有构建均包含礼物打赏能力。
 
 | 命令 | 参数 | 返回 | 说明 |
 | --- | --- | --- | --- |
-| `gift_send_enabled` | — | `boolean` | 当前构建是否启用礼物打赏 |
 | `get_room_gifts` | `roomId` | `GiftConfig[]` | 房间礼物面板列表 |
 | `get_gift_bag` | `roomId` | `GiftBagItem[]` | 我的礼物背包 |
 | `get_gift_wallet` | `roomId` | `WalletInfo` | 金瓜子 / 银瓜子余额 |

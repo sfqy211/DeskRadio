@@ -9,10 +9,6 @@ edition = "2021"
 name = "bilidanmu_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-# 礼物打赏（真实扣费）编译期开关：官方发布默认关闭，自行编译开启方式见 README「礼物打赏」一节
-[features]
-gift-send = []
-
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }
 

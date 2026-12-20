@@ -36,7 +36,6 @@
 | `NOT_IN_ROOM` | 未进入直播间 | 先 `room{action:"join"}` 或 `room{action:"list"}` |
 | `INVALID_ARGS` | 参数不合法 | 按 `inputSchema` 修正 |
 | `UNKNOWN_TOOL` | 工具名不存在 | 调 `tools/list` |
-| `FEATURE_DISABLED` | 编译期能力缺失（如送礼） | 说明后放弃，不要重试 |
 | `DUPLICATE_MESSAGE` | 20 秒内相同弹幕 | 换文案或等待 |
 | `USER_DENIED` | 用户拒绝了确认 | 不要原样重试 |
 | `NEEDS_CONFIRMATION` | 确认超时，附 `confirmationId` | 可带同一 id 重试 |

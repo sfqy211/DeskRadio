@@ -8,16 +8,15 @@
   Pin both versions together when upgrading: `danmaku-kit` in `src-tauri/Cargo.toml` and `@danmaku-kit/ui` in `package.json`. Keeping them in lockstep guarantees the Rust event contract and the React types agree.
 - Full desktop dev: `npm run dev`.
 - Mock live room dev: `npm run dev:mock` (see Testing).
-- Gift-enabled dev: `npm run dev:gift`.
 - Frontend-only dev: `npm run dev:renderer`.
 - Frontend verification: `npm run typecheck`.
 - Rust verification: `cargo check` from `src-tauri/`.
-- Build release: `npm run build` (gift build: `npm run build:gift`).
+- Build release: `npm run build`.
 - Release page and docs: the old `website/` page was removed. The release page and documentation live in `LiveLoom-Docs` (`https://sfqy211.github.io/LiveLoom-Docs/deskradio/`); the sibling `LiveLoom-Web` repo is the new LiveLoom Web（万象台）project placeholder. For public documentation changes, run `npm --prefix ../LiveLoom-Docs run build` (Docusaurus).
 - After changing `src-tauri/icons/`: `touch src-tauri/build.rs` before rebuilding (cargo fingerprints don't watch icon files, so the embedded icon stays stale), then `ie4uinit.exe -show` to flush the Windows taskbar icon cache.
 - Version bump: `.\scripts\bump-version.ps1 <version>`; the script updates `package.json`, `src-tauri/Cargo.toml`, `tauri.conf.json` and the legacy `docs/` landing copy. The deployed docs/release page is `LiveLoom-Docs` and links to GitHub Releases.
 - No lite build variant — STT is always compiled in, toggled at runtime via settings. `src/pages/AIPage.tsx` manages MCP (service status/token, 三档权限), the optional built-in OpenAI-compatible interpreter (`ai/internal.rs`, config in `app_metadata` key `aiInternalConfig`, interval 10–600s; `includeFrame` default false attaches the current live frame for vision models) and global/per-room prompt-memory (`ai_memory` table, max 8000 chars; memory and AI prompt are one shared content). No bundled model or provider preset: built-in interpretation only calls the user's configured `/chat/completions` endpoint; external MCP clients remain a first-class path.
-- 礼物打赏（发送礼物）由 cargo feature `gift-send` 门控，官方构建默认关闭：命令层 `ensure_enabled()` 硬校验 + 前端按 `gift_send_enabled` 隐藏入口；开发调试用 `npm run dev:gift`。
+- 礼物打赏（发送礼物）随所有构建编入（无 cargo feature / 编译期开关）：官方构建与 GitHub 自动发布均包含礼物面板、背包、余额与送礼；前端始终渲染入口，礼物列表/背包/余额/发送命令与 AI 工具始终可用（送礼仍走确认与权限约束，mock 虚拟直播间假发送不触网）。
 - There is no configured JS test/lint task in `package.json`; do not claim tests/lint passed unless you actually ran the available checks above.
 
 ## Required verification after code changes

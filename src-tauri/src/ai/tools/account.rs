@@ -100,7 +100,7 @@ pub async fn get_current(
     }))
 }
 
-/// 瓜子余额（金/银）。礼物功能未编译时返回明确的能力缺失。
+/// 瓜子余额（金/银）。
 pub async fn get_wallet(
     _app: &tauri::AppHandle,
     state: &AppState,
@@ -109,14 +109,6 @@ pub async fn get_wallet(
     let room_id = args::opt_u64(raw, "roomId")
         .or_else(|| super::current_room_id(state))
         .ok_or_else(ToolError::not_in_room)?;
-
-    if !cfg!(feature = "gift-send") {
-        return Err(ToolError::new(
-            "FEATURE_DISABLED",
-            "本构建未启用礼物打赏功能（官方发布默认关闭，涉及真实扣费）",
-        )
-        .with_hint("这是编译期开关，运行时无法打开；不要重试送礼相关工具"));
-    }
 
     let api = api_with_main(state).await;
     let wallet = api

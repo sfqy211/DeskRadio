@@ -13,7 +13,7 @@ BiliDanmu 对接了 B 站的多个公开与私有接口，本章按用途列出�
 | 账号 API | 账号信息、登录状态、关注列表 |
 | 搜索 API | 主播搜索、视频搜索 |
 | 视频 API | 视频信息、音轨、字幕、评论、收藏夹、稍后再看 |
-| 礼物 API | 礼物面板、背包、余额、发送（gift-send 构建） |
+| 礼物 API | 礼物面板、背包、余额、发送 |
 
 ## 房间与直播流
 
@@ -93,7 +93,7 @@ BiliDanmu 对接了 B 站的多个公开与私有接口，本章按用途列出�
 | 我创建的收藏夹 | `GET https://api.bilibili.com/x/v3/fav/folder/created/list-all` |
 | 收藏夹内容 | `GET https://api.bilibili.com/x/v3/fav/resource/list` |
 
-## 礼物（gift-send 构建）
+## 礼物
 
 | 用途 | 端点 | 说明 |
 | --- | --- | --- |

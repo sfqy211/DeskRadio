@@ -397,7 +397,7 @@ export interface Settings {
     scInDanmaku: boolean;
     /** 关闭后 SC/礼物/舰长与普通弹幕一致：无价格胶囊与着色，只保留纯文字 */
     plainPriceMessages: boolean;
-    /** 礼物面板是否展示礼物图标（关闭后只显示名称与价格；仅 gift-send 构建有意义） */
+    /** 礼物面板是否展示礼物图标（关闭后只显示名称与价格） */
     showGiftIcons: boolean;
     /** 金额档位配色（SC 六档 / 礼物 / 舰长三档）；缺项回退内置默认色 */
     priceColors: PriceColors;

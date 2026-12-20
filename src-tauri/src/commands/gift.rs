@@ -2,10 +2,6 @@
 //!
 //! mock 虚拟直播间（房间号 0）下全部命令直接返回 fixture，绝不触网：
 //! 发送礼物涉及真实扣费，这是安全底线。
-//!
-//! 整组功能由 `gift-send` cargo feature 门控（官方发布默认关闭）：feature
-//! 关闭时命令一律返回错误、前端也不渲染入口；防止绕过前端直接 invoke
-//! 的后置校验也在这里。
 
 use crate::bili::mock;
 use crate::commands::{build_api_client, get_sending_credential};
@@ -13,24 +9,6 @@ use crate::models::gift::{GiftBagItem, GiftConfig, WalletInfo};
 use crate::models::response::BiliResponse;
 use crate::AppState;
 use tauri::State;
-
-/// 礼物打赏是否随此构建启用（官方发布默认关闭）
-#[tauri::command]
-pub fn gift_send_enabled() -> bool {
-    cfg!(feature = "gift-send")
-}
-
-fn ensure_enabled() -> Result<(), String> {
-    if cfg!(feature = "gift-send") {
-        Ok(())
-    } else {
-        Err(
-            "礼物打赏功能未随此构建启用：涉及真实扣费，官方发布默认关闭；\
-             如需使用请自行编译（见 README「礼物打赏」一节）"
-                .to_string(),
-        )
-    }
-}
 
 fn mock_active(room_id: u64) -> bool {
     room_id == mock::MOCK_ROOM_ID && mock::is_enabled()
@@ -96,7 +74,6 @@ pub async fn get_room_gifts(
     room_id: u64,
     state: State<'_, AppState>,
 ) -> Result<Vec<GiftConfig>, String> {
-    ensure_enabled()?;
     if mock_active(room_id) {
         return Ok(mock_gifts());
     }
@@ -111,7 +88,6 @@ pub async fn get_gift_bag(
     room_id: u64,
     state: State<'_, AppState>,
 ) -> Result<Vec<GiftBagItem>, String> {
-    ensure_enabled()?;
     if mock_active(room_id) {
         return Ok(mock_bag());
     }
@@ -126,7 +102,6 @@ pub async fn get_gift_wallet(
     room_id: u64,
     state: State<'_, AppState>,
 ) -> Result<WalletInfo, String> {
-    ensure_enabled()?;
     if mock_active(room_id) {
         return Ok(WalletInfo {
             gold: 9_999_000,
@@ -152,7 +127,6 @@ pub async fn send_gift(
     price: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<BiliResponse, String> {
-    ensure_enabled()?;
     if mock_active(room_id) {
         return Ok(BiliResponse {
             code: 0,

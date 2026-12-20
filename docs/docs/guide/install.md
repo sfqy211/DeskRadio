@@ -71,11 +71,9 @@ npm run dev
 | --- | --- |
 | `npm run dev` | 完整开发模式（前端 + Tauri） |
 | `npm run dev:mock` | 同上，并启用虚拟直播间（无需真实直播间） |
-| `npm run dev:gift` | 同上，并开启礼物打赏编译特性 |
 | `npm run dev:renderer` | 仅启动前端（Vite），适合纯 UI 调试 |
 | `npm run typecheck` | TypeScript 类型检查 |
 | `npm run build` | 构建发布包（前端 + Tauri 安装包） |
-| `npm run build:gift` | 构建带礼物打赏的发布包 |
 | `cargo check` | 在 `src-tauri/` 下运行 Rust 编译检查 |
 | `.\scripts\bump-version.ps1 <version>` | 更新所有版本号 |
 

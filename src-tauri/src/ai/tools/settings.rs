@@ -34,8 +34,7 @@ pub async fn load(state: &AppState) -> Result<serde_json::Value, ToolError> {
         map.remove("appearance");
     }
 
-    // 附上能力查询：模型常要判断"这个功能在这个构建里有没有"
-    map_insert(&mut value, "giftSendEnabled", serde_json::json!(cfg!(feature = "gift-send")));
+    // 附上当前运行模式：虚拟直播间会跳过真实网络发送
     map_insert(&mut value, "mockMode", serde_json::json!(crate::bili::mock::is_enabled()));
 
     Ok(value)

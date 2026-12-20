@@ -99,7 +99,7 @@ flowchart TD
 | `auth` | 账号相关 |
 | `room` | 房间、表情、音频流、仅输入框模式 |
 | `danmaku` | 弹幕发送、循环发送、自动点赞 |
-| `gift` | 礼物面板与发送（gift-send 构建） |
+| `gift` | 礼物面板与发送 |
 | `ws` | WebSocket 连接 |
 | `video` | 视频信息、音频、收藏夹、字幕、评论 |
 | `settings` | 设置与 STT 可用性、快捷键注册错误 |
