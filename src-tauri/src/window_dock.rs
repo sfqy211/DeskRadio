@@ -7,7 +7,7 @@
 use crate::window_state::{DANMAKU_MAX_H, DANMAKU_MAX_W, DANMAKU_MIN_H, DANMAKU_MIN_W};
 use crate::AppState;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tauri::{
@@ -110,6 +110,24 @@ fn lock_docks(state: &AppState) -> MutexGuard<'_, std::collections::HashMap<Stri
 
 fn lock_cooldowns(state: &AppState) -> MutexGuard<'_, std::collections::HashSet<String>> {
     state.dock_cooldowns.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn lock_auto_arm(state: &AppState) -> MutexGuard<'_, HashSet<String>> {
+    state.dock_auto_arm.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 显式进入直播间后布防一次：窗口若已恢复在贴边位置，无需先拖动也会在光标离开后收起。
+/// 消费后即解除（窗口不在边缘时不残留，避免之后被程序性移动误吸附）。
+pub fn arm_on_enter(app: &AppHandle, label: &str) {
+    if !is_dockable(label) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    // 已处于吸附态（收起条/展开/收回动画）时保持现状，不重新布防
+    if lock_docks(state.inner()).contains_key(label) {
+        return;
+    }
+    lock_auto_arm(state.inner()).insert(label.to_string());
 }
 
 /// 收缩态：无最小/最大尺寸约束（允许缩成细条）
@@ -225,6 +243,7 @@ pub fn cleanup(label: &str, app: &AppHandle) {
     let state = app.state::<AppState>();
     lock_docks(state.inner()).remove(label);
     lock_cooldowns(state.inner()).remove(label);
+    lock_auto_arm(state.inner()).remove(label);
     stop_polling(label);
 }
 
@@ -873,6 +892,7 @@ fn start_polling(window: &WebviewWindow, app: &AppHandle) {
                     if crate::window_state::input_only_active(state.inner(), &label) {
                         drag_settle.disarm();
                         released_cursor = None;
+                        lock_auto_arm(state.inner()).remove(&label);
                         outside_since = None;
                         continue;
                     }
@@ -881,9 +901,12 @@ fn start_polling(window: &WebviewWindow, app: &AppHandle) {
                     if crate::window_stealth::is_active(state.inner(), &label) {
                         drag_settle.disarm();
                         released_cursor = None;
+                        lock_auto_arm(state.inner()).remove(&label);
                         outside_since = None;
                         continue;
                     }
+                    // 显式进入直播间的一次性布防：允许静止窗口贴边时也自动收起
+                    let auto_armed = lock_auto_arm(state.inner()).contains(&label);
                     // 松手：把窗口完整弹回工作区，但不立即吸附
                     if drag.released {
                         if let Some(target) = bounce_back_into_work_area(&win) {
@@ -891,26 +914,37 @@ fn start_polling(window: &WebviewWindow, app: &AppHandle) {
                                 .note_programmatic_position(target, std::time::Instant::now());
                         }
                         released_cursor = app_handle.cursor_position().ok();
+                        lock_auto_arm(state.inner()).remove(&label);
                     }
                     let in_cooldown = lock_cooldowns(state.inner()).contains(&label);
                     if in_cooldown {
                         // 冷却中：拖离三条边缘后解除冷却；期间的拖动不保留待判定状态
                         drag_settle.disarm();
                         released_cursor = None;
+                        lock_auto_arm(state.inner()).remove(&label);
                         if far_from_edges(&win) {
                             lock_cooldowns(state.inner()).remove(&label);
                         }
                     } else if !drag.released
                         && drag.settled
                         && !button_down
-                        && released_cursor.is_some()
-                        && cursor_moved_since(released_cursor, app_handle.cursor_position().ok())
                         && cursor_outside(&win, &app_handle)
+                        && (auto_armed
+                            || (released_cursor.is_some()
+                                && cursor_moved_since(
+                                    released_cursor,
+                                    app_handle.cursor_position().ok(),
+                                )))
                     {
                         // 鼠标已移开窗口，且窗口停稳、贴边 → 自动收起吸附
                         if let Some(side) = detect_edge_for_window(&win) {
+                            lock_auto_arm(state.inner()).remove(&label);
                             released_cursor = None;
                             enter_dock(&app_handle, &win, side);
+                        } else if auto_armed {
+                            // 显式进入直播间但窗口不在贴边位置：一次性布防到此结束，
+                            // 避免之后被程序性移动误吸附
+                            lock_auto_arm(state.inner()).remove(&label);
                         }
                     }
                     outside_since = None;

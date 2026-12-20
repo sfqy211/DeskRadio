@@ -697,12 +697,15 @@ pub async fn open_danmaku_window(
         // 隐身态下进入直播间必须显形，否则窗口不可见也不可点
         crate::window_stealth::force_reveal(&app, DANMAKU_WINDOW_LABEL);
         let _ = window.set_focus();
+        // 显式进入直播间：窗口若已恢复在贴边位置，无需先拖动也应自动收起
+        crate::window_dock::arm_on_enter(&app, DANMAKU_WINDOW_LABEL);
         *exit_target = DanmakuExitTarget::Main;
         hide_main_window(&app);
         return Ok(());
     }
 
     create_danmaku_window(&app, Some(room_id), state.inner()).await?;
+    crate::window_dock::arm_on_enter(&app, DANMAKU_WINDOW_LABEL);
     *exit_target = DanmakuExitTarget::Main;
     hide_main_window(&app);
     Ok(())
@@ -766,11 +769,17 @@ async fn switch_room_with_exit_target(
         // 从托盘/切换器选房时光标停在别处，隐身态下窗口可能不可见：
         // 显式唤出（窗口本身被隐藏时不处理，保持"隐藏保持隐藏"的语义）
         crate::window_stealth::force_reveal(app, DANMAKU_WINDOW_LABEL);
+        // 显式选房进入：窗口若已在贴边位置，无需先拖动也应自动收起。
+        // 窗口隐藏到托盘时保持"隐藏保持隐藏"，不布防，避免之后显示时被误收起。
+        if window.is_visible().unwrap_or(false) {
+            crate::window_dock::arm_on_enter(app, DANMAKU_WINDOW_LABEL);
+        }
         // 可见性与焦点保持不变
         return Ok(());
     }
 
     create_danmaku_window(app, Some(room_id), state).await?;
+    crate::window_dock::arm_on_enter(app, DANMAKU_WINDOW_LABEL);
     *exit_target = new_window_target;
     hide_main_window(app);
     Ok(())

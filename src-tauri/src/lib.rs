@@ -79,6 +79,9 @@ pub struct AppState {
     /// 退出吸附后的拖动冷却集合：冷却中的窗口即使贴边也不重新吸附，
     /// 直到被拖离边缘才移出冷却（对齐 QQ：展开后拖离边缘即保持正常窗口）
     pub dock_cooldowns: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// 显式进入直播间后的一次性吸附布防：窗口处于贴边位置时无需先拖动也能自动收起
+    /// （启动恢复 / 托盘显隐不布防，保持贴边恢复不误收起）
+    pub dock_auto_arm: std::sync::Mutex<std::collections::HashSet<String>>,
     /// 弹幕窗口是否处于「仅输入框」紧凑模式（true = 高度锁定输入栏、不参与吸附）
     pub danmaku_input_only: std::sync::atomic::AtomicBool,
     /// 收起条开关的内存镜像（false = 收缩态不可见，命中区铺满原窗口跨度）。
@@ -200,6 +203,7 @@ pub fn run() {
             video_stt_job: Arc::new(TokioMutex::new(None)),
             window_docks: std::sync::Mutex::new(HashMap::new()),
             dock_cooldowns: std::sync::Mutex::new(std::collections::HashSet::new()),
+            dock_auto_arm: std::sync::Mutex::new(std::collections::HashSet::new()),
             danmaku_input_only: std::sync::atomic::AtomicBool::new(false),
             dock_enabled: std::sync::atomic::AtomicBool::new(true),
             auto_theme_from_background: std::sync::atomic::AtomicBool::new(false),
