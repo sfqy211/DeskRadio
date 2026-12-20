@@ -98,6 +98,8 @@ export function RoomPage() {
   // 拖拽排序用指针事件实现（mousedown/mousemove/mouseup）：WebView2 的原生文件
   // 拖放处理器会拦截 HTML5 DnD 事件（draggable/dragstart 不触发），指针事件绕开
   // 该限制。draggingId 为拖动中的房间；dragOrderIds 为拖拽预览顺序（房间 id 列表）。
+  // 注意：封面卡里的图片默认原生可拖，拖动图片会进入 WebView2 原生拖放并吞掉 mouseup，
+  // 因此卡片图片禁用 draggable 并在 mousedown 时阻止默认拖拽，同时监听 blur/cancel 兜底。
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOrderIds, setDragOrderIds] = useState<string[] | null>(null);
   const dragStateRef = useRef<{
@@ -108,7 +110,11 @@ export function RoomPage() {
     baseIds: string[];
   } | null>(null);
   const dragOrderIdsRef = useRef<string[] | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const showAvatars = useSettingsStore((state) => state.settings.showAvatars);
+
+  // 组件卸载时摘掉可能残留的拖拽监听
+  useEffect(() => () => dragCleanupRef.current?.(), []);
 
   const [liveStatusMap, setLiveStatusMap] = useState<RoomLiveStatusMap>({});
   const [mockEnabled, setMockEnabled] = useState(false);
@@ -194,6 +200,11 @@ export function RoomPage() {
     // 按在按钮上不启动拖拽，避免误触发点击
     if (!canDrag || event.button !== 0) return;
     if ((event.target as HTMLElement).closest("button")) return;
+    // 阻止图片原生拖拽：WebView2 进入原生拖放后会吞掉 mousemove/mouseup，
+    // 导致松手后拖拽状态无法复位。click 事件不受 mousedown 的 preventDefault 影响。
+    event.preventDefault();
+    // 上一次拖拽若因鼠标移出窗口没收到 mouseup，先清掉残留监听和状态
+    dragCleanupRef.current?.();
 
     const setPreviewOrder = (ids: string[] | null) => {
       dragOrderIdsRef.current = ids;
@@ -211,9 +222,30 @@ export function RoomPage() {
       setPreviewOrder(next);
     };
 
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp, true);
+      window.removeEventListener("blur", onCancel);
+      window.removeEventListener("contextmenu", onCancel, true);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      dragCleanupRef.current = null;
+      dragStateRef.current = null;
+    };
+
+    const resetDrag = () => {
+      cleanup();
+      setDraggingId(null);
+      setPreviewOrder(null);
+    };
+
     const onMove = (move: MouseEvent) => {
       const state = dragStateRef.current;
       if (!state) return;
+      // 左键已在窗口外松开（mouseup 丢失）：回到窗口时按取消处理
+      if ((move.buttons & 1) === 0) {
+        resetDrag();
+        return;
+      }
       if (!state.active) {
         // 位移超过阈值才算拖拽，与普通点击区分
         if (Math.hypot(move.clientX - state.startX, move.clientY - state.startY) < 6) return;
@@ -228,13 +260,12 @@ export function RoomPage() {
       if (hovered?.dataset.roomId) applyPreview(hovered.dataset.roomId);
     };
 
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+    const onUp = (upEvent: MouseEvent) => {
+      if (upEvent.button !== 0) return;
       const state = dragStateRef.current;
-      dragStateRef.current = null;
-      if (state?.active && dragOrderIdsRef.current) {
-        const visibleIds = dragOrderIdsRef.current;
+      const visibleIds = state?.active ? dragOrderIdsRef.current : null;
+      cleanup();
+      if (visibleIds) {
         // 状态筛选下可见集合只是完整顺序的一段：把重排后的可见顺序按位写回，
         // 被筛掉的房间在完整顺序里的位置保持不变，否则它们的 sort_order 会被挤乱
         const visibleSet = new Set(visibleIds);
@@ -254,6 +285,14 @@ export function RoomPage() {
       setPreviewOrder(null);
     };
 
+    const onCancel = () => {
+      resetDrag();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) resetDrag();
+    };
+
     dragStateRef.current = {
       roomId: room.id,
       startX: event.clientX,
@@ -261,8 +300,12 @@ export function RoomPage() {
       active: false,
       baseIds: visibleRooms.map((r) => r.id),
     };
+    dragCleanupRef.current = resetDrag;
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("mouseup", onUp, true);
+    window.addEventListener("blur", onCancel);
+    window.addEventListener("contextmenu", onCancel, true);
+    document.addEventListener("visibilitychange", onVisibilityChange);
   };
 
   // 收藏切换：更新本地状态并持久化到 selections（本地数据，与账号无关）

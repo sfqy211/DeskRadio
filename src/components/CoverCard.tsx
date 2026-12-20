@@ -61,7 +61,7 @@ export function CoverCard({
     <div className={`cover-card group ${current ? "is-current" : ""} ${busy ? "is-busy" : ""} ${className}`} {...rest}>
       <div className="cover-card-image">
         {cover ? (
-          <ProxiedImage src={cover} alt={coverAlt} persistent className="h-full w-full object-cover" />
+          <ProxiedImage src={cover} alt={coverAlt} persistent draggable={false} className="h-full w-full object-cover" />
         ) : (
           <div className="cover-card-placeholder">{placeholder}</div>
         )}

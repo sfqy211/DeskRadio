@@ -24,7 +24,7 @@ export function CoverCardInfo({ avatar, name, title, titleFallback, showAvatar =
   return (
     <div className="cover-info">
       {showAvatar && (avatar ? (
-        <ProxiedImage src={avatar} alt={name} persistent className="cover-info-avatar" />
+        <ProxiedImage src={avatar} alt={name} persistent draggable={false} className="cover-info-avatar" />
       ) : (
         <div className="cover-info-avatar cover-info-avatar-fallback" aria-hidden="true">
           {name.charAt(0)}
