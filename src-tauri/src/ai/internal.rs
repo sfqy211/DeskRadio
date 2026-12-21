@@ -22,6 +22,9 @@ const INPUT_MODE_DANMAKU_TRANSCRIPT: &str = "danmaku+transcript";
 const MISSING_CONFIG_ERROR: &str = "未配置接口地址或模型";
 const FRAME_CAPTURE_MAX_WIDTH: u32 = 1280;
 const FRAME_SYSTEM_PROMPT_SUFFIX: &str = "\n\n本次附带一张直播间当前画面截图（JPEG），请结合画面与弹幕解读；画面与文本冲突时以实际画面为准。";
+const TEST_RESULT_REPLY_MAX_CHARS: usize = 120;
+const TEST_SYSTEM_PROMPT: &str = "你是内置解读的连接测试助手，只回复 OK，不要输出其他内容。";
+const TEST_USER_PROMPT: &str = "连接测试";
 
 /// 用户可编辑的内置解读提示词最大字符数
 pub const MAX_SYSTEM_PROMPT_CHARS: usize = 8000;
@@ -103,6 +106,15 @@ pub struct InternalAiStatus {
     /// 下一次允许尝试的时间（内部节流用）
     #[serde(skip)]
     pub next_attempt_at: u64,
+}
+
+/// 内置 AI 连接测试结果（对应前端 `InternalAiTestResult`）
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InternalAiTestResult {
+    pub model: String,
+    pub reply: String,
+    pub latency_ms: u64,
 }
 
 /// 规范化配置：去空白、校验输入模式、限制周期范围。
@@ -319,29 +331,28 @@ fn lock_status(state: &crate::AppState) -> MutexGuard<'_, InternalAiStatus> {
         .unwrap_or_else(|error| error.into_inner())
 }
 
-async fn request_summary(
-    state: &crate::AppState,
-    config: &InternalAiConfig,
-    feed: &crate::ai::feed::FeedResult,
-    frame: Option<&crate::ai::tools::live::CapturedFrame>,
-) -> Result<String, String> {
-    if let Some(frame) = frame {
-        log::debug!(
-            "[ai] 内置解读附带画面：房间 {} source={} 标题={}",
-            frame.room_id,
-            frame.source,
-            frame.room_title
-        );
-    }
-    let url = chat_completions_url(&config.base_url);
-    let body = build_chat_body(config, feed, frame);
+fn build_test_chat_body(config: &InternalAiConfig) -> serde_json::Value {
+    serde_json::json!({
+        "model": &config.model,
+        "messages": [
+            { "role": "system", "content": TEST_SYSTEM_PROMPT },
+            { "role": "user", "content": TEST_USER_PROMPT },
+        ],
+        "stream": false,
+    })
+}
 
-    let mut request = state
-        .proxy_client
+async fn request_chat_content(
+    client: &reqwest::Client,
+    config: &InternalAiConfig,
+    body: &serde_json::Value,
+) -> Result<String, String> {
+    let url = chat_completions_url(&config.base_url);
+    let mut request = client
         .post(&url)
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS))
         .header("Content-Type", "application/json")
-        .json(&body);
+        .json(body);
     let api_key = config.api_key.trim();
     if !api_key.is_empty() {
         request = request.bearer_auth(api_key);
@@ -378,6 +389,50 @@ async fn request_summary(
         return Err("AI 接口响应缺少有效内容".to_string());
     }
     Ok(content.to_string())
+}
+
+async fn request_summary(
+    state: &crate::AppState,
+    config: &InternalAiConfig,
+    feed: &crate::ai::feed::FeedResult,
+    frame: Option<&crate::ai::tools::live::CapturedFrame>,
+) -> Result<String, String> {
+    if let Some(frame) = frame {
+        log::debug!(
+            "[ai] 内置解读附带画面：房间 {} source={} 标题={}",
+            frame.room_id,
+            frame.source,
+            frame.room_title
+        );
+    }
+    let body = build_chat_body(config, feed, frame);
+    request_chat_content(&state.proxy_client, config, &body).await
+}
+
+async fn test_config_with_client(
+    client: &reqwest::Client,
+    config: InternalAiConfig,
+) -> Result<InternalAiTestResult, String> {
+    let config = normalize_config(config);
+    if config.base_url.is_empty() || config.model.is_empty() {
+        return Err(MISSING_CONFIG_ERROR.to_string());
+    }
+    let started = std::time::Instant::now();
+    let body = build_test_chat_body(&config);
+    let content = request_chat_content(client, &config, &body).await?;
+    Ok(InternalAiTestResult {
+        model: config.model.clone(),
+        reply: truncate_chars(content.trim(), TEST_RESULT_REPLY_MAX_CHARS),
+        latency_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+/// 测试当前配置的内置 AI 接口是否可用（不保存配置、不要求启用）。
+pub async fn test_config(
+    state: &crate::AppState,
+    config: InternalAiConfig,
+) -> Result<InternalAiTestResult, String> {
+    test_config_with_client(&state.proxy_client, config).await
 }
 
 fn apply_memory_update(
@@ -900,5 +955,83 @@ mod tests {
     fn truncate_chars_marks_truncation() {
         assert_eq!(truncate_chars("一二三四", 2), "一二…");
         assert_eq!(truncate_chars("一二", 2), "一二");
+    }
+
+    #[test]
+    fn build_test_chat_body_uses_short_test_prompt() {
+        let config = InternalAiConfig {
+            model: "mock-vision".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let body = build_test_chat_body(&config);
+        assert_eq!(body["model"], serde_json::json!("mock-vision"));
+        assert_eq!(body["stream"], serde_json::json!(false));
+        let messages = body["messages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["role"], serde_json::json!("system"));
+        assert_eq!(messages[1]["role"], serde_json::json!("user"));
+        assert!(messages[0]["content"].as_str().unwrap().contains("连接测试"));
+        assert_eq!(messages[1]["content"], serde_json::json!(TEST_USER_PROMPT));
+        assert!(!body.to_string().contains("image_url"));
+    }
+
+    #[tokio::test]
+    async fn test_config_with_client_rejects_missing_endpoint_or_model() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("client");
+        let error = test_config_with_client(&client, InternalAiConfig::default())
+            .await
+            .expect_err("missing config should fail");
+        assert_eq!(error, MISSING_CONFIG_ERROR);
+
+        let no_model = InternalAiConfig {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let error = test_config_with_client(&client, no_model)
+            .await
+            .expect_err("missing model should fail");
+        assert_eq!(error, MISSING_CONFIG_ERROR);
+    }
+
+    #[tokio::test]
+    async fn test_config_with_client_reads_reply_from_local_mock_endpoint() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock endpoint");
+        let addr = listener.local_addr().expect("mock endpoint addr");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept request");
+            let mut buffer = [0u8; 8192];
+            let _ = stream.read(&mut buffer);
+            let body = r#"{"choices":[{"message":{"content":"OK"}}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write mock response");
+        });
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("client");
+        let config = InternalAiConfig {
+            base_url: format!("http://{addr}/v1"),
+            api_key: "local-test-key".to_string(),
+            model: "mock-test".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let result = test_config_with_client(&client, config)
+            .await
+            .expect("local mock endpoint should succeed");
+        assert_eq!(result.model, "mock-test");
+        assert_eq!(result.reply, "OK");
+        server.join().expect("mock server thread");
     }
 }

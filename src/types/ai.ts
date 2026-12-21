@@ -57,6 +57,13 @@ export interface InternalAiStatus {
   lastRoomId?: number | null;
 }
 
+/** 内置 AI 连接测试结果 */
+export interface InternalAiTestResult {
+  model: string;
+  reply: string;
+  latencyMs: number;
+}
+
 /** 确认弹窗收到的事件载荷 */
 export interface AiConfirmRequest {
   id: string;

@@ -6,6 +6,7 @@ import type {
   AiPermissionMode,
   InternalAiConfig,
   InternalAiStatus,
+  InternalAiTestResult,
   McpStatus,
 } from "@/types/ai";
 import type {
@@ -339,6 +340,8 @@ export const tauriCommands = {
     internalDefaultPrompt: () => invoke<string>("ai_internal_default_prompt"),
     internalConfigSet: (config: InternalAiConfig) =>
       invoke<InternalAiConfig>("ai_internal_config_set", { config }),
+    internalConfigTest: (config: InternalAiConfig) =>
+      invoke<InternalAiTestResult>("ai_internal_test", { config }),
     internalStatus: () => invoke<InternalAiStatus>("ai_internal_status"),
   },
   brand: {

@@ -128,6 +128,8 @@ export function AIPage() {
   const [internalStatus, setInternalStatus] = useState<InternalAiStatus | null>(null);
   const [internalBusy, setInternalBusy] = useState(false);
   const [internalSaved, setInternalSaved] = useState(false);
+  const [internalTesting, setInternalTesting] = useState(false);
+  const [internalTestResult, setInternalTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [mcpDialogOpen, setMcpDialogOpen] = useState(false);
   const [permissionDialogOpen, setPermissionDialogOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -136,6 +138,7 @@ export function AIPage() {
 
   const refresh = useCallback(async () => {
     setError(null);
+    setInternalTestResult(null);
     try {
       const [mcpStatus, permissionMode, watchMaxMinutes, internalConfig, internalState, defaultPrompt] =
         await Promise.all([
@@ -179,6 +182,36 @@ export function AIPage() {
 
   const updateInternal = (patch: Partial<InternalAiConfig>) => {
     setInternalDraft((draft) => (draft ? { ...draft, ...patch } : draft));
+    if ("baseUrl" in patch || "apiKey" in patch || "model" in patch) {
+      setInternalTestResult(null);
+    }
+  };
+
+  const testInternal = async () => {
+    if (!internalDraft || internalTesting) return;
+    if (!internalDraft.baseUrl.trim() || !internalDraft.model.trim()) {
+      setInternalTestResult({ ok: false, message: translate("mcp.internalTestEmpty") });
+      return;
+    }
+    setInternalTesting(true);
+    setInternalTestResult(null);
+    try {
+      const result = await tauriCommands.ai.internalConfigTest(internalDraft);
+      setInternalTestResult({
+        ok: true,
+        message: translate("mcp.internalTestSuccess", {
+          latency: result.latencyMs,
+          reply: result.reply,
+        }),
+      });
+    } catch (reason) {
+      setInternalTestResult({
+        ok: false,
+        message: translate("mcp.internalTestFailed", { error: String(reason) }),
+      });
+    } finally {
+      setInternalTesting(false);
+    }
   };
 
   const saveInternal = async () => {
@@ -624,7 +657,7 @@ export function AIPage() {
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-muted">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-muted">
                   <span>
                     {translate("mcp.lastRunAt") + " "}
                     {internalStatus?.lastRunAt
@@ -639,15 +672,37 @@ export function AIPage() {
                       {translate("mcp.lastError") + " "}{internalStatus.lastError}
                     </span>
                   )}
+                  {internalTestResult && (
+                    <span
+                      role="status"
+                      className={
+                        internalTestResult.ok
+                          ? "break-words text-emerald-600 dark:text-emerald-400"
+                          : "break-words text-rose-600 dark:text-rose-400"
+                      }
+                    >
+                      {internalTestResult.message}
+                    </span>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  disabled={internalBusy}
-                  onClick={() => void saveInternal()}
-                  className="workspace-button"
-                >
-                  {internalSaved ? translate("mcp.saved") : translate("mcp.save")}
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={internalTesting || internalBusy}
+                    onClick={() => void testInternal()}
+                    className="workspace-button"
+                  >
+                    {internalTesting ? translate("mcp.internalTesting") : translate("mcp.internalTest")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={internalBusy || internalTesting}
+                    onClick={() => void saveInternal()}
+                    className="workspace-button"
+                  >
+                    {internalSaved ? translate("mcp.saved") : translate("mcp.save")}
+                  </button>
+                </div>
               </div>
             </>
           )}

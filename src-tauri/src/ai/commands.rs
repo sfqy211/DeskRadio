@@ -233,3 +233,12 @@ pub async fn ai_internal_status(
 pub async fn ai_internal_default_prompt() -> Result<String, String> {
     Ok(crate::ai::internal::default_system_prompt().to_string())
 }
+
+/// 测试内置 AI 接口连接（使用传入的当前配置，不保存配置）
+#[tauri::command]
+pub async fn ai_internal_test(
+    state: State<'_, AppState>,
+    config: crate::ai::internal::InternalAiConfig,
+) -> Result<crate::ai::internal::InternalAiTestResult, String> {
+    crate::ai::internal::test_config(state.inner(), config).await
+}
