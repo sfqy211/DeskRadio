@@ -46,6 +46,8 @@ export interface InternalAiConfig {
   intervalSeconds: number;
   /** 每次解读时附带当前直播画面帧（需多模态模型） */
   includeFrame: boolean;
+  /** 自定义内置解读提示词；空字符串使用默认模板 */
+  systemPrompt: string;
 }
 
 /** 内置 AI 运行状态 */

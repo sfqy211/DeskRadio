@@ -454,7 +454,7 @@ aggregate 合并相同表情计数。带表情的文字仍保留，并标 inline
         ToolSpec {
             name: "live_feed_get",
             title: "获取 AI 解读输入",
-            description: "取当前直播间最近一个时间窗的 AI 输入快照：相同弹幕已合并计数、纯表情合并、礼物/醒目留言/舰长汇总、不含任何用户身份（uid/用户名/头像移除）；同时返回全局/主播的提示词与记忆（memory）与最近解读。默认只看弹幕，includeTranscript=true 时附带语音字幕（需 STT 运行）。includeFrame=true 时同时抓取当前直播画面，作为 JPEG 图片随结果返回（MCP image content）；抓帧失败不阻断，回退为纯文本并在 frame 字段说明原因。拿到后生成解读并调用 live_insight_push 写回 AI 页。",
+            description: "取当前直播间最近一个时间窗的 AI 输入快照：相同弹幕已合并计数、纯表情合并、礼物/醒目留言/舰长汇总、不含任何用户身份（uid/用户名/头像移除）；同时返回全局/主播的提示词与记忆（memory，提示词与记忆是同一份，可基于稳定证据更新并修订过时内容）与最近解读。默认只看弹幕，includeTranscript=true 时附带语音字幕（需 STT 运行）。includeFrame=true 时同时抓取当前直播画面，作为 JPEG 图片随结果返回（MCP image content）；抓帧失败不阻断，回退为纯文本并在 frame 字段说明原因。拿到后生成解读并调用 live_insight_push 写回 AI 页。",
             risk: Risk::Read,
             input_schema: schema(json!({
                 "type": "object",
@@ -503,8 +503,8 @@ watch_start 已自动附带房间摘要，需要完整内容时再用它。",
         ToolSpec {
             name: "memory_set",
             title: "覆盖记忆",
-            description: "覆盖写入某个范围的记忆/提示词（Markdown，最多 8000 字）。清空请用 memory_delete。\n\
-适合在总结一整场直播后，把过时内容整体替换掉，或更新对主播的提示词。",
+            description: "覆盖写入某个范围的记忆/提示词（Markdown，最多 8000 字；提示词与记忆是同一份）。清空请用 memory_delete。\n\
+适合基于稳定证据更新，在总结一整场直播后把过时内容整体替换掉，或修订对主播的提示词。",
             risk: Risk::Write,
             input_schema: schema(json!({
                 "type": "object",

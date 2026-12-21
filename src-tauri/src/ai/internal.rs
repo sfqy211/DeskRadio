@@ -23,6 +23,35 @@ const MISSING_CONFIG_ERROR: &str = "未配置接口地址或模型";
 const FRAME_CAPTURE_MAX_WIDTH: u32 = 1280;
 const FRAME_SYSTEM_PROMPT_SUFFIX: &str = "\n\n本次附带一张直播间当前画面截图（JPEG），请结合画面与弹幕解读；画面与文本冲突时以实际画面为准。";
 
+/// 用户可编辑的内置解读提示词最大字符数
+pub const MAX_SYSTEM_PROMPT_CHARS: usize = 8000;
+
+/// 内置解读的默认可编辑引导语（角色、解读规则与记忆更新规则）。
+/// 输出 JSON 契约、记忆区块与画面附加说明由后端固定拼接，不包含在这里。
+pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是一个 B 站直播间实时解读助手。请依据提供的弹幕、礼物、可选语音字幕和可选直播画面，简洁自然地解读当前直播间的讨论内容、氛围与值得注意的信息。
+
+解读规则：
+1. 只依据提供的数据解读，不要编造数据中不存在的信息。
+2. 相同内容的消息已经合并并标注次数，不要把重复出现的消息当成很多不同用户在说。
+3. 数据中没有提供任何用户 ID 或昵称，不要猜测或虚构具体用户身份。
+4. 如果数据中包含语音字幕，可结合字幕理解直播内容；没有字幕时只依据弹幕与礼物；附带直播画面时结合画面实际可见内容解读，看不清的细节不要编造。
+5. 解读正文（summary）保持简洁，约 60–160 字，突出当前话题、氛围和变化，避免与最近解读重复。
+
+记忆更新规则：
+6. 现有「全局提示词与记忆」和「当前主播提示词与记忆」是可继续修订的草稿，不是不可修改的用户原文：可以合并、改写、精简或删除过时、矛盾的内容，即使内容由用户手动填写，只要已被长期直播证据证明过时或不准确，也可以更新。
+7. 只有能跨场复用的稳定信息才写入记忆，例如主播身份与直播类型、观众称呼、常见梗与黑话、固定节目或收尾时间、长期关心点、直播间规则。需要多个时间窗或多次直播反复出现，或与现有记忆明确矛盾且被反复验证；不要因单场事件、一次性话题、单条弹幕或当天情绪修改长期记忆。
+8. 不要写入具体游戏进度、临时事件、具体弹幕原句、个别观众或用户身份、一次性玩笑和评价性推测。
+9. 每个范围的记忆保持精简，建议 150–300 字；不要为了凑长度写入无关内容，也不要无故删除仍有效的用户偏好与规则。
+10. 需要更新记忆时，提供整合现有内容后的完整文本，而不是增量片段；没有需要更新的内容时省略对应字段或设为 null。"#;
+
+/// 程序固定追加的输出契约（不可由用户编辑）
+const OUTPUT_CONTRACT: &str = "输出格式要求（由程序固定追加）：\n只输出一个 JSON 对象，不要使用 Markdown 代码块，也不要输出任何额外文字。JSON 格式：\n{\"summary\":\"本次解读正文（纯文本，可多段）\",\"roomMemory\":\"可选：更新后的完整主播提示词与记忆，不需要更新时省略或设为 null\",\"globalMemory\":\"可选：更新后的完整全局提示词与记忆，不需要更新时省略或设为 null\"}";
+
+/// 返回默认可编辑引导语。
+pub fn default_system_prompt() -> &'static str {
+    DEFAULT_SYSTEM_PROMPT
+}
+
 /// 内置 AI 解读配置（对应前端 `InternalAiConfig`）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -40,6 +69,9 @@ pub struct InternalAiConfig {
     /// 每次解读时是否附带当前直播画面帧（部分模型不支持多模态，默认关闭）
     #[serde(default)]
     pub include_frame: bool,
+    /// 可选：用户自定义的内置解读引导语；留空使用默认引导语
+    #[serde(default)]
+    pub system_prompt: String,
 }
 
 impl Default for InternalAiConfig {
@@ -52,6 +84,7 @@ impl Default for InternalAiConfig {
             input_mode: INPUT_MODE_DANMAKU.to_string(),
             interval_seconds: DEFAULT_INTERVAL_SECONDS,
             include_frame: false,
+            system_prompt: String::new(),
         }
     }
 }
@@ -84,6 +117,14 @@ pub fn normalize_config(mut config: InternalAiConfig) -> InternalAiConfig {
     config.interval_seconds = config
         .interval_seconds
         .clamp(MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS);
+    config.system_prompt = config.system_prompt.trim().to_string();
+    if config.system_prompt.chars().count() > MAX_SYSTEM_PROMPT_CHARS {
+        config.system_prompt = config
+            .system_prompt
+            .chars()
+            .take(MAX_SYSTEM_PROMPT_CHARS)
+            .collect();
+    }
     config
 }
 
@@ -127,7 +168,20 @@ pub(crate) fn chat_completions_url(base_url: &str) -> String {
     format!("{}/chat/completions", base_url.trim().trim_end_matches('/'))
 }
 
-pub(crate) fn build_system_prompt(global_memory: &str, room_memory: &str) -> String {
+/// 组装最终的系统提示词：可编辑引导语（留空用默认）+ 固定输出契约
+/// + 可选画面说明 + 全局/当前主播记忆区块。
+pub(crate) fn build_system_prompt(
+    custom_guidance: &str,
+    global_memory: &str,
+    room_memory: &str,
+    has_frame: bool,
+) -> String {
+    let trimmed_guidance = custom_guidance.trim();
+    let guidance = if trimmed_guidance.is_empty() {
+        default_system_prompt()
+    } else {
+        trimmed_guidance
+    };
     let global_text = if global_memory.trim().is_empty() {
         EMPTY_PROMPT_LABEL
     } else {
@@ -140,47 +194,16 @@ pub(crate) fn build_system_prompt(global_memory: &str, room_memory: &str) -> Str
     };
 
     let mut prompt = String::new();
-    prompt.push_str(
-        "你是一个 B 站直播间实时解读助手。请只依据下面提供的弹幕、礼物和可选语音字幕数据，用简洁自然的中文解读当前直播间的讨论内容、氛围与值得注意的信息。\n\n",
-    );
-    prompt.push_str("规则：\n");
-    prompt.push_str("1. 只依据提供的数据解读，不要编造数据中不存在的信息。\n");
-    prompt.push_str(
-        "2. 相同内容的消息已经合并并标注次数，不要把重复出现的消息当成很多不同用户在说。\n",
-    );
-    prompt.push_str("3. 数据中没有提供任何用户 ID 或昵称，不要猜测或虚构具体用户身份。\n");
-    prompt.push_str(
-        "4. 如果数据中包含语音字幕，可结合字幕理解直播内容；没有字幕时只依据弹幕与礼物。\n",
-    );
-    prompt.push_str(
-        "5. 只输出一个 JSON 对象，不要使用 Markdown 代码块，也不要输出任何额外文字。JSON 格式：\n",
-    );
-    prompt.push_str(
-        "{\"summary\":\"本次解读正文（可多段，纯文本）\",\"roomMemory\":\"可选：整合后的完整 UP 主提示词与记忆，只在发现值得长期保留的稳定信息（常聊话题、口癖、直播间规则、观众梗等）时提供\",\"globalMemory\":\"可选：整合后的完整全局提示词与记忆，只在确有必要时提供\"}\n",
-    );
-    prompt.push_str(
-        "6. 没有需要更新的记忆时，请省略 roomMemory 和 globalMemory，或将它们设为 null。\n",
-    );
-    prompt.push_str(
-        "7. 不要因为一次性或临时信息更新记忆；如提供 roomMemory 或 globalMemory，必须是整合现有内容后的完整文本，而不是增量片段。\n",
-    );
-    prompt.push_str("\n[全局提示词与记忆]\n");
-    prompt.push_str(global_text);
-    prompt.push_str("\n\n[当前主播提示词与记忆]\n");
-    prompt.push_str(room_text);
-    prompt
-}
-
-/// 在基础系统提示词后按是否附带画面追加对应指令。
-pub(crate) fn build_system_prompt_with_frame(
-    global_memory: &str,
-    room_memory: &str,
-    has_frame: bool,
-) -> String {
-    let mut prompt = build_system_prompt(global_memory, room_memory);
+    prompt.push_str(guidance);
+    prompt.push_str("\n\n");
+    prompt.push_str(OUTPUT_CONTRACT);
     if has_frame {
         prompt.push_str(FRAME_SYSTEM_PROMPT_SUFFIX);
     }
+    prompt.push_str("\n\n[全局提示词与记忆]\n");
+    prompt.push_str(global_text);
+    prompt.push_str("\n\n[当前主播提示词与记忆]\n");
+    prompt.push_str(room_text);
     prompt
 }
 
@@ -191,8 +214,12 @@ pub(crate) fn build_chat_body(
     feed: &crate::ai::feed::FeedResult,
     frame: Option<&crate::ai::tools::live::CapturedFrame>,
 ) -> serde_json::Value {
-    let system_prompt =
-        build_system_prompt_with_frame(&feed.global_memory, &feed.room_memory, frame.is_some());
+    let system_prompt = build_system_prompt(
+        &config.system_prompt,
+        &feed.global_memory,
+        &feed.room_memory,
+        frame.is_some(),
+    );
     let user_content = match frame {
         Some(frame) => serde_json::json!([
             { "type": "text", "text": &feed.text },
@@ -564,6 +591,7 @@ mod tests {
             input_mode: "unknown".to_string(),
             interval_seconds: 1,
             include_frame: true,
+            system_prompt: "   ".to_string(),
         });
         assert!(normalized.enabled);
         assert!(normalized.include_frame);
@@ -572,6 +600,7 @@ mod tests {
         assert_eq!(normalized.model, "gpt-test");
         assert_eq!(normalized.input_mode, "danmaku");
         assert_eq!(normalized.interval_seconds, 10);
+        assert_eq!(normalized.system_prompt, "");
 
         let transcript = normalize_config(InternalAiConfig {
             input_mode: "danmaku+transcript".to_string(),
@@ -584,6 +613,48 @@ mod tests {
         assert_eq!(InternalAiConfig::default().input_mode, "danmaku");
         assert!(!InternalAiConfig::default().include_frame);
         assert!(!transcript.include_frame);
+        assert_eq!(InternalAiConfig::default().system_prompt, "");
+    }
+
+    #[test]
+    fn normalize_config_trims_preserves_and_caps_system_prompt() {
+        let custom = normalize_config(InternalAiConfig {
+            system_prompt: "  只依据数据解读  ".to_string(),
+            ..InternalAiConfig::default()
+        });
+        assert_eq!(custom.system_prompt, "只依据数据解读");
+
+        let long_text = "字".repeat(MAX_SYSTEM_PROMPT_CHARS + 25);
+        let capped = normalize_config(InternalAiConfig {
+            system_prompt: format!("  {long_text}  "),
+            ..InternalAiConfig::default()
+        });
+        assert_eq!(capped.system_prompt.chars().count(), MAX_SYSTEM_PROMPT_CHARS);
+        assert!(capped.system_prompt.chars().all(|ch| ch == '字'));
+    }
+
+    #[test]
+    fn config_system_prompt_serde_defaults_and_round_trips() {
+        let old = serde_json::json!({
+            "enabled": false,
+            "baseUrl": "",
+            "apiKey": "",
+            "model": "",
+            "inputMode": "danmaku",
+            "intervalSeconds": 30
+        });
+        let parsed: InternalAiConfig = serde_json::from_value(old).expect("旧配置应可反序列化");
+        assert_eq!(parsed.system_prompt, "");
+
+        let serialized = serde_json::to_value(InternalAiConfig {
+            system_prompt: "自定义引导语".to_string(),
+            ..InternalAiConfig::default()
+        })
+        .expect("序列化配置");
+        assert_eq!(serialized["systemPrompt"], serde_json::json!("自定义引导语"));
+        let roundtrip: InternalAiConfig =
+            serde_json::from_value(serialized).expect("新配置应可反序列化");
+        assert_eq!(roundtrip.system_prompt, "自定义引导语");
     }
 
     #[test]
@@ -654,8 +725,35 @@ mod tests {
         assert_eq!(messages[1]["role"], "user");
         assert_eq!(messages[1]["content"], serde_json::json!(feed.text));
         let system_prompt = messages[0]["content"].as_str().expect("system content");
+        assert!(system_prompt.starts_with(DEFAULT_SYSTEM_PROMPT));
+        assert!(system_prompt.contains("只输出一个 JSON 对象"));
+        assert!(system_prompt.contains("[全局提示词与记忆]"));
+        assert!(system_prompt.contains(feed.global_memory.as_str()));
+        assert!(system_prompt.contains(feed.room_memory.as_str()));
         assert!(!system_prompt.contains("本次附带一张直播间当前画面截图"));
         assert!(!body.to_string().contains("image_url"));
+    }
+
+    #[test]
+    fn build_chat_body_custom_system_prompt_overrides_default() {
+        let config = InternalAiConfig {
+            model: "gpt-test".to_string(),
+            system_prompt: "  只输出简短中文总结。  ".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let feed = sample_feed();
+        let body = build_chat_body(&config, &feed, None);
+        let system_prompt = body["messages"][0]["content"]
+            .as_str()
+            .expect("system content");
+        assert!(system_prompt.starts_with("只输出简短中文总结。\n\n"));
+        assert!(!system_prompt.contains(DEFAULT_SYSTEM_PROMPT));
+        assert!(system_prompt.contains("只输出一个 JSON 对象"));
+        assert!(system_prompt.contains("\"summary\""));
+        assert!(system_prompt.contains("\"roomMemory\""));
+        assert!(system_prompt.contains("\"globalMemory\""));
+        assert!(system_prompt.contains(feed.global_memory.as_str()));
+        assert!(system_prompt.contains(feed.room_memory.as_str()));
     }
 
     #[test]
@@ -686,13 +784,41 @@ mod tests {
     }
 
     #[test]
-    fn build_system_prompt_with_frame_appends_instruction_only_when_frame() {
-        let without = build_system_prompt_with_frame("g", "r", false);
-        assert_eq!(without, build_system_prompt("g", "r"));
+    fn build_system_prompt_appends_frame_instruction_only_with_frame() {
+        let without = build_system_prompt("", "g", "r", false);
         assert!(!without.contains("本次附带一张直播间当前画面截图"));
-        let with = build_system_prompt_with_frame("g", "r", true);
-        assert!(with.starts_with(&without));
+        assert!(without.contains("输出格式要求（由程序固定追加）"));
+        assert!(without.contains("[全局提示词与记忆]"));
+        assert!(without.contains("[当前主播提示词与记忆]"));
+
+        let with = build_system_prompt("", "g", "r", true);
         assert!(with.contains("本次附带一张直播间当前画面截图（JPEG）"));
+        let frame_pos = with
+            .find("本次附带一张直播间当前画面截图（JPEG）")
+            .expect("frame suffix");
+        let contract_pos = with.find("输出格式要求（由程序固定追加）").expect("contract");
+        let global_pos = with.find("[全局提示词与记忆]").expect("global section");
+        let room_pos = with.find("[当前主播提示词与记忆]").expect("room section");
+        assert!(contract_pos < frame_pos);
+        assert!(frame_pos < global_pos);
+        assert!(global_pos < room_pos);
+    }
+
+    #[test]
+    fn default_prompt_contains_memory_update_rules_and_excludes_fixed_parts() {
+        assert_eq!(default_system_prompt(), DEFAULT_SYSTEM_PROMPT);
+        let prompt = default_system_prompt();
+        assert!(prompt.contains("B 站直播间实时解读助手"));
+        assert!(prompt.contains("可继续修订"));
+        assert!(prompt.contains("用户手动填写"));
+        assert!(prompt.contains("证据"));
+        assert!(prompt.contains("一次性"));
+        assert!(prompt.contains("150–300"));
+        assert!(!prompt.contains("输出格式要求（由程序固定追加）"));
+        assert!(!prompt.contains("[全局提示词与记忆]"));
+        assert!(!prompt.contains("\"summary\""));
+        assert!(!prompt.contains("\"roomMemory\""));
+        assert!(!prompt.contains("\"globalMemory\""));
     }
 
     #[test]
@@ -711,18 +837,20 @@ mod tests {
     fn system_prompt_contains_verbatim_prompts_and_schema() {
         let global = "全局规则：保持简洁";
         let room = "主播常聊：明日方舟";
-        let prompt = build_system_prompt(global, room);
+        let prompt = build_system_prompt("", global, room, false);
         assert!(prompt.contains("[全局提示词与记忆]"));
         assert!(prompt.contains("[当前主播提示词与记忆]"));
         assert!(prompt.contains(global));
         assert!(prompt.contains(room));
+        assert!(prompt.contains("只输出一个 JSON 对象，不要使用 Markdown 代码块，也不要输出任何额外文字"));
         assert!(prompt.contains("\"summary\""));
         assert!(prompt.contains("\"roomMemory\""));
         assert!(prompt.contains("\"globalMemory\""));
         assert!(prompt.contains("JSON"));
 
-        let empty = build_system_prompt("  ", "");
+        let empty = build_system_prompt("", "  ", "", false);
         assert_eq!(empty.matches(EMPTY_PROMPT_LABEL).count(), 2);
+        assert!(empty.contains("[全局提示词与记忆]\n（未设置）\n\n[当前主播提示词与记忆]\n（未设置）"));
     }
 
     #[test]

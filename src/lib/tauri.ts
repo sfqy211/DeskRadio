@@ -336,6 +336,7 @@ export const tauriCommands = {
     insightsList: (roomId: number) => invoke<AiInsight[]>("ai_insights_list", { roomId }),
     insightsClear: (roomId: number) => invoke<void>("ai_insights_clear", { roomId }),
     internalConfigGet: () => invoke<InternalAiConfig>("ai_internal_config_get"),
+    internalDefaultPrompt: () => invoke<string>("ai_internal_default_prompt"),
     internalConfigSet: (config: InternalAiConfig) =>
       invoke<InternalAiConfig>("ai_internal_config_set", { config }),
     internalStatus: () => invoke<InternalAiStatus>("ai_internal_status"),

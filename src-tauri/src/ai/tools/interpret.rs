@@ -34,7 +34,7 @@ pub async fn feed_get(
     .map_err(ToolError::failed)?;
 
     let mut value = result.value;
-    const HINT: &str = "用 live insight_push 把解读写回 AI 页；memory 字段是全局/主播的提示词与记忆，可用 memory set/append 更新";
+    const HINT: &str = "用 live insight_push 把解读写回 AI 页；memory 字段是全局/主播的提示词与记忆（提示词与记忆是同一份），可用 memory set/append 基于稳定证据更新，并修订已过时的内容";
 
     if !include_frame {
         value["hint"] = json!(HINT);

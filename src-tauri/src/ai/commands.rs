@@ -227,3 +227,9 @@ pub async fn ai_internal_status(
 ) -> Result<crate::ai::internal::InternalAiStatus, String> {
     Ok(crate::ai::internal::status(state.inner()))
 }
+
+/// 内置解读默认引导语（前端编辑器重置用）
+#[tauri::command]
+pub async fn ai_internal_default_prompt() -> Result<String, String> {
+    Ok(crate::ai::internal::default_system_prompt().to_string())
+}

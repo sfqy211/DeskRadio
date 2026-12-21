@@ -123,6 +123,8 @@ export function AIPage() {
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [memorySaved, setMemorySaved] = useState(false);
   const [internalDraft, setInternalDraft] = useState<InternalAiConfig | null>(null);
+  const [internalDefaultPrompt, setInternalDefaultPrompt] = useState("");
+  const [internalPromptInput, setInternalPromptInput] = useState("");
   const [internalStatus, setInternalStatus] = useState<InternalAiStatus | null>(null);
   const [internalBusy, setInternalBusy] = useState(false);
   const [internalSaved, setInternalSaved] = useState(false);
@@ -135,19 +137,26 @@ export function AIPage() {
   const refresh = useCallback(async () => {
     setError(null);
     try {
-      const [mcpStatus, permissionMode, watchMaxMinutes, internalConfig, internalState] =
+      const [mcpStatus, permissionMode, watchMaxMinutes, internalConfig, internalState, defaultPrompt] =
         await Promise.all([
           tauriCommands.ai.mcpStatus(),
           tauriCommands.ai.getPermissionMode(),
           tauriCommands.ai.getWatchMaxMinutes(),
           tauriCommands.ai.internalConfigGet().catch(() => null),
           tauriCommands.ai.internalStatus().catch(() => null),
+          tauriCommands.ai.internalDefaultPrompt().catch(() => ""),
         ]);
       setStatus(mcpStatus);
       setMode(permissionMode);
       setWatchMinutes(watchMaxMinutes);
-      if (internalConfig) setInternalDraft(internalConfig);
+      const defaultPromptText = typeof defaultPrompt === "string" ? defaultPrompt : "";
+      if (internalConfig) {
+        const systemPrompt = internalConfig.systemPrompt ?? "";
+        setInternalDraft({ ...internalConfig, systemPrompt });
+        setInternalPromptInput(systemPrompt || defaultPromptText);
+      }
       if (internalState) setInternalStatus(internalState);
+      setInternalDefaultPrompt(defaultPromptText);
     } catch (reason) {
       setError(String(reason));
     }
@@ -179,6 +188,7 @@ export function AIPage() {
     try {
       const saved = await tauriCommands.ai.internalConfigSet(internalDraft);
       setInternalDraft(saved);
+      setInternalPromptInput(saved.systemPrompt || internalDefaultPrompt);
       setInternalSaved(true);
       setTimeout(() => setInternalSaved(false), 1500);
     } catch (reason) {
@@ -347,6 +357,8 @@ export function AIPage() {
       2,
     );
   }, [status?.endpoint, token, translate]);
+
+  const usingCustomInternalPrompt = Boolean(internalDraft?.systemPrompt);
 
   return (
     <section className="flex h-full min-h-0 select-none flex-col">
@@ -535,6 +547,62 @@ export function AIPage() {
                   <p id="internal-include-frame-hint" className="mt-1.5 text-[11px] text-ink-muted">
                     {translate("mcp.includeFrameHint")}
                   </p>
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <label
+                        htmlFor="internal-system-prompt"
+                        className="text-xs font-medium text-ink"
+                      >
+                        {translate("mcp.internalPrompt")}
+                      </label>
+                      <span
+                        className={
+                          usingCustomInternalPrompt
+                            ? "rounded-md border border-brand/30 bg-brand/10 px-1.5 py-0.5 text-[10px] font-medium text-brand"
+                            : "rounded-md border border-subtle px-1.5 py-0.5 text-[10px] text-ink-muted"
+                        }
+                      >
+                        {translate(
+                          usingCustomInternalPrompt
+                            ? "mcp.internalPromptCustom"
+                            : "mcp.internalPromptDefault",
+                        )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={internalBusy || !usingCustomInternalPrompt}
+                      onClick={() => {
+                        updateInternal({ systemPrompt: "" });
+                        setInternalPromptInput(internalDefaultPrompt);
+                      }}
+                      className="rounded-md border border-subtle px-2.5 py-1 text-[11px] text-ink-muted hover:bg-slate-50 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.03]"
+                    >
+                      {translate("mcp.internalPromptReset")}
+                    </button>
+                  </div>
+                  <textarea
+                    id="internal-system-prompt"
+                    rows={10}
+                    maxLength={8000}
+                    value={internalPromptInput}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setInternalPromptInput(next);
+                      updateInternal({ systemPrompt: next });
+                    }}
+                    className="mt-1.5 w-full resize-y rounded-md border border-subtle bg-transparent px-3 py-2 text-[12px] leading-relaxed text-ink outline-none focus:border-brand/50"
+                  />
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <p className="min-w-0 flex-1 basis-60 text-[11px] leading-relaxed text-ink-muted">
+                      {translate("mcp.internalPromptHint")}
+                    </p>
+                    <span className="numeric shrink-0 text-[11px] text-ink-muted">
+                      {internalPromptInput.length}{" " + translate("mcp.characterLimit")}
+                    </span>
+                  </div>
                 </div>
                 <div>
                   <label className="flex items-center gap-2">
