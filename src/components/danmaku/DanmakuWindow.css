@@ -61,9 +61,19 @@
 }
 .danmaku-window-audio {
   display: flex;
+  min-width: 0;
   align-items: center;
-  gap: 8px;
-  padding: 4px 12px;
+  gap: 4px;
+  padding: 4px 8px;
+}
+.danmaku-room-tabs {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  margin: 0 2px 0 4px;
+  padding-left: 6px;
+  border-left: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
 }
 .danmaku-window-audio > .numeric {
   margin-left: auto;

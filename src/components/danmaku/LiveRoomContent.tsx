@@ -1,6 +1,9 @@
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Gift, MessageSquare } from "lucide-react";
 import { useTranslation } from "@/i18n";
+import { compactCount, computeGiftTotal, formatGiftTotal } from "@/lib/danmaku-stats";
+import { useDanmakuStore } from "@/stores/danmaku-store";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useWindowDock } from "@/hooks/useWindowDock";
 import { DanmakuColumn } from "@/components/danmaku/DanmakuColumn";
@@ -10,7 +13,80 @@ import { AiInsightsPanel } from "@/components/danmaku/AiInsightsPanel";
 const appWindow = getCurrentWindow();
 
 /** 宽屏双列断点：两列各留约 250px；低于此宽度单列 + 顶部按钮切换 */
-const WIDE_LAYOUT_QUERY = "(min-width: 520px)";
+export const WIDE_LAYOUT_QUERY = "(min-width: 520px)";
+export type LiveRoomTab = "danmaku" | "gift" | "ai";
+
+/** 窄窗内容页签（弹幕 / 礼物 / AI）：放在音频栏中间，与音频控制、状态栏合并成一行。
+ *  弹幕/礼物用图标承载数量与营收，减少顶栏独立状态项。 */
+export function LiveRoomTabs({
+  activeTab,
+  onChange,
+}: {
+  activeTab: LiveRoomTab;
+  onChange: (tab: LiveRoomTab) => void;
+}) {
+  const { t } = useTranslation("danmaku");
+  const { t: translate } = useTranslation("desktop");
+  const danmakuCount = useDanmakuStore((state) => state.danmakuCount);
+  const giftMessages = useDanmakuStore((state) => state.giftMessages);
+  const giftTotal = useMemo(() => computeGiftTotal(giftMessages), [giftMessages]);
+  const danmakuValue = compactCount(danmakuCount);
+  const giftValue = formatGiftTotal(giftTotal);
+
+  const tabs: { key: LiveRoomTab; label: string; content: ReactNode }[] = [
+    {
+      key: "danmaku",
+      label: t("messages"),
+      content: (
+        <>
+          <MessageSquare className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+          {danmakuValue ? <span className="tabular-nums">{danmakuValue}</span> : null}
+        </>
+      ),
+    },
+    {
+      key: "gift",
+      label: translate("liveWindow.gifts"),
+      content: (
+        <>
+          <Gift className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+          {giftValue ? <span className="tabular-nums">{giftValue}</span> : null}
+        </>
+      ),
+    },
+    {
+      key: "ai",
+      label: translate("liveWindow.aiTab"),
+      content: translate("liveWindow.aiTab"),
+    },
+  ];
+
+  return (
+    <div
+      data-interactive=""
+      className="danmaku-room-tabs flex shrink-0 items-center gap-0.5"
+      role="tablist"
+      aria-label={translate("liveWindow.contentTabs")}
+    >
+      {tabs.map(({ key, label, content }) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === key}
+          aria-label={label}
+          title={label}
+          onClick={() => onChange(key)}
+          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
+            activeTab === key ? "bg-brand/10 text-brand" : "text-ink-muted"
+          } hover:bg-[#ebebeb] dark:hover:bg-white/[0.04]`}
+        >
+          {content}
+        </button>
+      ))}
+    </div>
+  );
+}
 /** 侧边吸附展开动画期间抑制宽度变化重测的时长 */
 const DOCK_RESIZE_SUPPRESS_MS = 600;
 
@@ -36,6 +112,8 @@ export interface LiveRoomContentProps {
   onMention: (username: string) => void;
   locked: boolean;
   passthrough: boolean;
+  /** 当前内容页签（由外层与音频栏共享） */
+  activeTab: LiveRoomTab;
   /** 实时字幕层等覆盖在内容区上的浮层 */
   overlay?: ReactNode;
 }
@@ -43,7 +121,7 @@ export interface LiveRoomContentProps {
 /**
  * 直播弹幕内容区：
  * - 宽度足够时弹幕（左）与礼物（右）两列并排，中缝一条不可拖拽的分隔线；
- * - 小窗时只显示一列，顶部用按钮在弹幕 / 礼物 / AI 之间切换（默认弹幕）；
+ * - 小窗时只显示一列，页签由顶部音频栏统一承载（弹幕 / 礼物 / AI）；
  * - AI 页展示当前房间的实时解读结果。
  * 各栏自身是独立的 store 订阅组件，普通弹幕/礼物/活动消息互不触发重渲染。
  */
@@ -54,15 +132,11 @@ export const LiveRoomContent = memo(function LiveRoomContent({
   onMention,
   locked,
   passthrough,
+  activeTab,
   overlay,
 }: LiveRoomContentProps) {
-  const { t } = useTranslation("danmaku");
-  const { t: translate } = useTranslation("desktop");
   const isWide = useMediaQuery(WIDE_LAYOUT_QUERY);
-  const [activeTab, setActiveTab] = useState<"danmaku" | "gift" | "ai">("danmaku");
   const isAiView = activeTab === "ai";
-  // 宽屏双列模式没有 Tab 栏；AI 视图下保留 Tab 栏，方便切回弹幕/礼物
-  const showTabBar = !isWide || isAiView;
   const [giftFilter, setGiftFilter] = useState<GiftFilterState>({
     showGift: true,
     showSuperChat: true,
@@ -94,27 +168,6 @@ export const LiveRoomContent = memo(function LiveRoomContent({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {showTabBar && (
-          <div data-interactive="" className="flex shrink-0 items-center gap-1 px-2.5 py-1">
-            {([
-              ["danmaku", t("messages")],
-              ["gift", translate("liveWindow.gifts")],
-              ["ai", translate("liveWindow.aiTab")],
-            ] as const).map(([tab, label]) => (
-              <button
-                key={tab}
-                type="button"
-                aria-pressed={activeTab === tab}
-                onClick={() => setActiveTab(tab)}
-                className={`rounded px-1.5 py-0.5 text-xs transition ${
-                  activeTab === tab ? "bg-brand/10 text-brand" : "text-ink-muted"
-                } hover:bg-[#ebebeb] dark:hover:bg-white/[0.04]`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {isAiView ? (
             <AiInsightsPanel roomId={roomId} onBlankMouseDown={onBlankMouseDown} />

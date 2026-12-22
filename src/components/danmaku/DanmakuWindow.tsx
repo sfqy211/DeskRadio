@@ -73,6 +73,8 @@ export interface DanmakuWindowAudio {
   onTogglePlay: () => void;
   onToggleMute: () => void;
   onVolumeChange: (volume: number) => void;
+  /** 音频控制与状态之间的内容页签（窄窗弹幕/礼物/AI 切换） */
+  tabs?: ReactNode;
   status?: ReactNode;
 }
 
@@ -253,6 +255,7 @@ function DanmakuAudioControls({ audio }: { audio: DanmakuWindowAudio }) {
           />
         </div>
       </div>
+      {audio.tabs}
       {audio.status}
     </div>
   );

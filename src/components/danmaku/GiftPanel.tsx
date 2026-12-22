@@ -53,6 +53,7 @@ export function GiftPanel({
   const [selected, setSelected] = useState<SelectedGift | null>(null);
   const [count, setCount] = useState(1);
   const [sort, setSort] = useState<"default" | "amount">("default");
+  const [amountDescending, setAmountDescending] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [successText, setSuccessText] = useState<string | null>(null);
@@ -118,8 +119,27 @@ export function GiftPanel({
 
   const sortedGifts = useMemo(() => {
     if (!gifts || sort !== "amount") return gifts;
-    return [...gifts].sort((a, b) => b.price - a.price);
-  }, [gifts, sort]);
+    return [...gifts].sort((a, b) =>
+      amountDescending ? b.price - a.price : a.price - b.price
+    );
+  }, [gifts, sort, amountDescending]);
+
+  const handleSortChange = useCallback(
+    (next: "default" | "amount") => {
+      if (next === "default") {
+        setSort("default");
+        setAmountDescending(false);
+        return;
+      }
+      if (sort === "amount") {
+        setAmountDescending((value) => !value);
+        return;
+      }
+      setSort("amount");
+      setAmountDescending(false);
+    },
+    [sort]
+  );
 
   const handleSelect = (next: SelectedGift) => {
     setSelected(next);
@@ -298,12 +318,14 @@ export function GiftPanel({
                   },
                   {
                     value: "amount" as const,
-                    label: translate("gifts.sortAmount"),
-                    title: translate("gifts.sortAmountHint"),
+                    label: `${translate("gifts.sortAmount")} ${amountDescending ? "↓" : "↑"}`,
+                    title: amountDescending
+                      ? translate("gifts.sortAmountDescHint")
+                      : translate("gifts.sortAmountAscHint"),
                   },
                 ]}
                 value={sort}
-                onChange={setSort}
+                onChange={handleSortChange}
               />
             ) : (
               <p className="panel-note">{translate("gifts.bagHint")}</p>

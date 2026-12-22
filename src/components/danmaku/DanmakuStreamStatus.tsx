@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "@/i18n";
-import { formatNumber } from "@/i18n/format";
+import { compactCount, computeGiftTotal, formatGiftTotal } from "@/lib/danmaku-stats";
 import { usePanelDismiss } from "@/hooks/usePanelDismiss";
 import {
   DEFAULT_STATUS_BAR_MERGED,
@@ -24,8 +24,6 @@ import { useDanmakuStore } from "@/stores/danmaku-store";
 import { useSettingsStore } from "@/stores/settings-store";
 
 const STATUS_BAR_ICONS: Record<StatusBarItemKey, LucideIcon> = {
-  danmakuCount: MessageSquare,
-  giftTotal: Gift,
   superChatCount: CircleDollarSign,
   guardCount: Anchor,
   liveDuration: Clock,
@@ -34,21 +32,18 @@ const STATUS_BAR_ICONS: Record<StatusBarItemKey, LucideIcon> = {
   totalLikeCount: ThumbsUp,
 };
 
-function compactCount(value: number): string {
-  return value > 0 ? formatNumber(value, { notation: "compact", maximumFractionDigits: 1 }) : "";
-}
-
 /**
  * 弹幕窗口右上角信息栏：
- * - 默认只把「在线人数」「营收总数」单独显示在栏上，其余项目收进一个触发按钮，
- *   悬浮或点击后弹出全部合并项；
- * - 每一项即使暂无数据也保持渲染（值为空），有数据后再填入；
+ * - 默认单独显示直播时长与在线人数，其余项目收进一个触发按钮，悬浮或点击弹出；
+ * - 弹幕数与礼物营收默认由内容页签承载，仅在宽窗无页签时通过 showMessageCounts 回退显示；
  * - 合并/单独显示由 appearance.statusBarMerged 配置。
  */
 export const DanmakuStreamStatus = memo(function DanmakuStreamStatus({
   liveDuration,
+  showMessageCounts = false,
 }: {
   liveDuration: string | null;
+  showMessageCounts?: boolean;
 }) {
   const { t: translate } = useTranslation("desktop");
   const wsStatus = useDanmakuStore((state) => state.wsStatus);
@@ -72,23 +67,9 @@ export const DanmakuStreamStatus = memo(function DanmakuStreamStatus({
     setOpen(false);
   }, []);
 
-  const giftTotal = useMemo(() => {
-    let total = 0;
-    for (const m of giftMessages) {
-      if (m.type === "gift") {
-        total += (m.price ?? 0) * (m.count ?? 1) / 1000; // 金瓜子 → 人民币
-      } else if (m.type === "superChat") {
-        total += m.price ?? 0; // SC price 已是人民币
-      }
-    }
-    return total;
-  }, [giftMessages]);
+  const giftTotal = useMemo(() => computeGiftTotal(giftMessages), [giftMessages]);
 
   const values: Record<StatusBarItemKey, string> = {
-    danmakuCount: danmakuCount > 0 ? String(danmakuCount) : "",
-    giftTotal: giftTotal > 0
-      ? formatNumber(giftTotal, { style: "currency", currency: "CNY", currencyDisplay: "narrowSymbol" })
-      : "",
     superChatCount: superChatCount > 0 ? String(superChatCount) : "",
     guardCount: guardCount > 0 ? String(guardCount) : "",
     liveDuration: liveDuration ?? "",
@@ -102,10 +83,22 @@ export const DanmakuStreamStatus = memo(function DanmakuStreamStatus({
   usePanelDismiss({ open: open && mergedItems.length > 0, onClose: close, ignoreRef: hostRef });
 
   return (
-    <div className="ml-auto flex items-center gap-3 text-[11px] text-ink-muted">
+    <div className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-ink-muted">
       {wsStatus === "connecting" || wsStatus === "reconnecting" || wsStatus === "error" ? (
         <span role="status" title={wsError ?? undefined}>
           {translate(wsStatus === "error" ? "liveWindow.connectionError" : `liveWindow.${wsStatus}`)}
+        </span>
+      ) : null}
+      {showMessageCounts && danmakuCount > 0 ? (
+        <span className="flex items-center gap-1" title={translate("liveWindow.statusDanmakuCount")}>
+          <MessageSquare className="h-3 w-3" />
+          <span className="tabular-nums">{compactCount(danmakuCount)}</span>
+        </span>
+      ) : null}
+      {showMessageCounts && giftTotal > 0 ? (
+        <span className="flex items-center gap-1" title={translate("liveWindow.statusGiftTotal")}>
+          <Gift className="h-3 w-3" />
+          <span className="tabular-nums">{formatGiftTotal(giftTotal)}</span>
         </span>
       ) : null}
       {standaloneItems.map((key) => {

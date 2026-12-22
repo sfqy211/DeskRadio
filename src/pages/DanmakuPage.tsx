@@ -26,7 +26,13 @@ import {
 import { FilterPanel } from "@/components/danmaku/FilterPanel";
 import { SubtitleOverlay } from "@/components/danmaku/SubtitleOverlay";
 import { DanmakuStreamStatus } from "@/components/danmaku/DanmakuStreamStatus";
-import { LiveRoomContent } from "@/components/danmaku/LiveRoomContent";
+import {
+  LiveRoomContent,
+  LiveRoomTabs,
+  WIDE_LAYOUT_QUERY,
+  type LiveRoomTab,
+} from "@/components/danmaku/LiveRoomContent";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useDanmaku } from "@/hooks/useDanmaku";
 import { useAutoLike } from "@/hooks/useAutoLike";
 import { useAutoSend } from "@/hooks/useAutoSend";
@@ -339,6 +345,10 @@ export function DanmakuPage() {
   // 弹幕窗外观：功能栏形态与收起条样式（旧数据缺字段时按默认）
   const danmakuWindow = useSettingsStore((s) => s.settings.appearance.danmakuWindow);
   const compactBar = (danmakuWindow?.functionBar ?? "pinned") === "compact";
+  const isWideLayout = useMediaQuery(WIDE_LAYOUT_QUERY);
+  const [activeRoomTab, setActiveRoomTab] = useState<LiveRoomTab>("danmaku");
+  // 宽窗双列时无页签；只有 AI 视图需要保留页签以便切回
+  const showRoomTabs = !isWideLayout || activeRoomTab === "ai";
   const [barMenuOpen, setBarMenuOpen] = useState(false);
   useEffect(() => { setBarMenuOpen(false); }, [roomId]);
   const sttAvailable = useSettingsStore((s) => s.sttAvailable);
@@ -720,7 +730,10 @@ export function DanmakuPage() {
           else audioToggleMute();
         },
         onVolumeChange: (volume) => { if (audioMuted) audioToggleMute(); audioSetVolume(volume / 100); },
-        status: <DanmakuStreamStatus liveDuration={liveDuration} />,
+        tabs: showRoomTabs ? (
+          <LiveRoomTabs activeTab={activeRoomTab} onChange={setActiveRoomTab} />
+        ) : undefined,
+        status: <DanmakuStreamStatus liveDuration={liveDuration} showMessageCounts={!showRoomTabs} />,
       }}
       footer={
         /* 发送栏 */
@@ -901,6 +914,7 @@ export function DanmakuPage() {
         onMention={handleMention}
         locked={win.locked}
         passthrough={win.passthrough}
+        activeTab={activeRoomTab}
         overlay={sttAvailable && sttSettings.enabled ? <SubtitleOverlay text={sttText} isSpeaking={sttSpeaking} /> : null}
       />
 
