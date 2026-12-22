@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "@/i18n";
 import { DanmakuMessageItem } from "@/components/danmaku/DanmakuMessageItem";
+import { ActivityActionIcon, describeActivity } from "@/components/danmaku/ActivityActionIcon";
 import { VirtualMessageList, type MessageListCommonProps } from "@/components/danmaku/VirtualMessageList";
 import { useDividerDrag } from "@/hooks/useDividerDrag";
 import { useDanmakuStore } from "@/stores/danmaku-store";
@@ -42,20 +43,26 @@ const ActivityLatestContent = memo(function ActivityLatestContent(props: Message
 
   return (
     <div
-      className="danmaku-activity-latest flex h-full items-center overflow-hidden px-2.5"
+      className="danmaku-activity-latest flex w-full items-center overflow-hidden px-2.5 py-1"
       onMouseDown={props.onBlankMouseDown}
       onContextMenu={(event) => {
         if (!import.meta.env.DEV && event.target === event.currentTarget) event.preventDefault();
       }}
     >
       {latest ? (
-        <div className="w-full pointer-events-none">
-          <DanmakuMessageItem
-            item={latest}
-            fontSize={props.fontSize}
-            cachedEmotUrls={props.cachedEmotUrls}
-            onMention={props.onMention}
-          />
+        <div
+          className="flex min-w-0 flex-1 items-center gap-1.5 pointer-events-none"
+          title={describeActivity(latest)}
+        >
+          <ActivityActionIcon item={latest} />
+          <div className="min-w-0 flex-1">
+            <DanmakuMessageItem
+              item={latest}
+              fontSize={props.fontSize}
+              cachedEmotUrls={props.cachedEmotUrls}
+              onMention={props.onMention}
+            />
+          </div>
         </div>
       ) : (
         <span className="text-xs text-ink-muted select-none pointer-events-none">
@@ -117,7 +124,8 @@ const ActivityScrollContent = memo(function ActivityScrollContent(props: Message
         messages={messages}
         dropped={dropped}
         emptyText={translate("liveWindow.noActivity")}
-        scrollClassName={DANMAKU_LIST_CLASS}
+        scrollClassName={`${DANMAKU_LIST_CLASS} danmaku-activity-scroll`}
+        activityIcons
         disableBlankContextMenu
       />
     </>
@@ -178,13 +186,13 @@ export const DanmakuColumn = memo(function DanmakuColumn(props: MessageListCommo
         </div>
       )}
 
-      {/* 活动栏（进场/点赞）— 三态：scroll 可拖拽滚动 / latest 固定一行 / hidden 隐藏 */}
+      {/* 活动栏（进场/点赞）— 三态：scroll 可拖拽滚动 / latest 单行 / hidden 隐藏 */}
       {activityBarMode !== "hidden" && (
         <div
           className="relative flex shrink-0 flex-col overflow-hidden"
           style={
             activityBarMode === "latest"
-              ? { height: 32 }
+              ? { minHeight: 32 }
               : { flex: 1 - activityRatio, minHeight: 0 }
           }
         >

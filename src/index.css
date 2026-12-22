@@ -171,22 +171,43 @@ textarea,
   background-color: rgb(var(--brand-rgb) / calc(var(--bg-a) * 0.14));
 }
 
-/* ── 活动栏「只看最新」的单行约束 ──
-   状态条固定 32px 高，只够一行；进场消息的昵称没有长度上限，换行后两行会被
-   垂直居中并上下裁切。这里只压缩昵称（省略号），给后面的动作文字留出空间，
-   动作文字本身始终单行显示。 */
+/* ── 活动栏动态行 ──
+   动作由前置图标区分，动作文案与共享组件的默认进场标记隐藏（悬停图标可看原文案）。
+   「只看最新」保持单行、高度稳定：昵称占满剩余宽度，过长时末尾省略；
+   可滚动列表允许自然换行。 */
+.danmaku-activity-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.danmaku-activity-icon {
+  height: 24px;
+}
+.danmaku-activity-latest .danmaku-message {
+  margin-bottom: 0;
+}
 .danmaku-activity-latest .danmaku-message-content {
-  display: block;
+  display: flex;
+  align-items: center;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
 }
+.danmaku-activity-latest .danmaku-message-content > * {
+  flex-shrink: 0;
+}
 .danmaku-activity-latest .danmaku-username {
-  display: inline-block;
-  max-width: calc(100% - 8em);
+  flex-shrink: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  vertical-align: bottom;
+}
+.danmaku-activity-latest .danmaku-entry-mark,
+.danmaku-activity-latest .danmaku-message-content > .danmaku-body,
+.danmaku-activity-scroll .danmaku-entry-mark,
+.danmaku-activity-scroll .danmaku-message-content > .danmaku-body {
+  display: none;
 }
 
 /* ── 侧边吸附收起条 ──

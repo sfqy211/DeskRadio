@@ -353,11 +353,12 @@ fn gift_family_command(username: Option<&str>) -> Value {
     }
 }
 
-fn entry_command(username: Option<&str>) -> Value {
+fn entry_command(username: Option<&str>, msg_type: Option<u64>) -> Value {
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let (default_uid, default_name) = mock_user(seq);
     let name = username.unwrap_or(default_name);
-    let msg_type = 1 + (seq % 3); // 1 进场 / 2 关注 / 3 分享
+    // 1 进场 / 2 关注 / 3 分享 / 4 特别关注 / 5 互相关注
+    let msg_type = msg_type.unwrap_or(1 + (seq % 3));
     json!({
         "cmd": "INTERACT_WORD",
         "data": {
@@ -394,6 +395,7 @@ fn manual_command(
     content: Option<&str>,
     price: Option<u64>,
     count: Option<u64>,
+    msg_type: Option<u64>,
 ) -> Option<Value> {
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let (uid, default_name) = mock_user(seq);
@@ -411,7 +413,7 @@ fn manual_command(
         )),
         "superChat" => Some(sc_command(name, uid, seq, content, price.unwrap_or(30))),
         "guard" => Some(guard_command(name, uid, seq)),
-        "entry" => Some(entry_command(username)),
+        "entry" => Some(entry_command(username, msg_type)),
         "like" => Some(like_command(username)),
         "live" => Some(live_command()),
         "preparing" => Some(preparing_command()),
@@ -463,7 +465,7 @@ async fn run_generator(state: Arc<StdMutex<MockState>>) {
         }
         if now >= last_entry + Duration::from_secs(12) {
             last_entry = now;
-            publish(entry_command(None));
+            publish(entry_command(None, None));
         }
         if now >= last_like + Duration::from_secs(7) {
             last_like = now;
@@ -752,6 +754,7 @@ async fn apply_control(state: &Arc<StdMutex<MockState>>, path: &str, payload: &V
                 get_str(payload, "content"),
                 price,
                 get_u64(payload, "count"),
+                get_u64(payload, "msgType"),
             ) {
                 Some(command) => {
                     publish(command);

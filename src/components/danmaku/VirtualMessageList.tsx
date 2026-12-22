@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown } from "lucide-react";
 import { useAutoScroll } from "@/hooks/useAutoScroll";
+import { ActivityActionIcon, describeActivity } from "@/components/danmaku/ActivityActionIcon";
 import { DanmakuMessageItem } from "@/components/danmaku/DanmakuMessageItem";
 import type { DanmakuMessage } from "@/types/danmaku";
 
@@ -35,6 +36,8 @@ export interface VirtualMessageListProps extends MessageListCommonProps {
   emptyText: string;
   /** 滚动容器内边距（各栏沿用旧布局的 padding） */
   scrollClassName: string;
+  /** 活动栏列表：每行前置动作图标区分进场/点赞/关注等（并隐藏原始动作文案） */
+  activityIcons?: boolean;
   /** 生产环境禁用空白区域右键菜单（开发环境保留元素检查） */
   disableBlankContextMenu?: boolean;
 }
@@ -54,6 +57,7 @@ export function VirtualMessageList({
   scrollResetKey,
   suppressResizeUntilRef,
   onBlankMouseDown,
+  activityIcons = false,
   disableBlankContextMenu = false,
 }: VirtualMessageListProps) {
   const { scrollRef, attachScrollRef, isAtBottom, checkAtBottom, scrollToBottom } = useAutoScroll(messages);
@@ -186,12 +190,26 @@ export function VirtualMessageList({
                   className="absolute top-0 left-0 w-full"
                   style={{ transform: `translateY(${virtualItem.start}px)` }}
                 >
-                  <DanmakuMessageItem
-                    item={item}
-                    fontSize={fontSize}
-                    cachedEmotUrls={cachedEmotUrls}
-                    onMention={onMention}
-                  />
+                  {activityIcons ? (
+                    <div className="danmaku-activity-row" title={describeActivity(item)}>
+                      <ActivityActionIcon item={item} />
+                      <div className="min-w-0 flex-1">
+                        <DanmakuMessageItem
+                          item={item}
+                          fontSize={fontSize}
+                          cachedEmotUrls={cachedEmotUrls}
+                          onMention={onMention}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <DanmakuMessageItem
+                      item={item}
+                      fontSize={fontSize}
+                      cachedEmotUrls={cachedEmotUrls}
+                      onMention={onMention}
+                    />
+                  )}
                 </div>
               );
             })}
