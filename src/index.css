@@ -210,6 +210,26 @@ textarea,
   display: none;
 }
 
+/* ── 榜前三徽章：与粉丝牌保持一致的圆角与紧凑尺寸 ──
+   共享组件以内联样式写死 18px 高和 0 4px 内边距，这里用更高的选择器
+   收敛为粉丝牌同款 4px 圆角、11px 字号、1.25 行高与随字号缩放的内边距；
+   底色改参考图的低饱和纯色（黄/灰/橙粉），配黑字，去掉高饱和渐变。 */
+span.danmaku-contribution-rank {
+  height: auto !important;
+  padding: 0.09em 0.45em !important;
+  border-radius: 4px;
+  color: #000000;
+  line-height: 1.25;
+  background-image: none;
+  background-color: #fdb492;
+}
+span.danmaku-contribution-rank-1 {
+  background-color: #ffdd33;
+}
+span.danmaku-contribution-rank-2 {
+  background-color: #dddddd;
+}
+
 /* ── 侧边吸附收起条 ──
    跟随亮/暗主题：亮色用浅色玻璃 + 深色描边，暗色用半透明墨色。
    之前写死 bg-slate-900/75，导致亮色主题下也是一条深色块。 */
