@@ -488,3 +488,26 @@
   cursor: not-allowed;
   opacity: 0.45;
 }
+
+/* 弹幕窗底部 sheet 面板：背景透明，直接复用窗口背景色与 --bg-a 透明度；
+   面板在内容区底部占位，上方弹幕列表被压缩，不会透出到面板后面。 */
+.danmaku-window .panel-shell[data-variant="sheet"] {
+  --panel-bg: transparent;
+  --panel-border: rgb(15 23 42 / calc(var(--bg-a, 0.6) * 0.1 + 0.04));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / calc(var(--bg-a, 0.6) * 0.28));
+}
+.dark .danmaku-window .panel-shell[data-variant="sheet"] {
+  --panel-border: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+/* 弹幕窗内的菜单浮层保持原玻璃底，避免与下方内容混在一起看不清。 */
+.danmaku-window .panel-shell[data-variant="menu"] {
+  --panel-bg: rgb(248 250 252 / calc(var(--bg-a, 0.6) * 0.75 + 0.3));
+  backdrop-filter: blur(calc(var(--bg-a, 0.6) * 14px)) saturate(calc(1 + var(--bg-a, 0.6) * 0.2));
+  -webkit-backdrop-filter: blur(calc(var(--bg-a, 0.6) * 14px)) saturate(calc(1 + var(--bg-a, 0.6) * 0.2));
+}
+.dark .danmaku-window .panel-shell[data-variant="menu"] {
+  --panel-bg: rgb(42 42 47 / calc(var(--bg-a, 0.6) * 0.75 + 0.3));
+}

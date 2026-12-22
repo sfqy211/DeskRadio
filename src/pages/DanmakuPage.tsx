@@ -892,7 +892,7 @@ export function DanmakuPage() {
     >
       {(win) => (
       <>
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {/* 上方区域：宽度足够时弹幕/礼物左右并排；小窗单列 + 顶部按钮切换 */}
       <LiveRoomContent
         roomId={roomId ?? 0}
@@ -904,9 +904,9 @@ export function DanmakuPage() {
         overlay={sttAvailable && sttSettings.enabled ? <SubtitleOverlay text={sttText} isSpeaking={sttSpeaking} /> : null}
       />
 
-      {/* 浮动面板（覆盖在内容区上方） */}
+      {/* 浮动面板（占据内容区底部，压缩上方列表；背景透明以复用窗口背景色与透明度） */}
       {activePanel && (
-      <div ref={panelHostRef} className="absolute inset-x-0 bottom-0 z-20">
+      <div ref={panelHostRef} className="relative z-20 w-full min-w-0 shrink-0">
         {settingsOpen && (
           <FloatingPanel title={translate("liveWindow.appearance")} onClose={() => setActivePanel(null)}>
             <DanmakuWindowAppearanceSettings>

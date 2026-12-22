@@ -148,24 +148,25 @@ textarea,
 .danmaku-bg-panel {
   background-color: transparent;
 }
-/* 仅完整窗口的直接标题/音频/发送区域带一层薄膜；按钮与仅输入框模式不受影响。 */
+/* 完整窗口的标题/音频/发送区域共用一层比窗口底略实的玻璃：
+   透明度跟随 --bg-a 设置，叠加后只比主背景稍微不透明一点（有区分但不泛白）；
+   输入行再在其上叠一层更亮的玻璃与高光描边，与操作栏面板拉开层次。 */
 .danmaku-bg-main > .danmaku-bg-bar,
 .danmaku-bg-main > .danmaku-bg-panel {
-  background-color: rgb(255 255 255 / calc(var(--bg-a) * 0.08));
+  background-color: rgb(255 255 255 / calc(var(--bg-a) * 0.12));
 }
 .dark .danmaku-bg-main > .danmaku-bg-bar,
 .dark .danmaku-bg-main > .danmaku-bg-panel {
-  background-color: rgb(255 255 255 / calc(var(--bg-a) * 0.025));
+  background-color: rgb(16 18 28 / calc(var(--bg-a) * 0.35));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / calc(var(--bg-a) * 0.05));
 }
 .danmaku-bg-main > .danmaku-bg-panel > .danmaku-bg-bar {
-  background-color: rgb(255 255 255 / calc(var(--bg-a) * 0.12));
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / calc(var(--bg-a) * 0.24)), inset 0 1px 0 rgb(255 255 255 / calc(var(--bg-a) * 0.34));
-  backdrop-filter: blur(calc(var(--bg-a) * 10px));
-  -webkit-backdrop-filter: blur(calc(var(--bg-a) * 10px));
+  background-color: rgb(255 255 255 / calc(var(--bg-a) * 0.16));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / calc(var(--bg-a) * 0.22)), inset 0 1px 0 rgb(255 255 255 / calc(var(--bg-a) * 0.28));
 }
 .dark .danmaku-bg-main > .danmaku-bg-panel > .danmaku-bg-bar {
-  background-color: rgb(255 255 255 / calc(var(--bg-a) * 0.04));
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / calc(var(--bg-a) * 0.07)), inset 0 1px 0 rgb(255 255 255 / calc(var(--bg-a) * 0.06));
+  background-color: rgb(255 255 255 / calc(var(--bg-a) * 0.05));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / calc(var(--bg-a) * 0.08)), inset 0 1px 0 rgb(255 255 255 / calc(var(--bg-a) * 0.06));
 }
 .danmaku-btn-active {
   background-color: rgb(var(--brand-rgb) / calc(var(--bg-a) * 0.14));
@@ -228,6 +229,25 @@ span.danmaku-contribution-rank-1 {
 }
 span.danmaku-contribution-rank-2 {
   background-color: #dddddd;
+}
+
+/* ── 房管标识：盾牌勾图标，移到荣耀等级/粉丝牌之后、昵称之前 ──
+   共享组件的「房」字圆标排在荣耀等级前，且中文字形居中受字体度量影响；
+   这里隐藏原圆标，在昵称（无昵称时退到正文）前用同色 SVG 蒙版渲染图标。 */
+.danmaku-message .danmaku-admin-badge {
+  display: none;
+}
+.danmaku-message:has(.danmaku-admin-badge) .danmaku-username::before,
+.danmaku-message:has(.danmaku-admin-badge):not(:has(.danmaku-username)) .danmaku-body::before {
+  content: "";
+  display: inline-block;
+  width: 17px;
+  height: 17px;
+  margin-right: 3px;
+  vertical-align: -0.2em;
+  background-color: var(--dm-admin-text);
+  -webkit-mask: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTIwIDEzYzAgNS0zLjUgNy41LTcuNjYgOC45NWExIDEgMCAwIDEtLjY3LS4wMUM3LjUgMjAuNSA0IDE4IDQgMTNWNmExIDEgMCAwIDEgMS0xYzIgMCA0LjUtMS4yIDYuMjQtMi43MmExLjE3IDEuMTcgMCAwIDEgMS41MiAwQzE0LjUxIDMuODEgMTcgNSAxOSA1YTEgMSAwIDAgMSAxIDF6Ii8+PHBhdGggZD0ibTkgMTIgMiAyIDQtNCIvPjwvc3ZnPg==") center / contain no-repeat;
+  mask: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTIwIDEzYzAgNS0zLjUgNy41LTcuNjYgOC45NWExIDEgMCAwIDEtLjY3LS4wMUM3LjUgMjAuNSA0IDE4IDQgMTNWNmExIDEgMCAwIDEgMS0xYzIgMCA0LjUtMS4yIDYuMjQtMi43MmExLjE3IDEuMTcgMCAwIDEgMS41MiAwQzE0LjUxIDMuODEgMTcgNSAxOSA1YTEgMSAwIDAgMSAxIDF6Ii8+PHBhdGggZD0ibTkgMTIgMiAyIDQtNCIvPjwvc3ZnPg==") center / contain no-repeat;
 }
 
 /* ── 侧边吸附收起条 ──
