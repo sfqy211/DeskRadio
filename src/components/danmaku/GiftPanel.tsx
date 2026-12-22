@@ -2,7 +2,7 @@ import { useTranslation as useDesktopTranslation, i18n as desktopI18n } from "@/
 import { formatNumber } from "@/i18n/format";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Coins, RefreshCw, Send, Wheat } from "lucide-react";
-import { PanelButton, PanelEmpty, PanelNote, PanelTabs } from "@/components/ui/DanmakuPanel";
+import { PanelButton, PanelEmpty, PanelSegmented, PanelTabs } from "@/components/ui/DanmakuPanel";
 import { FloatingPanel } from "@/components/danmaku/FloatingPanel";
 import { ProxiedImage } from "@/components/ui/ProxiedImage";
 import { tauriCommands, type BiliResponse, type SendGiftOptions } from "@/lib/tauri";
@@ -52,7 +52,7 @@ export function GiftPanel({
 
   const [selected, setSelected] = useState<SelectedGift | null>(null);
   const [count, setCount] = useState(1);
-  const [confirming, setConfirming] = useState(false);
+  const [sort, setSort] = useState<"default" | "amount">("default");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [successText, setSuccessText] = useState<string | null>(null);
@@ -116,10 +116,14 @@ export function GiftPanel({
   const selectedName =
     selected?.kind === "panel" ? selected.gift.name : selected?.item.giftName ?? "";
 
+  const sortedGifts = useMemo(() => {
+    if (!gifts || sort !== "amount") return gifts;
+    return [...gifts].sort((a, b) => b.price - a.price);
+  }, [gifts, sort]);
+
   const handleSelect = (next: SelectedGift) => {
     setSelected(next);
     setCount(1);
-    setConfirming(false);
     setSendError(null);
   };
 
@@ -145,7 +149,6 @@ export function GiftPanel({
       setSuccessText(desktopI18n.t("desktop:gifts.sent", { value: name, value2: effectiveCount }));
       setSelected(null);
       setCount(1);
-      setConfirming(false);
       // 乐观更新本地余额/背包：发送成功即权威凭证，前端按单价×数量直接扣减。
       // getInfoByUser/bag_list 有服务端缓存，发送后立即拉取会拿到旧值覆盖正确数，
       // 因此这里不做接口刷新，下次面板打开时重新拉取校正。
@@ -175,7 +178,6 @@ export function GiftPanel({
       }
     } catch (e) {
       setSendError(extractErrorMessage(e, desktopI18n.t("desktop:gifts.sendFailed")));
-      setConfirming(false);
     } finally {
       setSending(false);
     }
@@ -207,80 +209,56 @@ export function GiftPanel({
     "bg-[var(--panel-control-bg)] hover:bg-[var(--panel-hover)]";
 
   const actionFooter = selected ? (
-    confirming && isGold ? (
-      <div className="w-full space-y-2">
-        <p className="text-xs text-ink">
-          {translate("gifts.confirmCost") + " "}<span className="font-medium text-amber-500">{totalLabel}</span>{" "}
-          {translate("gifts.sendVerb") + " "}{selectedName} ×{effectiveCount}？
-        </p>
-        <PanelNote>
-          {translate("gifts.goldBalance")}{wallet ? formatYuan(wallet.gold) : "—"}
-          {wallet && <span className="ml-1">{translate("gifts.goldUnits", { value: formatNumber(wallet.gold) })}</span>}
-        </PanelNote>
-        <div className="flex gap-2">
-          <PanelButton
-            variant="primary"
-            disabled={sending || sendBlocked}
-            onClick={() => void handleSend()}
+    <div className="flex w-full flex-wrap items-center gap-2">
+      <span className="text-xs text-ink">
+        {selectedName} ×{effectiveCount}
+        {(isGold || silverUnitPrice > 0) && (
+          <span className="ml-1 text-ink-muted">{translate("gifts.total") + " "}{totalLabel}</span>
+        )}
+      </span>
+      <div className="flex items-center gap-1">
+        {COUNT_PRESETS.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            onClick={() => setCount(preset)}
+            className={`rounded-md px-2 py-0.5 text-[11px] transition ${
+              count === preset
+                ? "bg-brand/10 text-brand"
+                : "bg-[var(--panel-control-bg)] text-ink-muted hover:bg-[var(--panel-hover)]"
+            }`}
           >
-            <Send className="h-3 w-3" />
-            {sending ? translate("gifts.sending") : translate("gifts.confirm")}
-          </PanelButton>
-          <PanelButton onClick={() => setConfirming(false)}>{translate("gifts.cancel")}</PanelButton>
-        </div>
-      </div>
-    ) : (
-      <div className="flex w-full flex-wrap items-center gap-2">
-        <span className="text-xs text-ink">
-          {selectedName} ×{effectiveCount}
-          {!isGold && silverUnitPrice > 0 && (
-            <span className="ml-1 text-ink-muted">{translate("gifts.total") + " "}{totalLabel}</span>
-          )}
-        </span>
-        <div className="flex items-center gap-1">
-          {COUNT_PRESETS.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => setCount(preset)}
-              className={`rounded-md px-2 py-0.5 text-[11px] transition ${
-                count === preset
-                  ? "bg-brand/10 text-brand"
-                  : "bg-[var(--panel-control-bg)] text-ink-muted hover:bg-[var(--panel-hover)]"
-              }`}
-            >
-              {preset}
-            </button>
-          ))}
-          {selected.kind === "bag" && bagGiftNum > 0 && (
-            <button
-              type="button"
-              onClick={() => setCount(bagGiftNum)}
-              className={`rounded-md px-2 py-0.5 text-[11px] transition ${
-                effectiveCount === bagGiftNum
-                  ? "bg-brand/10 text-brand"
-                  : "bg-[var(--panel-control-bg)] text-ink-muted hover:bg-[var(--panel-hover)]"
-              }`}
-            >
-              {translate("gifts.all")}
-            </button>
-          )}
-        </div>
-        {sendBlocked ? (
-          <span className="ml-auto text-[11px] text-ink-muted">{translate("gifts.missingStreamer")}</span>
-        ) : (
-          <PanelButton
-            variant="primary"
-            disabled={sending}
-            onClick={() => (isGold ? setConfirming(true) : void handleSend())}
-            className="ml-auto"
+            {preset}
+          </button>
+        ))}
+        {selected.kind === "bag" && bagGiftNum > 0 && (
+          <button
+            type="button"
+            onClick={() => setCount(bagGiftNum)}
+            className={`rounded-md px-2 py-0.5 text-[11px] transition ${
+              effectiveCount === bagGiftNum
+                ? "bg-brand/10 text-brand"
+                : "bg-[var(--panel-control-bg)] text-ink-muted hover:bg-[var(--panel-hover)]"
+            }`}
           >
-            <Send className="h-3 w-3" />
-            {sending ? translate("gifts.sending") : isGold ? formatYuan(goldUnitPrice * effectiveCount) : translate("gifts.send")}
-          </PanelButton>
+            {translate("gifts.all")}
+          </button>
         )}
       </div>
-    )
+      {sendBlocked ? (
+        <span className="ml-auto text-[11px] text-ink-muted">{translate("gifts.missingStreamer")}</span>
+      ) : (
+        <PanelButton
+          variant="primary"
+          disabled={sending}
+          onClick={() => void handleSend()}
+          className="ml-auto"
+        >
+          <Send className="h-3 w-3" />
+          {sending ? translate("gifts.sending") : translate("gifts.send")}
+        </PanelButton>
+      )}
+    </div>
   ) : undefined;
 
   return (
@@ -309,19 +287,37 @@ export function GiftPanel({
               onChange={(value) => { setTab(value); setSelected(null); }}
               ariaLabel={translate("gifts.type")}
             />
-            <p className="panel-note">
-              {tab === "gifts" ? translate("gifts.goldHint") : translate("gifts.bagHint")}
-            </p>
+            {tab === "gifts" ? (
+              <PanelSegmented
+                ariaLabel={translate("gifts.sort")}
+                items={[
+                  {
+                    value: "default" as const,
+                    label: translate("gifts.sortDefault"),
+                    title: translate("gifts.sortDefaultHint"),
+                  },
+                  {
+                    value: "amount" as const,
+                    label: translate("gifts.sortAmount"),
+                    title: translate("gifts.sortAmountHint"),
+                  },
+                ]}
+                value={sort}
+                onChange={setSort}
+              />
+            ) : (
+              <p className="panel-note">{translate("gifts.bagHint")}</p>
+            )}
           </div>
 
           {/* 礼物格子：固定两行高度，更多礼物在内部滚动 */}
           {tab === "gifts" ? (
-            (gifts?.length ?? 0) === 0 ? (
+            (sortedGifts?.length ?? 0) === 0 ? (
               <PanelEmpty>{translate("gifts.noGifts")}</PanelEmpty>
             ) : (
               <div className={gridMaxHeightClass + " overflow-y-auto"}>
                 <div className="grid grid-cols-5 gap-px">
-                  {gifts?.map((gift) => {
+                  {sortedGifts?.map((gift) => {
                     const active =
                       selected?.kind === "panel" && selected.gift.id === gift.id;
                     const gold = gift.coinType === "gold";
