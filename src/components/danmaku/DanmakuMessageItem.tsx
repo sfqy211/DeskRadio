@@ -1,9 +1,9 @@
 import { memo, useMemo } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  DanmakuMessageItem as SharedDanmakuMessageItem,
+  MessageItemView,
   type DanmakuMessageItemProps,
-} from "@danmaku-kit/ui";
+} from "@/components/danmaku/MessageItemView";
 import { ProxiedImage } from "@/components/ui/ProxiedImage";
 import { useDanmakuStore } from "@/stores/danmaku-store";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -80,7 +80,7 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem(props: Client
     : props.item;
 
   return (
-    <SharedDanmakuMessageItem
+    <MessageItemView
       {...props}
       item={item}
       labels={labels}

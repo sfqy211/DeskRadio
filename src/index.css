@@ -231,23 +231,21 @@ span.danmaku-contribution-rank-2 {
   background-color: #dddddd;
 }
 
-/* ── 房管标识：盾牌勾图标，移到荣耀等级/粉丝牌之后、昵称之前 ──
-   共享组件的「房」字圆标排在荣耀等级前，且中文字形居中受字体度量影响；
-   这里隐藏原圆标，在昵称（无昵称时退到正文）前用同色 SVG 蒙版渲染图标。 */
+/* ── 房管标识：17px 盾牌勾图标 ──
+   本地消息组件把房管徽章排在榜前三之后、弹幕正文之前，并用 ShieldCheck 渲染。 */
 .danmaku-message .danmaku-admin-badge {
-  display: none;
-}
-.danmaku-message:has(.danmaku-admin-badge) .danmaku-username::before,
-.danmaku-message:has(.danmaku-admin-badge):not(:has(.danmaku-username)) .danmaku-body::before {
-  content: "";
-  display: inline-block;
   width: 17px;
   height: 17px;
-  margin-right: 3px;
-  vertical-align: -0.2em;
-  background-color: var(--dm-admin-text);
-  -webkit-mask: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTIwIDEzYzAgNS0zLjUgNy41LTcuNjYgOC45NWExIDEgMCAwIDEtLjY3LS4wMUM3LjUgMjAuNSA0IDE4IDQgMTNWNmExIDEgMCAwIDEgMS0xYzIgMCA0LjUtMS4yIDYuMjQtMi43MmExLjE3IDEuMTcgMCAwIDEgMS41MiAwQzE0LjUxIDMuODEgMTcgNSAxOSA1YTEgMSAwIDAgMSAxIDF6Ii8+PHBhdGggZD0ibTkgMTIgMiAyIDQtNCIvPjwvc3ZnPg==") center / contain no-repeat;
-  mask: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTIwIDEzYzAgNS0zLjUgNy41LTcuNjYgOC45NWExIDEgMCAwIDEtLjY3LS4wMUM3LjUgMjAuNSA0IDE4IDQgMTNWNmExIDEgMCAwIDEgMS0xYzIgMCA0LjUtMS4yIDYuMjQtMi43MmExLjE3IDEuMTcgMCAwIDEgMS41MiAwQzE0LjUxIDMuODEgMTcgNSAxOSA1YTEgMSAwIDAgMSAxIDF6Ii8+PHBhdGggZD0ibTkgMTIgMiAyIDQtNCIvPjwvc3ZnPg==") center / contain no-repeat;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 0;
+  color: var(--dm-admin-text);
+  vertical-align: middle;
+}
+.danmaku-admin-badge svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2.4;
 }
 
 /* ── 侧边吸附收起条 ──
