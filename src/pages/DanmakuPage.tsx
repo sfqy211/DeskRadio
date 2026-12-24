@@ -22,7 +22,7 @@ import {
   PanelShell,
 } from "@/components/ui/DanmakuPanel";
 import { FilterPanel } from "@/components/danmaku/FilterPanel";
-import { SubtitleOverlay } from "@/components/danmaku/SubtitleOverlay";
+import { LiveCaptions } from "@/components/danmaku/LiveCaptions";
 import { DanmakuStreamStatus } from "@/components/danmaku/DanmakuStreamStatus";
 import {
   LiveRoomContent,
@@ -34,9 +34,8 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useDanmaku } from "@/hooks/useDanmaku";
 import { useAutoLike } from "@/hooks/useAutoLike";
 import { useAutoSend } from "@/hooks/useAutoSend";
-import { useAudioPlayer } from "@/hooks/useAudioPlayer";
 import { useLiveSession } from "@/hooks/useLiveSession";
-import { useSttTranscript } from "@/hooks/useSttTranscript";
+import { useLivePlayback } from "@/hooks/useLivePlayback";
 import { useLiveEmoticons } from "@/hooks/useLiveEmoticons";
 import { useDanmakuWindowAppearance } from "@/hooks/useDanmakuWindowAppearance";
 import { usePanelDismiss } from "@/hooks/usePanelDismiss";
@@ -153,11 +152,11 @@ export function DanmakuPage() {
     [appWindow, toggleInputOnly],
   );
   const { activeAccountId, isAnonymous, displayTitle, anchorId, exit } = useLiveSession(roomId);
-  const liveMarkerTs = useDanmakuStore((state) => state.liveMarkerTs);
+  const { audioRef, audio, captionsEnabled } = useLivePlayback(roomId);
+  const [captionHost, setCaptionHost] = useState<HTMLDivElement | null>(null);
   const emotes = useLiveEmoticons(roomId, activeAccountId, emoticonPickerOpen);
   const { cachedEmotUrls, emoticonPackages } = emotes;
   const { send, sendEmoticon, sendGift, sending } = useDanmaku();
-  const audioSettings = useSettingsStore((s) => s.settings.audio);
   const sttSettings = useSettingsStore((s) => s.settings.stt);
   const fontSize = useSettingsStore((s) => s.settings.appearance.fontSize);
   // 隐身淡出：窗口本身是真透明，内容整体淡出即为"隐身"。
@@ -185,73 +184,8 @@ export function DanmakuPage() {
     },
     [patchSettings, saveSettings]
   );
-  const {
-    audioRef,
-    isPlaying: audioPlaying,
-    isConnecting: audioConnecting,
-    isMuted: audioMuted,
-    volume: audioVolume,
-    error: audioError,
-    play: audioPlay,
-    stop: audioStop,
-    setVolume: audioSetVolume,
-    toggleMute: audioToggleMute,
-  } = useAudioPlayer(roomId, audioSettings.defaultVolume / 100);
-  // 全局快捷键的音频动作：播放器状态在 webview 内，由 Rust 经事件转发到这里执行
-  // playAudio/stopAudio 是 AI/MCP 的确定性控制（与 toggleAudio 的翻转语义区分开）
-  useTauriEvent<string>("global-shortcut-action", (action) => {
-    if (action === "toggleAudio") {
-      if (audioPlaying) void audioStop();
-      else void audioPlay();
-    } else if (action === "playAudio") {
-      if (!audioPlaying) void audioPlay();
-    } else if (action === "stopAudio") {
-      if (audioPlaying) void audioStop();
-    } else if (action === "toggleMute") {
-      audioToggleMute();
-    }
-  });
-  // 其他窗口（含 AI/MCP）改了设置：同步到本地 store，字幕联动 effect 才能跟上
-  const setSettings = useSettingsStore((s) => s.setSettings);
-  useTauriEvent<SettingsType>("settings-changed", (incoming) => {
-    setSettings(incoming);
-  });
-  // 字幕对齐需要播放进度作为调度时钟（暂停时字幕冻结）
-  const getAudioCurrentTime = useCallback(() => audioRef.current?.currentTime ?? 0, []);
-  const { currentText: sttText, isSpeaking: sttSpeaking } = useSttTranscript(
-    sttAvailable ? sttSettings.syncDelayMs : 0,
-    getAudioCurrentTime
-  );
   // 跟随屏幕背景亮暗自动切主题（仅弹幕窗启用，采样在 Rust 侧）
   const appearanceStyle = useDanmakuWindowAppearance();
-
-  // 自动播放音频
-  useEffect(() => {
-    if (roomId && audioSettings.autoPlay) {
-      void audioPlay();
-    }
-  }, [roomId, audioSettings.autoPlay, audioPlay]);
-
-  // 未开播时自动播放失败会停在错误态；收到"开播了"系统行且开着自动播放则自动续播
-  const lastLiveMarkerRef = useRef(0);
-  useEffect(() => {
-    if (!liveMarkerTs || liveMarkerTs <= lastLiveMarkerRef.current) return;
-    lastLiveMarkerRef.current = liveMarkerTs;
-    if (roomId && audioSettings.autoPlay && !audioPlaying && !audioConnecting) {
-      void audioPlay();
-    }
-  }, [liveMarkerTs, roomId, audioSettings.autoPlay, audioPlaying, audioConnecting, audioPlay]);
-
-  // 音频播放 + 已启用实时字幕 → 启动 STT；任一条件消失就停止（包括在弹幕窗设置里
-  // 关掉字幕）。只加启动不加停止的话，关掉开关后识别仍在后台跑，字幕也不会消失。
-  useEffect(() => {
-    if (!sttAvailable) return;
-    if (audioPlaying && sttSettings.enabled) {
-      tauriCommands.stt.start().catch(() => {});
-    } else {
-      tauriCommands.stt.stop().catch(() => {});
-    }
-  }, [audioPlaying, sttAvailable, sttSettings.enabled]);
 
   // 字幕快捷开关的可用性：面板打开时才查一次模型目录（常驻窗口，不适合反复扫盘）
   const [subtitleModelReady, setSubtitleModelReady] = useState<boolean | null>(null);
@@ -278,27 +212,9 @@ export function DanmakuPage() {
     ? translate("liveWindow.speechUnavailable")
     : subtitleModelReady === false
       ? translate("liveWindow.speechModelMissing")
-      : sttSettings.enabled && !audioPlaying
+      : sttSettings.enabled && !audio.playing
         ? translate("liveWindow.speechStartAudio")
         : undefined;
-
-  const handleAudioPlay = useCallback(async () => {
-    await audioPlay();
-  }, [audioPlay]);
-
-  const handleAudioStop = useCallback(async () => {
-    await audioStop();
-    if (sttAvailable) {
-      try { await tauriCommands.stt.stop(); } catch { /* ignore */ }
-    }
-  }, [audioStop, sttAvailable]);
-
-  useEffect(() => {
-    if (!sttAvailable) return;
-    return () => {
-      tauriCommands.stt.stop().catch(() => {});
-    };
-  }, [sttAvailable]);
 
   // 窗口尺寸持久化已迁移到 Rust 侧（app_metadata 表）；清理旧版 localStorage 里的物理像素脏数据
   useEffect(() => {
@@ -393,6 +309,7 @@ export function DanmakuPage() {
     <>
     {/* audio 元素通过 portal 挂载到 body，跨 dockPhase / 仅输入框模式切换时不会被 React 卸载，避免 mpegts 断流 */}
     {createPortal(<audio ref={audioRef} className="hidden" />, document.body)}
+    {captionsEnabled && <LiveCaptions key={roomId} player={audioRef} target={captionHost} />}
     <DanmakuWindow
       className="danmaku-bg-main select-none"
       style={{ ...appearanceStyle, "--bg-a": bgAlpha } as React.CSSProperties}
@@ -430,16 +347,7 @@ export function DanmakuPage() {
       }}
       switcher={<RoomSwitcher roomId={roomId} />}
       audio={{
-        playing: audioPlaying, loading: audioConnecting, disabled: !roomId, error: audioError,
-        volume: audioVolume * 100, muted: audioMuted,
-        playLabel: t("playAudio"), pauseLabel: t("stopAudio"),
-        onTogglePlay: () => { void (audioPlaying ? handleAudioStop() : handleAudioPlay()); },
-        onToggleMute: () => {
-          if (audioMuted) audioToggleMute();
-          else if (audioVolume === 0) audioSetVolume(audioSettings.defaultVolume / 100);
-          else audioToggleMute();
-        },
-        onVolumeChange: (volume) => { if (audioMuted) audioToggleMute(); audioSetVolume(volume / 100); },
+        ...audio,
         tabs: showRoomTabs ? (
           <LiveRoomTabs activeTab={activeRoomTab} onChange={setActiveRoomTab} />
         ) : undefined,
@@ -624,7 +532,7 @@ export function DanmakuPage() {
         locked={win.locked}
         passthrough={win.passthrough}
         activeTab={activeRoomTab}
-        overlay={sttAvailable && sttSettings.enabled ? <SubtitleOverlay text={sttText} isSpeaking={sttSpeaking} /> : null}
+        overlay={captionsEnabled ? <div ref={setCaptionHost} className="contents" /> : null}
       />
 
       {/* 浮动面板（占据内容区底部，压缩上方列表；背景透明以复用窗口背景色与透明度） */}
