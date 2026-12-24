@@ -2,9 +2,8 @@ import { useTranslation as useDesktopTranslation, i18n as desktopI18n } from "@/
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "@/i18n";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { toast } from "sonner";
 
 const appWindow = getCurrentWindow();
 import { ClipboardList, Expand, Gift, Plus, Send, Settings, ShieldBan, Smile, Zap } from "lucide-react";
@@ -37,7 +36,7 @@ import { useDanmaku } from "@/hooks/useDanmaku";
 import { useAutoLike } from "@/hooks/useAutoLike";
 import { useAutoSend } from "@/hooks/useAutoSend";
 import { useAudioPlayer } from "@/hooks/useAudioPlayer";
-import { useDanmakuStream } from "@/hooks/useDanmakuStream";
+import { useLiveSession } from "@/hooks/useLiveSession";
 import { useSttTranscript } from "@/hooks/useSttTranscript";
 import { useDanmakuWindowAppearance } from "@/hooks/useDanmakuWindowAppearance";
 import { usePanelDismiss } from "@/hooks/usePanelDismiss";
@@ -55,9 +54,7 @@ import {
   DEFAULT_STATUS_BAR_MERGED,
 } from "@/components/settings/constants";
 import { OpacitySlider } from "@/components/settings/OpacitySlider";
-import { useAuthStore } from "@/stores/auth-store";
 import { useDanmakuStore } from "@/stores/danmaku-store";
-import { useRoomStore } from "@/stores/room-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import type { Emoticon, EmoticonPackage, Settings as SettingsType } from "@/types/bilibili";
 import { makePkgKey } from "@/types/bilibili";
@@ -73,17 +70,6 @@ function serializeEmoticonOptions(emoticon: Emoticon): string | undefined {
 
   return JSON.stringify({ emoticon_unique: emoticon.emoticonUnique });
 }
-
-
-/** 直播中改标题/分区（ROOM_CHANGE）的载荷，字段来自共享核心的事件扩展。 */
-interface LiveRoomChange {
-  title: string;
-  area?: string;
-  parentArea?: string;
-  areaId?: number;
-  parentAreaId?: number;
-}
-
 
 const PANEL = {
   AUTO_SEND: "autoSend",
@@ -173,66 +159,8 @@ export function DanmakuPage() {
     },
     [appWindow, toggleInputOnly],
   );
-  const { disconnect } = useDanmakuStream(roomId);
-
-  const navigate = useNavigate();
-  // 常驻弹幕窗口不销毁：托盘/页内切换直播间时原地切路由，
-  // 所有按 roomId 挂钩的副作用（弹幕流/表情/音频/AI/STT）自动重置
-  useTauriEvent<number>("room-switched", (payload) => {
-    if (payload !== roomId) {
-      navigate(`/danmaku/${payload}`);
-    }
-  });
-
+  const { activeAccountId, isAnonymous, displayTitle, anchorId, exit } = useLiveSession(roomId);
   const liveMarkerTs = useDanmakuStore((state) => state.liveMarkerTs);
-  const rooms = useRoomStore((state) => state.rooms);
-  const activeAccountId = useAuthStore((state) => state.activeAccountId);
-  const isAnonymous = useAuthStore((state) => state.isAnonymous);
-  const currentRoom = rooms.find((r) => r.roomId === roomId);
-
-  // 进入直播间上报（可选）：观看时长/粉丝团亲密度等以 B 站收到 room_entry_action 为准。
-  // 匿名模式无凭据、房间号 0 是虚拟直播间，均跳过；失败静默（不阻塞进入流程）。
-  const entryActionEnabled = useSettingsStore((state) => state.settings.receive?.entryAction ?? false);
-  useEffect(() => {
-    if (!entryActionEnabled || roomId === null || roomId <= 0) return;
-    if (!activeAccountId || isAnonymous) return;
-    tauriCommands.room.entryAction(roomId).catch(() => {});
-  }, [entryActionEnabled, roomId, activeAccountId, isAnonymous]);
-
-  // 匿名模式下，房间可能不在 room store 中，需要从 API 获取房间信息
-  const [fetchedRoomInfo, setFetchedRoomInfo] = useState<{ uname: string; title: string } | null>(null);
-  useEffect(() => {
-    if (roomId === null || currentRoom) {
-      setFetchedRoomInfo(null);
-      return;
-    }
-    let cancelled = false;
-    tauriCommands.room.getInfo(roomId).then((info) => {
-      if (!cancelled) {
-        setFetchedRoomInfo({ uname: info.uname, title: info.title });
-      }
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [roomId, currentRoom]);
-
-  // 优先使用 room store 中的数据，否则使用从 API 获取的数据。
-  // 直播中主播改标题（ROOM_CHANGE）时用本地覆盖，不改持久化的房间记录。
-  // 载荷同时带分区名与分区 ID：名称可能重名，ID 不会。
-  const [liveRoomChange, setLiveRoomChange] = useState<LiveRoomChange | null>(null);
-  useEffect(() => {
-    setLiveRoomChange(null);
-  }, [roomId]);
-  useTauriEvent<LiveRoomChange & { roomId: number }>("room-title-changed", (payload) => {
-    if (payload.roomId !== roomId || !payload.title) return;
-    setLiveRoomChange(payload);
-  });
-  const baseRoomInfo = currentRoom
-    ? { uname: currentRoom.uname, title: currentRoom.title }
-    : fetchedRoomInfo;
-  const displayRoomInfo = baseRoomInfo && liveRoomChange
-    ? { ...baseRoomInfo, title: liveRoomChange.title }
-    : baseRoomInfo;
-
   // 当前有效的发送账号 ID（AccountSwitcher 切换时会更新 activeAccountId）
   const effectiveSendingId = activeAccountId;
 
@@ -285,55 +213,6 @@ export function DanmakuPage() {
     }
     return urls;
   }, [emoticonPackages]);
-
-  // 开播时长
-  const [liveTime, setLiveTime] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (roomId === null) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setInterval> | undefined;
-
-    const fetchLiveTime = async () => {
-      try {
-        const ts = await tauriCommands.room.getLiveTime(roomId);
-        if (!cancelled) {
-          setLiveTime(ts);
-        }
-      } catch {
-        // 忽略
-      }
-    };
-
-    void fetchLiveTime();
-    // 每 5 分钟刷新一次开播时间
-    timer = setInterval(() => void fetchLiveTime(), 5 * 60 * 1000);
-
-    return () => {
-      cancelled = true;
-      if (timer) clearInterval(timer);
-    };
-  }, [roomId]);
-
-  // 每分钟更新一次当前时间，刷新时长显示
-  useEffect(() => {
-    if (liveTime == null) return;
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, [liveTime]);
-
-  const liveDuration = useMemo(() => {
-    if (liveTime == null) return null;
-    const ms = now - liveTime * 1000;
-    if (ms < 0) return null;
-    const totalMin = Math.floor(ms / 60000);
-    if (totalMin < 1) return translate("liveWindow.justLive");
-    const h = Math.floor(totalMin / 60);
-    const m = totalMin % 60;
-    if (h > 0) return `${h}h${m}m`;
-    return `${m}m`;
-  }, [liveTime, now, translate]);
 
   const { send, sendEmoticon, sendGift, sending } = useDanmaku();
   const audioSettings = useSettingsStore((s) => s.settings.audio);
@@ -509,12 +388,6 @@ export function DanmakuPage() {
   // 循环发送（文字/表情）或自动点赞任一在跑，入口闪电都保持点亮
   const autoLoopRunning = autoSendRunning || likeIsRunning;
 
-  const anchorId = useMemo(() => {
-    const room = rooms.find((item) => item.roomId === roomId);
-    return room?.uid ?? 0;
-  }, [rooms, roomId]);
-
-
   usePanelDismiss({
     open: activePanel !== null || barMenuOpen,
     onClose: () => {
@@ -669,26 +542,9 @@ export function DanmakuPage() {
     <DanmakuWindow
       className="danmaku-bg-main select-none"
       style={{ ...appearanceStyle, "--bg-a": bgAlpha } as React.CSSProperties}
-      title={displayRoomInfo ? `${displayRoomInfo.uname} - ${displayRoomInfo.title}` : t("room", { id: roomId ?? "" })}
+      title={displayTitle ?? t("room", { id: roomId ?? "" })}
       exitLabel={t("exitRoom")}
-      onExit={async () => {
-        // 断开连接，最多等 1 秒
-        const timeout = new Promise((r) => setTimeout(r, 1000));
-        await Promise.race([
-          tauriCommands.ws.disconnect().catch(() => {}),
-          timeout,
-        ]);
-        if (sttAvailable) {
-          tauriCommands.stt.stop().catch(() => {});
-        }
-        if (roomId !== null) {
-          // 若尚未创建主窗，保留当前窗口以便重试。
-          void tauriCommands.room.exitRoom(roomId).catch((error) => toast.error(String(error)));
-        } else {
-          // 房间号解析失败（异常路由）时没有可退出的直播间，直接隐藏到托盘
-          void appWindow.close().catch(() => {});
-        }
-      }}
+      onExit={exit}
       inputOnly={{
         active: inputOnly,
         onToggle: toggleInputOnly,
@@ -733,7 +589,7 @@ export function DanmakuPage() {
         tabs: showRoomTabs ? (
           <LiveRoomTabs activeTab={activeRoomTab} onChange={setActiveRoomTab} />
         ) : undefined,
-        status: <DanmakuStreamStatus liveDuration={liveDuration} showMessageCounts={!showRoomTabs} />,
+        status: <DanmakuStreamStatus roomId={roomId} showMessageCounts={!showRoomTabs} />,
       }}
       footer={
         /* 发送栏 */

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { compactCount, computeGiftTotal, formatGiftTotal } from "@/lib/danmaku-stats";
+import { useLiveDuration } from "@/hooks/useLiveDuration";
 import { usePanelDismiss } from "@/hooks/usePanelDismiss";
 import {
   DEFAULT_STATUS_BAR_MERGED,
@@ -39,13 +40,14 @@ const STATUS_BAR_ICONS: Record<StatusBarItemKey, LucideIcon> = {
  * - 合并/单独显示由 appearance.statusBarMerged 配置。
  */
 export const DanmakuStreamStatus = memo(function DanmakuStreamStatus({
-  liveDuration,
+  roomId,
   showMessageCounts = false,
 }: {
-  liveDuration: string | null;
+  roomId: number | null;
   showMessageCounts?: boolean;
 }) {
   const { t: translate } = useTranslation("desktop");
+  const liveDuration = useLiveDuration(roomId);
   const wsStatus = useDanmakuStore((state) => state.wsStatus);
   const wsError = useDanmakuStore((state) => state.lastError);
   const danmakuCount = useDanmakuStore((state) => state.danmakuCount);
