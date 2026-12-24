@@ -3,8 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-
-const appWindow = getCurrentWindow();
 import { ClipboardList, Expand, Gift, Plus, Send, Settings, ShieldBan, Smile, Zap } from "lucide-react";
 import { AccountSwitcher } from "@/components/danmaku/AccountSwitcher";
 import { RoomSwitcher } from "@/components/danmaku/RoomSwitcher";
@@ -13,14 +11,8 @@ import { InlineMessage } from "@/components/ui/InlineMessage";
 import { MessageClipboardPanel } from "@/components/danmaku/MessageClipboardPanel";
 import { EmoticonPickerPanel } from "@/components/danmaku/EmoticonPickerPanel";
 import { GiftPanel } from "@/components/danmaku/GiftPanel";
-import { FloatingPanel } from "@/components/danmaku/FloatingPanel";
-import {
-  PanelChip,
-  PanelRow,
-  PanelSection,
-  PanelSegmented,
-  PanelShell,
-} from "@/components/ui/DanmakuPanel";
+import { PanelShell } from "@/components/ui/DanmakuPanel";
+import { LiveAppearancePanel } from "@/components/danmaku/LiveAppearancePanel";
 import { FilterPanel } from "@/components/danmaku/FilterPanel";
 import { LiveCaptions } from "@/components/danmaku/LiveCaptions";
 import { DanmakuStreamStatus } from "@/components/danmaku/DanmakuStreamStatus";
@@ -41,21 +33,13 @@ import { useDanmakuWindowAppearance } from "@/hooks/useDanmakuWindowAppearance";
 import { usePanelDismiss } from "@/hooks/usePanelDismiss";
 import { DanmakuInput } from "@/components/danmaku/DanmakuInput";
 import { DanmakuWindow } from "@/components/danmaku/DanmakuWindow";
-import { DanmakuWindowAppearanceSettings } from "@/components/danmaku/DanmakuWindowAppearanceSettings";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { tauriCommands } from "@/lib/tauri";
-import {
-  HIDE_APPEARANCE_KEYS,
-  ACTIVITY_BAR_MODES,
-  ACTIVITY_FILTERS,
-  STATUS_BAR_ITEMS,
-  STATUS_BAR_LABEL_KEYS,
-  DEFAULT_STATUS_BAR_MERGED,
-} from "@/components/settings/constants";
-import { OpacitySlider } from "@/components/settings/OpacitySlider";
 import { useDanmakuStore } from "@/stores/danmaku-store";
 import { useSettingsStore } from "@/stores/settings-store";
-import type { Emoticon, Settings as SettingsType } from "@/types/bilibili";
+import type { Emoticon } from "@/types/bilibili";
+
+const appWindow = getCurrentWindow();
 
 function serializeEmoticonOptions(emoticon: Emoticon): string | undefined {
   if (emoticon.emoticonOptions) {
@@ -157,10 +141,9 @@ export function DanmakuPage() {
   const emotes = useLiveEmoticons(roomId, activeAccountId, emoticonPickerOpen);
   const { cachedEmotUrls, emoticonPackages } = emotes;
   const { send, sendEmoticon, sendGift, sending } = useDanmaku();
-  const sttSettings = useSettingsStore((s) => s.settings.stt);
+
   const fontSize = useSettingsStore((s) => s.settings.appearance.fontSize);
-  // 隐身淡出：窗口本身是真透明，内容整体淡出即为"隐身"。
-  // 显示比隐藏快一点：悬停要跟手，离开后渐隐不突兀
+
   const opacity = useSettingsStore((s) => s.settings.appearance.opacity);
   // 弹幕窗外观：功能栏形态与收起条样式（旧数据缺字段时按默认）
   const danmakuWindow = useSettingsStore((s) => s.settings.appearance.danmakuWindow);
@@ -171,50 +154,9 @@ export function DanmakuPage() {
   const showRoomTabs = !isWideLayout || activeRoomTab === "ai";
   const [barMenuOpen, setBarMenuOpen] = useState(false);
   useEffect(() => { setBarMenuOpen(false); }, [roomId]);
-  const sttAvailable = useSettingsStore((s) => s.sttAvailable);
-  const patchSettings = useSettingsStore((s) => s.patchSettings);
-  const settings = useSettingsStore((s) => s.settings);
 
-  // 弹幕页设置变更：更新本地状态并持久化到磁盘
-  const saveSettings = useSettingsStore((s) => s.saveSettings);
-  const commitSettings = useCallback(
-    (partial: Partial<SettingsType>) => {
-      patchSettings(partial);
-      void saveSettings();
-    },
-    [patchSettings, saveSettings]
-  );
-  // 跟随屏幕背景亮暗自动切主题（仅弹幕窗启用，采样在 Rust 侧）
+  // 直播与视频弹幕窗共用背景自适应配色和独立强调色。
   const appearanceStyle = useDanmakuWindowAppearance();
-
-  // 字幕快捷开关的可用性：面板打开时才查一次模型目录（常驻窗口，不适合反复扫盘）
-  const [subtitleModelReady, setSubtitleModelReady] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (!settingsOpen || !sttAvailable) {
-      setSubtitleModelReady(null);
-      return;
-    }
-    let cancelled = false;
-    tauriCommands.stt
-      .listModels()
-      .then((models) => {
-        if (!cancelled) setSubtitleModelReady(models.includes(sttSettings.modelId));
-      })
-      .catch(() => {
-        if (!cancelled) setSubtitleModelReady(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [settingsOpen, sttAvailable, sttSettings.modelId]);
-
-  const subtitleHint = !sttAvailable
-    ? translate("liveWindow.speechUnavailable")
-    : subtitleModelReady === false
-      ? translate("liveWindow.speechModelMissing")
-      : sttSettings.enabled && !audio.playing
-        ? translate("liveWindow.speechStartAudio")
-        : undefined;
 
   // 窗口尺寸持久化已迁移到 Rust 侧（app_metadata 表）；清理旧版 localStorage 里的物理像素脏数据
   useEffect(() => {
@@ -302,8 +244,6 @@ export function DanmakuPage() {
   // 仅输入框模式的描边强度跟背景不透明度反向联动：不透明度越高（窗口越实）描边越浅，
   // 越低（越透）描边越深。紧凑栏本身没有底色，描边是唯一的视觉边界，所以留 0.15 作为下限
   const inputOnlyRingAlpha = Math.round((0.15 + (1 - bgAlpha) * 0.3) * 100) / 100;
-
-
 
   return (
     <>
@@ -538,229 +478,7 @@ export function DanmakuPage() {
       {/* 浮动面板（占据内容区底部，压缩上方列表；背景透明以复用窗口背景色与透明度） */}
       {activePanel && (
       <div ref={panelHostRef} className="relative z-20 w-full min-w-0 shrink-0">
-        {settingsOpen && (
-          <FloatingPanel title={translate("liveWindow.appearance")} onClose={() => setActivePanel(null)}>
-            <DanmakuWindowAppearanceSettings>
-              <div className="space-y-1">
-                <OpacitySlider
-                  value={opacity}
-                  onChange={(val) => commitSettings({ appearance: { opacity: val } } as Partial<SettingsType>)}
-                  className="min-h-[28px] py-0.5"
-                  labelClassName="panel-row-label"
-                  valueClassName="panel-field-value w-9 text-right"
-                />
-
-                {/* 实时字幕：与 设置 → 实时字幕 → 启用语音识别 是同一项，
-                    放在这里是为了看直播时不用为了关字幕跑回主窗口 */}
-                <PanelRow label={translate("liveWindow.captions")} hint={subtitleHint}>
-                  <PanelSegmented
-                    ariaLabel={translate("liveWindow.captions")}
-                    items={[
-                      {
-                        value: "on" as const,
-                        label: translate("liveWindow.on"),
-                        // 只在「打开」时要求可用，避免模型缺失时连关都关不掉
-                        disabled: !sttAvailable || subtitleModelReady === false,
-                        title: subtitleHint,
-                      },
-                      { value: "off" as const, label: translate("liveWindow.off") },
-                    ]}
-                    value={settings.stt.enabled ? "on" : "off"}
-                    onChange={(value) =>
-                      commitSettings({ stt: { ...settings.stt, enabled: value === "on" } })
-                    }
-                  />
-                </PanelRow>
-
-                <PanelRow label={translate("liveWindow.emoteStyle")}>
-                  <PanelSegmented
-                    ariaLabel={translate("liveWindow.emoteStyle")}
-                    items={[
-                      { value: "hidden" as const, label: translate("liveWindow.hidden") },
-                      { value: "text" as const, label: translate("liveWindow.text") },
-                      { value: "image" as const, label: translate("liveWindow.image") },
-                    ]}
-                    value={settings.appearance.emoticonStyle}
-                    onChange={(value) =>
-                      commitSettings({
-                        appearance: { ...settings.appearance, emoticonStyle: value },
-                      })
-                    }
-                  />
-                </PanelRow>
-
-                <PanelRow label={translate("liveWindow.giftIcons")}>
-                  <PanelSegmented
-                    ariaLabel={translate("liveWindow.giftIcons")}
-                    items={[
-                      { value: "show" as const, label: translate("liveWindow.show") },
-                      { value: "hide" as const, label: translate("liveWindow.hidden") },
-                    ]}
-                    value={(settings.appearance.showGiftIcons ?? true) ? "show" : "hide"}
-                    onChange={(value) =>
-                      commitSettings({
-                        appearance: { ...settings.appearance, showGiftIcons: value === "show" },
-                      })
-                    }
-                  />
-                </PanelRow>
-
-                <PanelRow label={translate("liveWindow.dockAnimation")}>
-                  <PanelSegmented
-                    ariaLabel={translate("liveWindow.dockSpeed")}
-                    items={[
-                      { value: "350" as const, label: translate("liveWindow.slow") },
-                      { value: "220" as const, label: translate("liveWindow.normal") },
-                      { value: "120" as const, label: translate("liveWindow.fast") },
-                      { value: "0" as const, label: translate("liveWindow.noAnimation") },
-                    ]}
-                    value={String(settings.appearance.dockAnimMs)}
-                    onChange={(value) =>
-                      commitSettings({ appearance: { dockAnimMs: Number(value) } } as Partial<SettingsType>)
-                    }
-                  />
-                </PanelRow>
-
-                <PanelSection title={translate("liveWindow.hideElements")}>
-                  <div className="flex flex-wrap gap-1.5">
-                    {HIDE_APPEARANCE_KEYS.map((key) => (
-                      <PanelChip
-                        key={key}
-                        selected={settings.appearance[key]}
-                        onClick={() =>
-                          commitSettings({
-                            appearance: { ...settings.appearance, [key]: !settings.appearance[key] },
-                          })
-                        }
-                      >
-                        {translate(`prefs.${key}`)}
-                      </PanelChip>
-                    ))}
-                    {/* 气泡背景默认显示，所以这里的按钮语义是「取消气泡背景」，
-                        与上面那排「命中即隐藏」的字段反向 */}
-                    <PanelChip
-                      selected={settings.appearance.hideBubbleColor}
-                      onClick={() =>
-                        commitSettings({
-                          appearance: {
-                            ...settings.appearance,
-                            hideBubbleColor: !settings.appearance.hideBubbleColor,
-                          },
-                        })
-                      }
-                    >
-                      {translate("liveWindow.bubbleBackground")}
-                    </PanelChip>
-                  </div>
-                </PanelSection>
-
-                <PanelSection
-                  title={translate("liveWindow.statusBar")}
-                  description={translate("liveWindow.statusBarHint")}
-                >
-                  <div className="flex flex-wrap gap-1.5">
-                    {STATUS_BAR_ITEMS.map((key) => {
-                      const merged = settings.appearance.statusBarMerged?.[key] ?? DEFAULT_STATUS_BAR_MERGED[key];
-                      return (
-                        <PanelChip
-                          key={key}
-                          selected={!merged}
-                          onClick={() =>
-                            commitSettings({
-                              appearance: {
-                                ...settings.appearance,
-                                statusBarMerged: {
-                                  ...(settings.appearance.statusBarMerged ?? DEFAULT_STATUS_BAR_MERGED),
-                                  [key]: !merged,
-                                },
-                              },
-                            })
-                          }
-                        >
-                          {translate(STATUS_BAR_LABEL_KEYS[key])}
-                        </PanelChip>
-                      );
-                    })}
-                  </div>
-                </PanelSection>
-
-                <PanelRow label={translate("liveWindow.activity")}>
-                  <PanelSegmented
-                    ariaLabel={translate("liveWindow.activityMode")}
-                    items={ACTIVITY_BAR_MODES.map((value) => ({
-                      value,
-                      label: translate(`prefs.${value}`),
-                    }))}
-                    value={settings.appearance.activityBarMode}
-                    onChange={(value) =>
-                      commitSettings({
-                        appearance: {
-                          ...settings.appearance,
-                          activityBarMode: value as typeof settings.appearance.activityBarMode,
-                        },
-                      })
-                    }
-                  />
-                </PanelRow>
-                {settings.appearance.activityBarMode === "scroll" && (
-                  <PanelRow label={translate("liveWindow.activityFilter")}>
-                    <PanelSegmented
-                      ariaLabel={translate("liveWindow.activityFilter")}
-                      items={ACTIVITY_FILTERS.map((value) => ({
-                        value,
-                        label: translate(`prefs.${value}`),
-                      }))}
-                      value={settings.appearance.activityFilter}
-                      onChange={(value) =>
-                        commitSettings({
-                          appearance: {
-                            ...settings.appearance,
-                            activityFilter: value as typeof settings.appearance.activityFilter,
-                          },
-                        })
-                      }
-                    />
-                  </PanelRow>
-                )}
-
-                <PanelRow label={translate("liveWindow.compactSuperChatRow")}>
-                  <PanelSegmented
-                    ariaLabel={translate("liveWindow.compactSuperChat")}
-                    items={[
-                      { value: "hide" as const, label: translate("liveWindow.hidden") },
-                      { value: "show" as const, label: translate("liveWindow.show") },
-                    ]}
-                    value={settings.appearance.scInDanmaku ? "show" : "hide"}
-                    onChange={(value) =>
-                      commitSettings({
-                        appearance: { ...settings.appearance, scInDanmaku: value === "show" },
-                      })
-                    }
-                  />
-                </PanelRow>
-
-                <PanelRow label={translate("liveWindow.priceColor")}>
-                  <PanelSegmented
-                    ariaLabel={translate("liveWindow.priceColor")}
-                    items={[
-                      { value: "color" as const, label: translate("liveWindow.colored") },
-                      { value: "plain" as const, label: translate("liveWindow.plain") },
-                    ]}
-                    value={(settings.appearance.plainPriceMessages ?? false) ? "plain" : "color"}
-                    onChange={(value) =>
-                      commitSettings({
-                        appearance: {
-                          ...settings.appearance,
-                          plainPriceMessages: value === "plain",
-                        },
-                      })
-                    }
-                  />
-                </PanelRow>
-              </div>
-            </DanmakuWindowAppearanceSettings>
-          </FloatingPanel>
-        )}
+        {settingsOpen && <LiveAppearancePanel audioPlaying={audio.playing} onClose={() => setActivePanel(null)} />}
 
         {filterOpen && (
           <FilterPanel onClose={() => setActivePanel(null)} />
