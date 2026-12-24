@@ -49,6 +49,8 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
   const reconnectDelayRef = useRef(RECONNECT_DELAY_MS);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const destroyedRef = useRef(false);
+  // 切房、停止和重复播放都会使前一次异步请求和播放器事件失效。
+  const generation = useRef(0);
   const mutedRef = useRef(false);
   /** 本会话是否成功播放过：区分"初始连接失败"（停止并报错）与"会话中断流"（无限退避重连） */
   const hasPlayedRef = useRef(false);
@@ -106,6 +108,7 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
   }, [outputDeviceId, outputDeviceLostAction]);
 
   const destroyPlayer = useCallback(() => {
+    generation.current++;
     // 取消待处理的重连
     if (reconnectTimerRef.current) {
       clearTimeout(reconnectTimerRef.current);
@@ -174,17 +177,21 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
 
     // 先清理旧播放器和旧流
     destroyPlayer();
+    const request = generation.current;
+    const isCurrent = () => request === generation.current;
     try {
       await tauriCommands.room.clearAudioStream();
     } catch {
       // ignore
     }
 
+    if (!isCurrent()) return;
     destroyedRef.current = false;
     setState((prev) => ({ ...prev, isConnecting: true, error: null }));
 
     try {
       const streamInfo = await tauriCommands.room.getAudioStreamUrl(roomId);
+      if (!isCurrent()) return;
 
       const audio = audioRef.current;
       if (!audio) {
@@ -211,6 +218,7 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
       );
 
       player.on(Mpegts.Events.ERROR, (errorType, errorDetail, errorInfo) => {
+        if (!isCurrent()) return;
         console.error("[audio] mpegts error:", errorType, errorDetail, errorInfo);
         const msg =
           (errorInfo as { msg?: string } | undefined)?.msg || desktopI18n.t("desktop:audio.streamError");
@@ -218,12 +226,13 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
       });
       // 上游（CDN/代理）断开时直播流会"正常"结束，不触发 ERROR，必须单独接住
       player.on(Mpegts.Events.LOADING_COMPLETE, () => {
+        if (!isCurrent()) return;
         scheduleReconnect(desktopI18n.t("desktop:audio.upstreamClosed"));
       });
 
+      playerRef.current = player;
       player.attachMediaElement(audio);
       player.load();
-      playerRef.current = player;
       stallRef.current = { time: 0, at: Date.now() };
 
       // 播放前设置音量与静音态
@@ -235,6 +244,7 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
         useSettingsStore.getState().settings.audio.outputDeviceId ?? ""
       );
 
+      if (!isCurrent()) return;
       try {
         await player.play();
       } catch (playError) {
@@ -245,10 +255,12 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
           throw playError;
         }
       }
+      if (!isCurrent()) return;
       reconnectDelayRef.current = RECONNECT_DELAY_MS;
       hasPlayedRef.current = true;
       setState((prev) => ({ ...prev, isPlaying: true, isConnecting: false }));
     } catch (error) {
+      if (!isCurrent()) return;
       console.error("[audio] play failed:", error);
       const reason = error instanceof Error ? error.message : desktopI18n.t("desktop:audio.loadFailed");
       // 未开播/无流是确定态，重试无意义；初始连接失败也直接停在错误态
