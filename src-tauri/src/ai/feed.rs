@@ -18,6 +18,8 @@ const MAX_TRANSCRIPT_ENTRIES: usize = 120;
 /// 附带最近解读的条数与单条文本截断长度
 const MAX_RECENT_INSIGHTS: usize = 3;
 const RECENT_INSIGHT_CHARS: usize = 600;
+/// 下播整场总结时附带更多历史解读，便于模型回顾整场走向
+const MAX_SESSION_RECENT_INSIGHTS: usize = 12;
 
 #[derive(Debug, Clone)]
 pub struct FeedOptions {
@@ -62,6 +64,76 @@ pub fn build_feed_since(
     window_start: u64,
     window_end: u64,
     include_transcript: bool,
+) -> Result<FeedResult, String> {
+    build_feed_since_with(
+        state,
+        window_start,
+        window_end,
+        include_transcript,
+        MAX_RECENT_INSIGHTS,
+    )
+}
+
+/// 下播整场总结用：窗口起点取当前直播间缓冲区里最早一条事件/字幕的时间，
+/// 聚合本场缓冲内的全部数据，并附带更多历史解读。
+pub fn build_session_feed(
+    state: &crate::AppState,
+    include_transcript: bool,
+) -> Result<FeedResult, String> {
+    let window_end = now_secs().max(0) as u64;
+    let window_start = {
+        let context = state
+            .live_context
+            .lock()
+            .map_err(|_| "读取直播间上下文失败（锁中毒）".to_string())?;
+        earliest_buffer_timestamp(&context, include_transcript)
+            .map(|timestamp| timestamp.min(window_end))
+            .unwrap_or(window_end)
+    };
+    build_feed_since_with(
+        state,
+        window_start,
+        window_end,
+        include_transcript,
+        MAX_SESSION_RECENT_INSIGHTS,
+    )
+}
+
+/// 缓冲区中最早一条事件/字幕的 Unix 秒（0 视为缺失时间戳）；空缓冲区返回 None。
+fn earliest_buffer_timestamp(
+    context: &crate::ai::context::LiveContext,
+    include_transcript: bool,
+) -> Option<u64> {
+    let mut earliest: Option<u64> = None;
+    let mut consider = |timestamp: u64| {
+        if timestamp > 0 {
+            earliest = Some(earliest.map_or(timestamp, |current| current.min(timestamp)));
+        }
+    };
+    for event in context
+        .recent_danmaku(usize::MAX)
+        .into_iter()
+        .chain(context.recent_gifts(usize::MAX))
+        .chain(context.recent_activity(usize::MAX))
+    {
+        consider(event.timestamp);
+    }
+    if include_transcript {
+        for entry in context.recent_transcripts(usize::MAX) {
+            if entry.timestamp > 0 {
+                consider(entry.timestamp as u64);
+            }
+        }
+    }
+    earliest
+}
+
+fn build_feed_since_with(
+    state: &crate::AppState,
+    window_start: u64,
+    window_end: u64,
+    include_transcript: bool,
+    max_recent_insights: usize,
 ) -> Result<FeedResult, String> {
     struct Collected {
         room_id: u64,
@@ -188,7 +260,7 @@ pub fn build_feed_since(
             .ai_insights
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        store.recent(collected.room_id, MAX_RECENT_INSIGHTS)
+        store.recent(collected.room_id, max_recent_insights)
     };
     let recent_insights: Vec<Value> = recent_insight_items
         .iter()
@@ -574,7 +646,7 @@ fn build_feed_text(
         window_end
     ));
     out.push_str(&format!(
-        "指标：连接={}｜在线={}｜看过={}｜点赞={}｜弹幕速率={}/分钟\n",
+        "指标（仅供判断热度/节奏，不要在解读正文里复述数字）：连接={}｜在线={}｜看过={}｜点赞={}｜弹幕速率={}/分钟\n",
         if connected { "是" } else { "否" },
         format_opt(online_count),
         format_opt(watched_count),
@@ -912,6 +984,24 @@ mod tests {
         let gift_aggregate = aggregate_gifts(&gift_events);
         assert_eq!(total_event_count(&danmaku_aggregate, &gift_aggregate, 4), 9);
         assert_eq!(total_event_count(&danmaku_aggregate, &gift_aggregate, 0), 5);
+    }
+
+    #[test]
+    fn earliest_buffer_timestamp_uses_oldest_buffered_event() {
+        let mut context = crate::ai::context::LiveContext::new();
+        context.push(&danmaku("a", "u", 150));
+        context.push(&gift("小花花", 1000, 1, "u", 120));
+        assert_eq!(earliest_buffer_timestamp(&context, false), Some(120));
+        assert_eq!(earliest_buffer_timestamp(&context, true), Some(120));
+
+        let empty = crate::ai::context::LiveContext::new();
+        assert_eq!(earliest_buffer_timestamp(&empty, true), None);
+
+        let mut transcript_only = crate::ai::context::LiveContext::new();
+        transcript_only.push_transcript("你好", 0, 0);
+        assert_eq!(earliest_buffer_timestamp(&transcript_only, false), None);
+        let now = now_secs().max(0) as u64;
+        assert_eq!(earliest_buffer_timestamp(&transcript_only, true), Some(now));
     }
 
     #[test]

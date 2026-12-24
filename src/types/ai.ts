@@ -36,6 +36,15 @@ export interface AiInsight {
   model?: string;
 }
 
+/** 最近一次内置解读请求的 token 用量 */
+export interface InternalAiUsage {
+  promptTokens: number;
+  /** 提供方报告的缓存命中输入 token */
+  cacheHitTokens: number;
+  completionTokens: number;
+  reasoningTokens: number;
+}
+
 /** 内置 AI 解读配置 */
 export interface InternalAiConfig {
   enabled: boolean;
@@ -48,6 +57,10 @@ export interface InternalAiConfig {
   includeFrame: boolean;
   /** 自定义内置解读提示词；空字符串使用默认模板 */
   systemPrompt: string;
+  /** 思考等级：default / off / minimal / low / medium / high / xhigh / max */
+  thinkingLevel: string;
+  /** 是否启用上下文缓存优化（会话亲和 / prompt cache key） */
+  promptCache: boolean;
 }
 
 /** 内置 AI 运行状态 */
@@ -55,6 +68,7 @@ export interface InternalAiStatus {
   lastRunAt?: number | null;
   lastError?: string | null;
   lastRoomId?: number | null;
+  lastUsage?: InternalAiUsage | null;
 }
 
 /** 内置 AI 连接测试结果 */

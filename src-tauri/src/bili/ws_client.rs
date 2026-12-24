@@ -689,6 +689,14 @@ fn push_live_context(app: &AppHandle, event: &crate::models::message::DanmakuEve
         if let Ok(mut context) = state.live_context.lock() {
             context.push(event);
         }
+        // 开播/下播系统事件同步给内置解读的场次生命周期（下播触发整场总结并停止抓帧）
+        if event.event_type == "live" || event.event_type == "preparing" {
+            crate::ai::internal::record_live_lifecycle_event(
+                state.inner(),
+                &event.event_type,
+                event.room_id,
+            );
+        }
     }
 }
 

@@ -112,6 +112,14 @@ export function AIPage() {
       description: translate("mcp.fullHint"),
     },
   ];
+  const THINKING_LEVELS: Array<{ value: string; label: string }> = [
+    { value: "default", label: translate("mcp.thinkingDefault") },
+    { value: "off", label: translate("mcp.thinkingOff") },
+    { value: "low", label: translate("mcp.thinkingLow") },
+    { value: "medium", label: translate("mcp.thinkingMedium") },
+    { value: "high", label: translate("mcp.thinkingHigh") },
+    { value: "max", label: translate("mcp.thinkingMax") },
+  ];
   const [status, setStatus] = useState<McpStatus | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [mode, setMode] = useState<AiPermissionMode>("autonomous");
@@ -155,7 +163,12 @@ export function AIPage() {
       const defaultPromptText = typeof defaultPrompt === "string" ? defaultPrompt : "";
       if (internalConfig) {
         const systemPrompt = internalConfig.systemPrompt ?? "";
-        setInternalDraft({ ...internalConfig, systemPrompt });
+        setInternalDraft({
+          ...internalConfig,
+          systemPrompt,
+          thinkingLevel: internalConfig.thinkingLevel ?? "default",
+          promptCache: internalConfig.promptCache ?? true,
+        });
         setInternalPromptInput(systemPrompt || defaultPromptText);
       }
       if (internalState) setInternalStatus(internalState);
@@ -563,6 +576,33 @@ export function AIPage() {
                   </div>
                 </div>
                 <div>
+                  <span className="block text-xs font-medium text-ink">{translate("mcp.thinkingLevel")}</span>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {THINKING_LEVELS.map((option) => {
+                      const active = (internalDraft.thinkingLevel ?? "default") === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          disabled={internalBusy}
+                          aria-pressed={active}
+                          onClick={() => updateInternal({ thinkingLevel: option.value })}
+                          className={
+                            active
+                              ? "rounded-md border border-brand/30 bg-brand/10 px-3 py-1.5 text-[12px] font-medium text-brand"
+                              : "rounded-md border border-subtle px-3 py-1.5 text-[12px] text-ink-muted hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                          }
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">
+                    {translate("mcp.thinkingHint")}
+                  </p>
+                </div>
+                <div>
                   <button
                     type="button"
                     disabled={internalBusy}
@@ -579,6 +619,27 @@ export function AIPage() {
                   </button>
                   <p id="internal-include-frame-hint" className="mt-1.5 text-[11px] text-ink-muted">
                     {translate("mcp.includeFrameHint")}
+                  </p>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    disabled={internalBusy}
+                    aria-pressed={internalDraft.promptCache !== false}
+                    aria-describedby="internal-prompt-cache-hint"
+                    onClick={() =>
+                      updateInternal({ promptCache: internalDraft.promptCache === false })
+                    }
+                    className={
+                      internalDraft.promptCache !== false
+                        ? "rounded-md border border-brand/30 bg-brand/10 px-3 py-1.5 text-[12px] font-medium text-brand"
+                        : "rounded-md border border-subtle px-3 py-1.5 text-[12px] text-ink-muted hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                    }
+                  >
+                    {translate("mcp.promptCache")}
+                  </button>
+                  <p id="internal-prompt-cache-hint" className="mt-1.5 text-[11px] text-ink-muted">
+                    {translate("mcp.promptCacheHint")}
                   </p>
                 </div>
                 <div>
@@ -670,6 +731,16 @@ export function AIPage() {
                   {internalStatus?.lastError && (
                     <span className="text-rose-600 dark:text-rose-400">
                       {translate("mcp.lastError") + " "}{internalStatus.lastError}
+                    </span>
+                  )}
+                  {internalStatus?.lastUsage && (
+                    <span className="numeric tabular-nums">
+                      {translate("mcp.usageLine", {
+                        prompt: internalStatus.lastUsage.promptTokens,
+                        cache: internalStatus.lastUsage.cacheHitTokens,
+                        completion: internalStatus.lastUsage.completionTokens,
+                        reasoning: internalStatus.lastUsage.reasoningTokens,
+                      })}
                     </span>
                   )}
                   {internalTestResult && (

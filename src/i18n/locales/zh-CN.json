@@ -804,7 +804,18 @@
       "secondsUnit": "秒",
       "lastRunAt": "上次解读",
       "neverRun": "尚未运行",
-      "lastError": "最近错误"
+      "lastError": "最近错误",
+      "thinkingLevel": "思考等级",
+      "thinkingDefault": "默认",
+      "thinkingOff": "关闭",
+      "thinkingLow": "低",
+      "thinkingMedium": "中",
+      "thinkingHigh": "高",
+      "thinkingMax": "最高",
+      "thinkingHint": "按接口地址与模型自动匹配参数格式：DeepSeek 系发送 thinking + reasoning_effort（不支持的中间档会向上取档），OpenRouter 发送 reasoning.effort，其余 OpenAI 兼容接口发送 reasoning_effort；默认不发送思考参数。开启思考后单次请求超时放宽到 180 秒。",
+      "promptCache": "上下文缓存",
+      "promptCacheHint": "开启后按提供方启用会话亲和以提升提示缓存命中：OpenAI 官方发送 prompt_cache_key，OpenRouter 发送 x-session-id，OpenCode / OpenCode Go 发送 x-opencode-session；系统提示词前缀保持稳定。下方会显示最近一次请求的缓存命中 token 数。",
+      "usageLine": "用量：输入 {{prompt}}（缓存命中 {{cache}}）· 输出 {{completion}}（思考 {{reasoning}}）"
     },
     "mcpConfirmation": {
       "source": "来自 AI 客户端 · 工具",

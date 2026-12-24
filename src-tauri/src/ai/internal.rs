@@ -5,6 +5,7 @@
 //! 配置存在 `app_metadata` 的 `aiInternalConfig` 键里。
 
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::MutexGuard;
 use std::time::Duration;
 use tauri::{Emitter, Manager};
@@ -14,6 +15,8 @@ const DEFAULT_INTERVAL_SECONDS: u64 = 30;
 const MIN_INTERVAL_SECONDS: u64 = 10;
 const MAX_INTERVAL_SECONDS: u64 = 600;
 const REQUEST_TIMEOUT_SECONDS: u64 = 60;
+/// 开启思考等级后模型需要额外推理时间，放宽单次请求超时
+const THINKING_REQUEST_TIMEOUT_SECONDS: u64 = 180;
 const ERROR_MAX_CHARS: usize = 300;
 const RESPONSE_BODY_MAX_CHARS: usize = 500;
 const EMPTY_PROMPT_LABEL: &str = "（未设置）";
@@ -21,31 +24,39 @@ const INPUT_MODE_DANMAKU: &str = "danmaku";
 const INPUT_MODE_DANMAKU_TRANSCRIPT: &str = "danmaku+transcript";
 const MISSING_CONFIG_ERROR: &str = "未配置接口地址或模型";
 const FRAME_CAPTURE_MAX_WIDTH: u32 = 1280;
-const FRAME_SYSTEM_PROMPT_SUFFIX: &str = "\n\n本次附带一张直播间当前画面截图（JPEG），请结合画面与弹幕解读；画面与文本冲突时以实际画面为准。";
+/// 画面说明按开关固定拼接（即使本次抓帧失败也不变），保证系统提示词前缀稳定以命中提示缓存
+const FRAME_SYSTEM_PROMPT_SUFFIX: &str = "\n\n如本次消息附带一张直播间当前画面截图（JPEG），请结合画面与弹幕解读；画面与文本冲突时以实际画面为准；未附带画面时仅依据文本解读。";
+const END_OF_STREAM_PROMPT_SUFFIX: &str = "\n\n本次是主播下播后的整场直播收尾总结：直播已经结束，下面提供的是本场直播缓冲区内的整场数据（不是单个短时间窗）。请基于整场数据总结本次直播的主要内容、话题与氛围变化、亮点与观众互动特点，写入 summary；不要只复述最后几分钟，也不要编造数据中不存在的信息；这次收尾总结不附带直播间画面。不要罗列直播间的统计数字（在线人数、看过人数、点赞数、总弹幕数、礼物总额、直播时长等），这些数据只用于你判断整场热度与节奏；避免逐条重复「最近 AI 解读」里已经说过的内容，重点是整场脉络与亮点。";
+const DEFAULT_THINKING_LEVEL: &str = "default";
+const PROMPT_CACHE_KEY_MAX_CHARS: usize = 64;
 const TEST_RESULT_REPLY_MAX_CHARS: usize = 120;
 const TEST_SYSTEM_PROMPT: &str = "你是内置解读的连接测试助手，只回复 OK，不要输出其他内容。";
 const TEST_USER_PROMPT: &str = "连接测试";
+/// 生成场次会话 ID（用于 OpenCode 会话亲和 / OpenAI prompt_cache_key），只递增不碰撞
+static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// 用户可编辑的内置解读提示词最大字符数
 pub const MAX_SYSTEM_PROMPT_CHARS: usize = 8000;
 
 /// 内置解读的默认可编辑引导语（角色、解读规则与记忆更新规则）。
 /// 输出 JSON 契约、记忆区块与画面附加说明由后端固定拼接，不包含在这里。
-pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是一个 B 站直播间实时解读助手。请依据提供的弹幕、礼物、可选语音字幕和可选直播画面，简洁自然地解读当前直播间的讨论内容、氛围与值得注意的信息。
+pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是一个 B 站直播间实时解读助手。观众正在直接观看直播，请依据提供的弹幕、礼物、可选语音字幕和可选直播画面，简洁自然地解读当前直播间的讨论内容、氛围与值得注意的信息。
 
 解读规则：
 1. 只依据提供的数据解读，不要编造数据中不存在的信息。
 2. 相同内容的消息已经合并并标注次数，不要把重复出现的消息当成很多不同用户在说。
 3. 数据中没有提供任何用户 ID 或昵称，不要猜测或虚构具体用户身份。
 4. 如果数据中包含语音字幕，可结合字幕理解直播内容；没有字幕时只依据弹幕与礼物；附带直播画面时结合画面实际可见内容解读，看不清的细节不要编造。
-5. 解读正文（summary）保持简洁，约 60–160 字，突出当前话题、氛围和变化，避免与最近解读重复。
+5. 解读正文（summary）保持简洁，约 60–160 字，突出当前话题、氛围和变化。
+6. 避免重复：某个话题、情绪、梗或判断如果在「最近 AI 解读」里已经说过，本窗口没有新进展时不要重复输出；有新变化时只补充变化与进展，必要时简要衔接，不要从头复述。
+7. 不要复述直播间当前的统计数字或状态项（在线人数、看过人数、点赞数、弹幕总数或速率、礼物总额、直播时长等）：这些数据可以用来判断热度、节奏与是否值得解读，但观众在界面上能直接看到，不要在 summary 里报数或罗列这些指标。
 
 记忆更新规则：
-6. 现有「全局提示词与记忆」和「当前主播提示词与记忆」是可继续修订的草稿，不是不可修改的用户原文：可以合并、改写、精简或删除过时、矛盾的内容，即使内容由用户手动填写，只要已被长期直播证据证明过时或不准确，也可以更新。
-7. 只有能跨场复用的稳定信息才写入记忆，例如主播身份与直播类型、观众称呼、常见梗与黑话、固定节目或收尾时间、长期关心点、直播间规则。需要多个时间窗或多次直播反复出现，或与现有记忆明确矛盾且被反复验证；不要因单场事件、一次性话题、单条弹幕或当天情绪修改长期记忆。
-8. 不要写入具体游戏进度、临时事件、具体弹幕原句、个别观众或用户身份、一次性玩笑和评价性推测。
-9. 每个范围的记忆保持精简，建议 150–300 字；不要为了凑长度写入无关内容，也不要无故删除仍有效的用户偏好与规则。
-10. 需要更新记忆时，提供整合现有内容后的完整文本，而不是增量片段；没有需要更新的内容时省略对应字段或设为 null。"#;
+8. 现有「全局提示词与记忆」和「当前主播提示词与记忆」是可继续修订的草稿，不是不可修改的用户原文：可以合并、改写、精简或删除过时、矛盾的内容，即使内容由用户手动填写，只要已被长期直播证据证明过时或不准确，也可以更新。
+9. 只有能跨场复用的稳定信息才写入记忆，例如主播身份与直播类型、观众称呼、常见梗与黑话、固定节目或收尾时间、长期关心点、直播间规则。需要多个时间窗或多次直播反复出现，或与现有记忆明确矛盾且被反复验证；不要因单场事件、一次性话题、单条弹幕或当天情绪修改长期记忆。
+10. 不要写入具体游戏进度、临时事件、具体弹幕原句、个别观众或用户身份、一次性玩笑和评价性推测。
+11. 每个范围的记忆保持精简，建议 150–300 字；不要为了凑长度写入无关内容，也不要无故删除仍有效的用户偏好与规则。
+12. 需要更新记忆时，提供整合现有内容后的完整文本，而不是增量片段；没有需要更新的内容时省略对应字段或设为 null。"#;
 
 /// 程序固定追加的输出契约（不可由用户编辑）
 const OUTPUT_CONTRACT: &str = "输出格式要求（由程序固定追加）：\n只输出一个 JSON 对象，不要使用 Markdown 代码块，也不要输出任何额外文字。JSON 格式：\n{\"summary\":\"本次解读正文（纯文本，可多段）\",\"roomMemory\":\"可选：更新后的完整主播提示词与记忆，不需要更新时省略或设为 null\",\"globalMemory\":\"可选：更新后的完整全局提示词与记忆，不需要更新时省略或设为 null\"}";
@@ -75,6 +86,10 @@ pub struct InternalAiConfig {
     /// 可选：用户自定义的内置解读引导语；留空使用默认引导语
     #[serde(default)]
     pub system_prompt: String,
+    /// 思考等级：`"default"`（不传思考参数）/ `"off"` / `"minimal"` / `"low"` / `"medium"` / `"high"` / `"xhigh"` / `"max"`
+    pub thinking_level: String,
+    /// 是否启用上下文缓存优化（按提供方发送会话亲和请求头 / prompt cache key，并记录缓存命中用量）
+    pub prompt_cache: bool,
 }
 
 impl Default for InternalAiConfig {
@@ -88,8 +103,21 @@ impl Default for InternalAiConfig {
             interval_seconds: DEFAULT_INTERVAL_SECONDS,
             include_frame: false,
             system_prompt: String::new(),
+            thinking_level: DEFAULT_THINKING_LEVEL.to_string(),
+            prompt_cache: true,
         }
     }
+}
+
+/// 最近一次请求的用量统计（对应前端 `InternalAiUsage`）
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InternalAiUsage {
+    pub prompt_tokens: u64,
+    /// 提供方报告的缓存命中输入 token（DeepSeek `prompt_cache_hit_tokens`、OpenAI `prompt_tokens_details.cached_tokens` 等）
+    pub cache_hit_tokens: u64,
+    pub completion_tokens: u64,
+    pub reasoning_tokens: u64,
 }
 
 /// 内置 AI 运行状态（对应前端 `InternalAiStatus`）
@@ -100,12 +128,41 @@ pub struct InternalAiStatus {
     pub last_run_at: Option<u64>,
     pub last_error: Option<String>,
     pub last_room_id: Option<u64>,
+    /// 最近一次请求的 token 用量（含缓存命中与思考 token）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_usage: Option<InternalAiUsage>,
     /// 上一次成功处理到的窗口终点（内部调度用）
     #[serde(skip)]
     pub last_window_end: u64,
     /// 下一次允许尝试的时间（内部节流用）
     #[serde(skip)]
     pub next_attempt_at: u64,
+    /// 当前追踪场次所属房间（切换房间后重置场次状态）
+    #[serde(skip)]
+    pub lifecycle_room_id: Option<u64>,
+    /// 当前场次是否已收到下播事件
+    #[serde(skip)]
+    pub stream_ended: bool,
+    /// 下播总结是否已完成（完成后停止本场后续解读与抓帧）
+    #[serde(skip)]
+    pub ending_summary_done: bool,
+    /// 本场会话 ID（上下文缓存/会话亲和用；切房或重新开播时更换）
+    #[serde(skip)]
+    pub session_id: Option<String>,
+}
+
+impl InternalAiStatus {
+    /// 重置为新的直播场次：清除下播/总结状态、更换会话 ID 并从头计算窗口。
+    fn reset_lifecycle(&mut self, room_id: u64) {
+        self.lifecycle_room_id = Some(room_id);
+        self.stream_ended = false;
+        self.ending_summary_done = false;
+        self.last_window_end = 0;
+        self.next_attempt_at = 0;
+        let seq = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let now = crate::ai::context::now_secs().max(0);
+        self.session_id = Some(format!("deskradio-{room_id}-{now}-{seq}"));
+    }
 }
 
 /// 内置 AI 连接测试结果（对应前端 `InternalAiTestResult`）
@@ -129,6 +186,7 @@ pub fn normalize_config(mut config: InternalAiConfig) -> InternalAiConfig {
     config.interval_seconds = config
         .interval_seconds
         .clamp(MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS);
+    config.thinking_level = normalize_thinking_level(&config.thinking_level);
     config.system_prompt = config.system_prompt.trim().to_string();
     if config.system_prompt.chars().count() > MAX_SYSTEM_PROMPT_CHARS {
         config.system_prompt = config
@@ -180,13 +238,208 @@ pub(crate) fn chat_completions_url(base_url: &str) -> String {
     format!("{}/chat/completions", base_url.trim().trim_end_matches('/'))
 }
 
+fn normalize_thinking_level(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" | "none" | "disabled" => "off".to_string(),
+        "minimal" => "minimal".to_string(),
+        "low" => "low".to_string(),
+        "medium" => "medium".to_string(),
+        "high" => "high".to_string(),
+        "xhigh" => "xhigh".to_string(),
+        "max" => "max".to_string(),
+        _ => DEFAULT_THINKING_LEVEL.to_string(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThinkingWireFormat {
+    OpenAi,
+    OpenRouter,
+    DeepSeek,
+}
+
+fn base_url_lower(base_url: &str) -> String {
+    base_url.trim().to_ascii_lowercase()
+}
+
+fn is_openrouter_endpoint(base_url: &str) -> bool {
+    base_url_lower(base_url).contains("openrouter.ai")
+}
+
+fn is_opencode_endpoint(base_url: &str) -> bool {
+    base_url_lower(base_url).contains("opencode.ai")
+}
+
+fn is_opencode_model(model: &str) -> bool {
+    let model = model.trim().to_ascii_lowercase();
+    model.starts_with("opencode-go/") || model.starts_with("opencode/")
+}
+
+fn is_opencode_target(base_url: &str, model: &str) -> bool {
+    is_opencode_endpoint(base_url) || is_opencode_model(model)
+}
+
+fn is_openai_endpoint(base_url: &str) -> bool {
+    base_url_lower(base_url).contains("api.openai.com")
+}
+
+fn is_deepseek_family(base_url: &str, model: &str) -> bool {
+    base_url_lower(base_url).contains("deepseek.com")
+        || model.trim().to_ascii_lowercase().contains("deepseek")
+}
+
+fn thinking_wire_format(base_url: &str, model: &str) -> ThinkingWireFormat {
+    if is_openrouter_endpoint(base_url) {
+        ThinkingWireFormat::OpenRouter
+    } else if is_deepseek_family(base_url, model) {
+        ThinkingWireFormat::DeepSeek
+    } else {
+        ThinkingWireFormat::OpenAi
+    }
+}
+
+fn thinking_level_active(level: &str) -> bool {
+    matches!(level, "minimal" | "low" | "medium" | "high" | "xhigh" | "max")
+}
+
+/// DeepSeek V4 Flash 支持 low/high/max，其余 V4 模型只有 high/max；
+/// 不支持的档位按 pi 的做法夹到更高一档（minimal→low、medium→high）。
+fn map_deepseek_effort(model: &str, level: &str) -> Option<&'static str> {
+    let flash = model.to_ascii_lowercase().contains("flash");
+    match level {
+        "minimal" | "low" => Some(if flash { "low" } else { "high" }),
+        "medium" | "high" => Some("high"),
+        "xhigh" | "max" => Some("max"),
+        _ => None,
+    }
+}
+
+/// 按提供方格式写入思考等级参数；默认值不写任何字段，保持与旧配置兼容。
+fn apply_thinking_params(body: &mut serde_json::Value, config: &InternalAiConfig) {
+    let level = config.thinking_level.trim();
+    if level.is_empty() || level == DEFAULT_THINKING_LEVEL {
+        return;
+    }
+    match thinking_wire_format(&config.base_url, &config.model) {
+        ThinkingWireFormat::OpenRouter => {
+            let effort = if level == "off" {
+                "none"
+            } else if thinking_level_active(level) {
+                level
+            } else {
+                return;
+            };
+            body["reasoning"] = serde_json::json!({ "effort": effort });
+        }
+        ThinkingWireFormat::DeepSeek => {
+            if level == "off" {
+                // OpenCode Go 的 DeepSeek V4.1 Flash 不支持关闭思考，省略字段走提供方默认
+                if !is_opencode_target(&config.base_url, &config.model) {
+                    body["thinking"] = serde_json::json!({ "type": "disabled" });
+                }
+                return;
+            }
+            let Some(mapped) = map_deepseek_effort(&config.model, level) else {
+                return;
+            };
+            body["thinking"] = serde_json::json!({ "type": "enabled" });
+            body["reasoning_effort"] = serde_json::json!(mapped);
+        }
+        ThinkingWireFormat::OpenAi => {
+            if level == "off" {
+                body["reasoning_effort"] = serde_json::json!("none");
+            } else if thinking_level_active(level) {
+                body["reasoning_effort"] = serde_json::json!(level);
+            }
+        }
+    }
+}
+
+fn clamp_prompt_cache_key(key: &str) -> String {
+    key.chars().take(PROMPT_CACHE_KEY_MAX_CHARS).collect()
+}
+
+/// 上下文缓存/会话亲和：按提供方把会话 ID 放进请求头（OpenAI 系列放在请求体）。
+fn context_cache_headers(
+    config: &InternalAiConfig,
+    session_id: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    if !config.prompt_cache {
+        return Vec::new();
+    }
+    let Some(session_id) = session_id.filter(|value| !value.is_empty()) else {
+        return Vec::new();
+    };
+    if is_opencode_target(&config.base_url, &config.model) {
+        vec![("x-opencode-session", session_id.to_string())]
+    } else if is_openrouter_endpoint(&config.base_url) {
+        vec![("x-session-id", session_id.to_string())]
+    } else {
+        Vec::new()
+    }
+}
+
+fn apply_context_cache_body(
+    body: &mut serde_json::Value,
+    config: &InternalAiConfig,
+    session_id: Option<&str>,
+) {
+    if !config.prompt_cache || !is_openai_endpoint(&config.base_url) {
+        return;
+    }
+    let Some(session_id) = session_id.filter(|value| !value.is_empty()) else {
+        return;
+    };
+    body["prompt_cache_key"] = serde_json::json!(clamp_prompt_cache_key(session_id));
+}
+
+fn parse_usage(payload: &serde_json::Value) -> Option<InternalAiUsage> {
+    let usage = payload.get("usage")?.as_object()?;
+    let number = |value: Option<&serde_json::Value>| {
+        value.and_then(serde_json::Value::as_u64).unwrap_or(0)
+    };
+    let prompt_tokens = number(usage.get("prompt_tokens"));
+    let cache_hit_tokens = usage
+        .get("prompt_tokens_details")
+        .and_then(|details| details.get("cached_tokens"))
+        .and_then(serde_json::Value::as_u64)
+        .or_else(|| {
+            usage
+                .get("prompt_cache_hit_tokens")
+                .and_then(serde_json::Value::as_u64)
+        })
+        .or_else(|| {
+            usage
+                .get("cached_tokens")
+                .and_then(serde_json::Value::as_u64)
+        })
+        .unwrap_or(0);
+    let completion_tokens = number(usage.get("completion_tokens"));
+    let reasoning_tokens = usage
+        .get("completion_tokens_details")
+        .and_then(|details| details.get("reasoning_tokens"))
+        .and_then(serde_json::Value::as_u64)
+        .or_else(|| {
+            usage
+                .get("reasoning_tokens")
+                .and_then(serde_json::Value::as_u64)
+        })
+        .unwrap_or(0);
+    Some(InternalAiUsage {
+        prompt_tokens,
+        cache_hit_tokens,
+        completion_tokens,
+        reasoning_tokens,
+    })
+}
+
 /// 组装最终的系统提示词：可编辑引导语（留空用默认）+ 固定输出契约
-/// + 可选画面说明 + 全局/当前主播记忆区块。
+/// + 画面说明（按开关固定）+ 全局/当前主播记忆区块（动态内容放最后，尽量保住缓存前缀）。
 pub(crate) fn build_system_prompt(
     custom_guidance: &str,
     global_memory: &str,
     room_memory: &str,
-    has_frame: bool,
+    frame_enabled: bool,
 ) -> String {
     let trimmed_guidance = custom_guidance.trim();
     let guidance = if trimmed_guidance.is_empty() {
@@ -209,7 +462,7 @@ pub(crate) fn build_system_prompt(
     prompt.push_str(guidance);
     prompt.push_str("\n\n");
     prompt.push_str(OUTPUT_CONTRACT);
-    if has_frame {
+    if frame_enabled {
         prompt.push_str(FRAME_SYSTEM_PROMPT_SUFFIX);
     }
     prompt.push_str("\n\n[全局提示词与记忆]\n");
@@ -230,7 +483,7 @@ pub(crate) fn build_chat_body(
         &config.system_prompt,
         &feed.global_memory,
         &feed.room_memory,
-        frame.is_some(),
+        config.include_frame,
     );
     let user_content = match frame {
         Some(frame) => serde_json::json!([
@@ -244,7 +497,7 @@ pub(crate) fn build_chat_body(
         ]),
         None => serde_json::json!(&feed.text),
     };
-    serde_json::json!({
+    let mut body = serde_json::json!({
         "model": &config.model,
         "messages": [
             { "role": "system", "content": &system_prompt },
@@ -252,7 +505,35 @@ pub(crate) fn build_chat_body(
         ],
         "temperature": 0.3,
         "stream": false,
-    })
+    });
+    apply_thinking_params(&mut body, config);
+    body
+}
+
+/// 下播后的整场收尾总结请求体：复用同一份提示词/记忆，追加整场总结说明，
+/// 且不附带任何画面帧（下播后不再抓帧）。
+pub(crate) fn build_end_chat_body(
+    config: &InternalAiConfig,
+    feed: &crate::ai::feed::FeedResult,
+) -> serde_json::Value {
+    let mut system_prompt = build_system_prompt(
+        &config.system_prompt,
+        &feed.global_memory,
+        &feed.room_memory,
+        false,
+    );
+    system_prompt.push_str(END_OF_STREAM_PROMPT_SUFFIX);
+    let mut body = serde_json::json!({
+        "model": &config.model,
+        "messages": [
+            { "role": "system", "content": &system_prompt },
+            { "role": "user", "content": &feed.text },
+        ],
+        "temperature": 0.3,
+        "stream": false,
+    });
+    apply_thinking_params(&mut body, config);
+    body
 }
 
 fn strip_code_fence(raw: &str) -> &str {
@@ -286,33 +567,174 @@ struct ModelReply {
     global_memory: Option<String>,
 }
 
-/// 解析模型回复。支持可选的 Markdown 代码围栏；解析失败或 summary 为空时，
-/// 将整段清理后的文本当作解读正文（不做记忆更新）。
+fn clean_optional_text(value: Option<String>) -> Option<String> {
+    value
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+/// 解析模型回复。先按严格 JSON 解析；模型偶尔输出不合法转义（如 `\凌`、
+/// 字符串内未转义的引号/换行）导致严格解析失败时，按字段做一次宽容提取，
+/// 避免把整段 JSON 原文（含转义符）当成解读正文展示。只有确认不是 JSON
+/// 对象/数组的纯文本回复才原样作为正文。
 pub(crate) fn parse_reply(content: &str) -> (String, Option<String>, Option<String>) {
     let cleaned = strip_code_fence(content).trim();
     if let Ok(reply) = serde_json::from_str::<ModelReply>(cleaned) {
-        if let Some(summary) = reply
-            .summary
-            .as_deref()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-        {
-            let room_memory = reply
-                .room_memory
-                .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(str::to_string);
-            let global_memory = reply
-                .global_memory
-                .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(str::to_string);
-            return (summary.to_string(), room_memory, global_memory);
-        }
+        return (
+            clean_optional_text(reply.summary).unwrap_or_default(),
+            clean_optional_text(reply.room_memory),
+            clean_optional_text(reply.global_memory),
+        );
+    }
+    if let Some(parts) = extract_lenient_reply(cleaned) {
+        return parts;
+    }
+    if cleaned.starts_with('{') || cleaned.starts_with('[') {
+        return (String::new(), None, None);
     }
     (cleaned.to_string(), None, None)
+}
+
+fn extract_lenient_reply(source: &str) -> Option<(String, Option<String>, Option<String>)> {
+    let summary = extract_json_string_field(source, "summary");
+    let room_memory = extract_json_string_field(source, "roomMemory");
+    let global_memory = extract_json_string_field(source, "globalMemory");
+    if summary.is_none() && room_memory.is_none() && global_memory.is_none() {
+        return None;
+    }
+    Some((
+        summary.unwrap_or_default().trim().to_string(),
+        clean_optional_text(room_memory),
+        clean_optional_text(global_memory),
+    ))
+}
+
+/// 从近似 JSON 文本里提取指定字段的字符串值：兼容非法转义、未转义引号与
+/// 字符串内裸换行；值为 `null` 或解不出字符串时返回 `None`。
+fn extract_json_string_field(source: &str, field: &str) -> Option<String> {
+    let key = format!("\"{field}\"");
+    let mut cursor = 0usize;
+    while let Some(relative) = source[cursor..].find(&key) {
+        let key_start = cursor + relative;
+        let key_end = key_start + key.len();
+        let after_key = source[key_end..].trim_start();
+        if let Some(after_colon) = after_key.strip_prefix(':') {
+            let value = after_colon.trim_start();
+            if let Some(rest) = value.strip_prefix('"') {
+                return Some(decode_lenient_string(rest));
+            }
+        }
+        cursor = key_end;
+    }
+    None
+}
+
+/// 宽容解码 JSON 字符串字面量：`\"` 等标准转义正常还原，非法转义（如 `\凌`）
+/// 去掉多余反斜杠；只有后面紧跟字段分隔符（`,`/`}`/`]`）的引号才视为结束，
+/// 字符串内部的裸引号按普通字符保留。
+fn decode_lenient_string(rest: &str) -> String {
+    let chars: Vec<char> = rest.chars().collect();
+    let mut out = String::new();
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        index += 1;
+        match ch {
+            '\\' => {
+                if index >= chars.len() {
+                    break;
+                }
+                let escaped = chars[index];
+                index += 1;
+                match escaped {
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000c}'),
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'u' => {
+                        if index + 4 <= chars.len()
+                            && chars[index..index + 4]
+                                .iter()
+                                .all(|c| c.is_ascii_hexdigit())
+                        {
+                            let hex: String = chars[index..index + 4].iter().collect();
+                            index += 4;
+                            let code = u32::from_str_radix(&hex, 16).unwrap_or(0);
+                            if let Some(ch) = decode_unicode_escape(&chars, &mut index, code) {
+                                out.push(ch);
+                            } else if let Some(ch) = char::from_u32(code) {
+                                out.push(ch);
+                            } else {
+                                out.push('\u{FFFD}');
+                            }
+                        } else {
+                            out.push('u');
+                        }
+                    }
+                    // 非法转义：丢弃反斜杠保留字符本身
+                    other => out.push(other),
+                }
+            }
+            '"' => {
+                if is_lenient_string_terminator(&chars, index) {
+                    return out;
+                }
+                out.push('"');
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn decode_unicode_escape(chars: &[char], index: &mut usize, high: u32) -> Option<char> {
+    if !(0xD800..=0xDBFF).contains(&high) {
+        return None;
+    }
+    if *index + 6 > chars.len()
+        || chars[*index] != '\\'
+        || chars[*index + 1] != 'u'
+        || !chars[*index + 2..*index + 6]
+            .iter()
+            .all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let low_hex: String = chars[*index + 2..*index + 6].iter().collect();
+    let low = u32::from_str_radix(&low_hex, 16).ok()?;
+    if !(0xDC00..=0xDFFF).contains(&low) {
+        return None;
+    }
+    *index += 6;
+    let combined = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00);
+    char::from_u32(combined)
+}
+
+/// 判断当前引号是否是字符串结束：后面（可隔空白）紧跟字段分隔符或结尾。
+/// 文本里未转义的引号（如 `说"好的"然后`）后面不是分隔符，按正文保留。
+fn is_lenient_string_terminator(chars: &[char], next_index: usize) -> bool {
+    let mut probe = next_index;
+    while probe < chars.len() && chars[probe].is_whitespace() {
+        probe += 1;
+    }
+    if probe >= chars.len() {
+        return true;
+    }
+    match chars[probe] {
+        '}' | ']' => true,
+        ',' => {
+            probe += 1;
+            while probe < chars.len() && chars[probe].is_whitespace() {
+                probe += 1;
+            }
+            probe >= chars.len() || matches!(chars[probe], '"' | '{' | '}' | ']')
+        }
+        _ => false,
+    }
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
@@ -342,23 +764,37 @@ fn build_test_chat_body(config: &InternalAiConfig) -> serde_json::Value {
     })
 }
 
+struct ChatReply {
+    content: String,
+    usage: Option<InternalAiUsage>,
+}
+
 async fn request_chat_content(
     client: &reqwest::Client,
     config: &InternalAiConfig,
     body: &serde_json::Value,
-) -> Result<String, String> {
+    session_id: Option<&str>,
+) -> Result<ChatReply, String> {
     let url = chat_completions_url(&config.base_url);
+    let timeout_seconds = if thinking_level_active(config.thinking_level.trim()) {
+        THINKING_REQUEST_TIMEOUT_SECONDS
+    } else {
+        REQUEST_TIMEOUT_SECONDS
+    };
     let mut request = client
         .post(&url)
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS))
-        .header("Content-Type", "application/json")
-        .json(body);
+        .timeout(Duration::from_secs(timeout_seconds))
+        .header("Content-Type", "application/json");
+    for (name, value) in context_cache_headers(config, session_id) {
+        request = request.header(name, value);
+    }
     let api_key = config.api_key.trim();
     if !api_key.is_empty() {
         request = request.bearer_auth(api_key);
     }
 
     let response = request
+        .json(body)
         .send()
         .await
         .map_err(|error| format!("请求 AI 接口失败: {error}"))?;
@@ -377,18 +813,36 @@ async fn request_chat_content(
         .json()
         .await
         .map_err(|error| format!("解析 AI 接口响应失败: {error}"))?;
-    let content = payload
-        .get("choices")
-        .and_then(|value| value.get(0))
+    let choice = payload.get("choices").and_then(|value| value.get(0));
+    let content = choice
         .and_then(|value| value.get("message"))
         .and_then(|value| value.get("content"))
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .unwrap_or("");
     if content.is_empty() {
-        return Err("AI 接口响应缺少有效内容".to_string());
+        let finish_reason = choice
+            .and_then(|value| value.get("finish_reason"))
+            .and_then(serde_json::Value::as_str);
+        return Err(match finish_reason {
+            Some(reason) => format!("AI 接口响应缺少有效内容（finish_reason={reason}）"),
+            None => "AI 接口响应缺少有效内容".to_string(),
+        });
     }
-    Ok(content.to_string())
+    let usage = parse_usage(&payload);
+    if let Some(usage) = usage.as_ref() {
+        log::debug!(
+            "[ai] 请求用量：输入={} 缓存命中={} 输出={} 思考={}",
+            usage.prompt_tokens,
+            usage.cache_hit_tokens,
+            usage.completion_tokens,
+            usage.reasoning_tokens
+        );
+    }
+    Ok(ChatReply {
+        content: content.to_string(),
+        usage,
+    })
 }
 
 async fn request_summary(
@@ -396,7 +850,8 @@ async fn request_summary(
     config: &InternalAiConfig,
     feed: &crate::ai::feed::FeedResult,
     frame: Option<&crate::ai::tools::live::CapturedFrame>,
-) -> Result<String, String> {
+    session_id: Option<&str>,
+) -> Result<ChatReply, String> {
     if let Some(frame) = frame {
         log::debug!(
             "[ai] 内置解读附带画面：房间 {} source={} 标题={}",
@@ -405,24 +860,39 @@ async fn request_summary(
             frame.room_title
         );
     }
-    let body = build_chat_body(config, feed, frame);
-    request_chat_content(&state.proxy_client, config, &body).await
+    let mut body = build_chat_body(config, feed, frame);
+    apply_context_cache_body(&mut body, config, session_id);
+    request_chat_content(&state.proxy_client, config, &body, session_id).await
+}
+
+async fn request_end_summary(
+    state: &crate::AppState,
+    config: &InternalAiConfig,
+    feed: &crate::ai::feed::FeedResult,
+    session_id: Option<&str>,
+) -> Result<ChatReply, String> {
+    let mut body = build_end_chat_body(config, feed);
+    apply_context_cache_body(&mut body, config, session_id);
+    request_chat_content(&state.proxy_client, config, &body, session_id).await
 }
 
 async fn test_config_with_client(
     client: &reqwest::Client,
     config: InternalAiConfig,
 ) -> Result<InternalAiTestResult, String> {
-    let config = normalize_config(config);
+    let mut config = normalize_config(config);
     if config.base_url.is_empty() || config.model.is_empty() {
         return Err(MISSING_CONFIG_ERROR.to_string());
     }
+    // 连接测试保持最小请求：不启用思考、不发送缓存字段
+    config.thinking_level = DEFAULT_THINKING_LEVEL.to_string();
+    config.prompt_cache = false;
     let started = std::time::Instant::now();
     let body = build_test_chat_body(&config);
-    let content = request_chat_content(client, &config, &body).await?;
+    let reply = request_chat_content(client, &config, &body, None).await?;
     Ok(InternalAiTestResult {
         model: config.model.clone(),
-        reply: truncate_chars(content.trim(), TEST_RESULT_REPLY_MAX_CHARS),
+        reply: truncate_chars(reply.content.trim(), TEST_RESULT_REPLY_MAX_CHARS),
         latency_ms: started.elapsed().as_millis() as u64,
     })
 }
@@ -473,7 +943,156 @@ fn apply_memory_update(
     }
 }
 
-/// 单次调度：读取配置 → 判断窗口 → 调模型 → 保存结果与提示词。
+/// 把弹幕流收到的开播/下播系统事件反映到内置解读的场次生命周期。
+fn apply_live_lifecycle(
+    status: &mut InternalAiStatus,
+    current_room: Option<u64>,
+    event_type: &str,
+    room_id: u64,
+) {
+    // 切房后旧连接的尾巴事件不作用于当前房间
+    if current_room.is_some_and(|current| current != room_id) {
+        return;
+    }
+    match event_type {
+        "preparing" => {
+            if status.lifecycle_room_id != Some(room_id) {
+                status.reset_lifecycle(room_id);
+            }
+            if !status.stream_ended {
+                status.stream_ended = true;
+                status.ending_summary_done = false;
+                status.next_attempt_at = 0;
+            }
+        }
+        "live" => status.reset_lifecycle(room_id),
+        _ => {}
+    }
+}
+
+/// 弹幕 WS 收到开播/下播事件时由 ws 客户端调用。
+///
+/// 下播后调度任务会先做一次整场收尾总结，随后停止周期解读与画面帧抓取；
+/// 收到新的开播事件（或切换房间）后才会重新开始本场的周期解读。
+pub fn record_live_lifecycle_event(state: &crate::AppState, event_type: &str, room_id: u64) {
+    if event_type != "live" && event_type != "preparing" {
+        return;
+    }
+    let current_room = state
+        .live_context
+        .lock()
+        .ok()
+        .and_then(|context| context.room_id);
+    let mut status = lock_status(state);
+    apply_live_lifecycle(&mut status, current_room, event_type, room_id);
+}
+
+/// 应用模型回复里可选的全局/主播记忆更新。
+fn apply_parsed_updates(
+    app: &tauri::AppHandle,
+    state: &crate::AppState,
+    feed: &crate::ai::feed::FeedResult,
+    room_update: Option<&str>,
+    global_update: Option<&str>,
+) {
+    if let Some(room_memory) = room_update {
+        if !room_memory.is_empty() && room_memory != feed.room_memory.trim() {
+            apply_memory_update(app, state, "room", feed.room_id, room_memory);
+        }
+    }
+    if let Some(global_memory) = global_update {
+        if !global_memory.is_empty() && global_memory != feed.global_memory.trim() {
+            apply_memory_update(app, state, "global", 0, global_memory);
+        }
+    }
+}
+
+/// 下播后的整场直播收尾总结：聚合本场缓冲区内的全部数据（不抓帧），
+/// 推送一条总结解读后标记完成，本场后续不再周期解读。
+async fn run_ending_summary(
+    app: &tauri::AppHandle,
+    state: &crate::AppState,
+    config: &InternalAiConfig,
+    room_id: u64,
+    now: u64,
+) {
+    let include_transcript = config.input_mode == INPUT_MODE_DANMAKU_TRANSCRIPT;
+    let feed = match crate::ai::feed::build_session_feed(state, include_transcript) {
+        Ok(feed) => feed,
+        Err(error) => {
+            log::warn!("[ai] 下播总结准备输入失败: {error}");
+            let mut current = lock_status(state);
+            current.last_error = Some(truncate_chars(&error, ERROR_MAX_CHARS));
+            current.next_attempt_at = now.saturating_add(config.interval_seconds);
+            return;
+        }
+    };
+    if feed.event_count == 0 {
+        log::debug!("[ai] 下播总结跳过：房间 {room_id} 缓冲区没有可总结的事件");
+        let mut current = lock_status(state);
+        current.last_error = None;
+        current.last_room_id = Some(room_id);
+        current.last_window_end = feed.window_end;
+        current.ending_summary_done = true;
+        current.next_attempt_at = 0;
+        return;
+    }
+
+    let session_id = lock_status(state).session_id.clone();
+    let reply = match request_end_summary(state, config, &feed, session_id.as_deref()).await {
+        Ok(reply) => reply,
+        Err(error) => {
+            log::warn!("[ai] 下播总结请求失败: {error}");
+            let mut current = lock_status(state);
+            current.last_error = Some(truncate_chars(&error, ERROR_MAX_CHARS));
+            current.next_attempt_at = now.saturating_add(config.interval_seconds);
+            return;
+        }
+    };
+    let ChatReply { content, usage } = reply;
+
+    let (summary, room_update, global_update) = parse_reply(&content);
+    let summary = summary.trim();
+    if !summary.is_empty() {
+        crate::ai::insights::push_and_emit(
+            app,
+            state,
+            feed.room_id,
+            "summary",
+            summary,
+            "internal",
+            Some(config.model.clone()),
+        );
+    } else {
+        log::warn!("[ai] 下播总结回复无法解析出 summary，已跳过展示");
+    }
+    apply_parsed_updates(
+        app,
+        state,
+        &feed,
+        room_update.as_deref(),
+        global_update.as_deref(),
+    );
+
+    log::info!(
+        "[ai] 内置解读完成下播总结：房间 {} 窗口 {}~{}",
+        feed.room_id,
+        feed.window_start,
+        feed.window_end
+    );
+    let mut current = lock_status(state);
+    current.last_run_at = Some(now);
+    current.last_error = None;
+    current.last_room_id = Some(feed.room_id);
+    current.last_window_end = feed.window_end;
+    current.ending_summary_done = true;
+    current.next_attempt_at = 0;
+    if usage.is_some() {
+        current.last_usage = usage;
+    }
+}
+
+/// 单次调度：读取配置 → 判断场次/窗口 → 调模型 → 保存结果与提示词。
 pub async fn tick(app: &tauri::AppHandle) {
     let state_handle = app.state::<crate::AppState>();
     let state = state_handle.inner();
@@ -507,18 +1126,47 @@ pub async fn tick(app: &tauri::AppHandle) {
     let Some(room_id) = room_id else {
         return;
     };
-    if !connected {
-        return;
+
+    // 切房后重置场次状态（下播标记、总结完成标记与窗口游标）
+    {
+        let mut current = lock_status(state);
+        if current.lifecycle_room_id != Some(room_id) {
+            current.reset_lifecycle(room_id);
+        }
     }
 
-    let (last_room_id, last_window_end, next_attempt_at) = {
+    let (
+        stream_ended,
+        ending_summary_done,
+        last_room_id,
+        last_window_end,
+        next_attempt_at,
+        session_id,
+    ) = {
         let current = lock_status(state);
         (
+            current.stream_ended,
+            current.ending_summary_done,
             current.last_room_id,
             current.last_window_end,
             current.next_attempt_at,
+            current.session_id.clone(),
         )
     };
+
+    // 下播后只做一次整场收尾总结，之后本场不再周期解读/抓帧；
+    // 即使 WS 已断开（connected=false）也要完成收尾总结。
+    if stream_ended {
+        if ending_summary_done || now < next_attempt_at {
+            return;
+        }
+        run_ending_summary(app, state, &config, room_id, now).await;
+        return;
+    }
+
+    if !connected {
+        return;
+    }
     if now < next_attempt_at {
         return;
     }
@@ -578,8 +1226,16 @@ pub async fn tick(app: &tauri::AppHandle) {
         None
     };
 
-    let content = match request_summary(state, &config, &feed, frame.as_ref()).await {
-        Ok(content) => content,
+    let reply = match request_summary(
+        state,
+        &config,
+        &feed,
+        frame.as_ref(),
+        session_id.as_deref(),
+    )
+    .await
+    {
+        Ok(reply) => reply,
         Err(error) => {
             log::warn!("[ai] 内置解读请求失败: {error}");
             let mut current = lock_status(state);
@@ -592,6 +1248,7 @@ pub async fn tick(app: &tauri::AppHandle) {
             return;
         }
     };
+    let ChatReply { content, usage } = reply;
 
     let (summary, room_update, global_update) = parse_reply(&content);
     let summary = summary.trim();
@@ -606,17 +1263,13 @@ pub async fn tick(app: &tauri::AppHandle) {
             Some(config.model.clone()),
         );
     }
-
-    if let Some(room_memory) = room_update.as_deref() {
-        if !room_memory.is_empty() && room_memory != feed.room_memory.trim() {
-            apply_memory_update(app, state, "room", feed.room_id, room_memory);
-        }
-    }
-    if let Some(global_memory) = global_update.as_deref() {
-        if !global_memory.is_empty() && global_memory != feed.global_memory.trim() {
-            apply_memory_update(app, state, "global", 0, global_memory);
-        }
-    }
+    apply_parsed_updates(
+        app,
+        state,
+        &feed,
+        room_update.as_deref(),
+        global_update.as_deref(),
+    );
 
     log::debug!(
         "[ai] 内置解读完成：房间 {} 窗口 {}~{}",
@@ -630,6 +1283,9 @@ pub async fn tick(app: &tauri::AppHandle) {
     current.last_room_id = Some(feed.room_id);
     current.last_window_end = feed.window_end;
     current.next_attempt_at = now.saturating_add(config.interval_seconds);
+    if usage.is_some() {
+        current.last_usage = usage;
+    }
 }
 
 #[cfg(test)]
@@ -647,6 +1303,8 @@ mod tests {
             interval_seconds: 1,
             include_frame: true,
             system_prompt: "   ".to_string(),
+            thinking_level: "  HIGH ".to_string(),
+            prompt_cache: false,
         });
         assert!(normalized.enabled);
         assert!(normalized.include_frame);
@@ -656,19 +1314,28 @@ mod tests {
         assert_eq!(normalized.input_mode, "danmaku");
         assert_eq!(normalized.interval_seconds, 10);
         assert_eq!(normalized.system_prompt, "");
+        assert_eq!(normalized.thinking_level, "high");
+        assert!(!normalized.prompt_cache);
 
         let transcript = normalize_config(InternalAiConfig {
             input_mode: "danmaku+transcript".to_string(),
             interval_seconds: 9999,
+            thinking_level: "bogus".to_string(),
             ..InternalAiConfig::default()
         });
         assert_eq!(transcript.input_mode, "danmaku+transcript");
         assert_eq!(transcript.interval_seconds, 600);
+        assert_eq!(transcript.thinking_level, DEFAULT_THINKING_LEVEL);
         assert_eq!(InternalAiConfig::default().interval_seconds, 30);
         assert_eq!(InternalAiConfig::default().input_mode, "danmaku");
         assert!(!InternalAiConfig::default().include_frame);
         assert!(!transcript.include_frame);
         assert_eq!(InternalAiConfig::default().system_prompt, "");
+        assert_eq!(
+            InternalAiConfig::default().thinking_level,
+            DEFAULT_THINKING_LEVEL
+        );
+        assert!(InternalAiConfig::default().prompt_cache);
     }
 
     #[test]
@@ -700,16 +1367,24 @@ mod tests {
         });
         let parsed: InternalAiConfig = serde_json::from_value(old).expect("旧配置应可反序列化");
         assert_eq!(parsed.system_prompt, "");
+        assert_eq!(parsed.thinking_level, DEFAULT_THINKING_LEVEL);
+        assert!(parsed.prompt_cache);
 
         let serialized = serde_json::to_value(InternalAiConfig {
             system_prompt: "自定义引导语".to_string(),
+            thinking_level: "high".to_string(),
+            prompt_cache: false,
             ..InternalAiConfig::default()
         })
         .expect("序列化配置");
         assert_eq!(serialized["systemPrompt"], serde_json::json!("自定义引导语"));
+        assert_eq!(serialized["thinkingLevel"], serde_json::json!("high"));
+        assert_eq!(serialized["promptCache"], serde_json::json!(false));
         let roundtrip: InternalAiConfig =
             serde_json::from_value(serialized).expect("新配置应可反序列化");
         assert_eq!(roundtrip.system_prompt, "自定义引导语");
+        assert_eq!(roundtrip.thinking_level, "high");
+        assert!(!roundtrip.prompt_cache);
     }
 
     #[test]
@@ -785,8 +1460,11 @@ mod tests {
         assert!(system_prompt.contains("[全局提示词与记忆]"));
         assert!(system_prompt.contains(feed.global_memory.as_str()));
         assert!(system_prompt.contains(feed.room_memory.as_str()));
-        assert!(!system_prompt.contains("本次附带一张直播间当前画面截图"));
+        assert!(!system_prompt.contains("如本次消息附带一张直播间当前画面截图"));
         assert!(!body.to_string().contains("image_url"));
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("thinking").is_none());
+        assert!(body.get("prompt_cache_key").is_none());
     }
 
     #[test]
@@ -815,6 +1493,7 @@ mod tests {
     fn build_chat_body_with_frame_uses_multimodal_content() {
         let config = InternalAiConfig {
             model: "gpt-test".to_string(),
+            include_frame: true,
             ..InternalAiConfig::default()
         };
         let feed = sample_feed();
@@ -823,7 +1502,7 @@ mod tests {
         let messages = body["messages"].as_array().expect("messages");
         assert_eq!(messages.len(), 2);
         let system_prompt = messages[0]["content"].as_str().expect("system content");
-        assert!(system_prompt.contains("本次附带一张直播间当前画面截图（JPEG）"));
+        assert!(system_prompt.contains("如本次消息附带一张直播间当前画面截图（JPEG）"));
         assert!(system_prompt.contains("以实际画面为准"));
         assert!(!system_prompt.contains(&frame.image_base64));
 
@@ -836,21 +1515,29 @@ mod tests {
             content[1]["image_url"]["url"],
             serde_json::json!("data:image/jpeg;base64,QUJDREVGRw==")
         );
+
+        // 抓帧失败时系统提示词保持不变（画面说明按开关固定），保证缓存前缀稳定
+        let text_only = build_chat_body(&config, &feed, None);
+        assert_eq!(text_only["messages"][0]["content"], messages[0]["content"]);
+        assert_eq!(
+            text_only["messages"][1]["content"],
+            serde_json::json!(feed.text)
+        );
+        assert!(text_only.get("image_url").is_none());
     }
 
     #[test]
     fn build_system_prompt_appends_frame_instruction_only_with_frame() {
+        let frame_phrase = "如本次消息附带一张直播间当前画面截图（JPEG）";
         let without = build_system_prompt("", "g", "r", false);
-        assert!(!without.contains("本次附带一张直播间当前画面截图"));
+        assert!(!without.contains(frame_phrase));
         assert!(without.contains("输出格式要求（由程序固定追加）"));
         assert!(without.contains("[全局提示词与记忆]"));
         assert!(without.contains("[当前主播提示词与记忆]"));
 
         let with = build_system_prompt("", "g", "r", true);
-        assert!(with.contains("本次附带一张直播间当前画面截图（JPEG）"));
-        let frame_pos = with
-            .find("本次附带一张直播间当前画面截图（JPEG）")
-            .expect("frame suffix");
+        assert!(with.contains(frame_phrase));
+        let frame_pos = with.find(frame_phrase).expect("frame suffix");
         let contract_pos = with.find("输出格式要求（由程序固定追加）").expect("contract");
         let global_pos = with.find("[全局提示词与记忆]").expect("global section");
         let room_pos = with.find("[当前主播提示词与记忆]").expect("room section");
@@ -869,6 +1556,8 @@ mod tests {
         assert!(prompt.contains("证据"));
         assert!(prompt.contains("一次性"));
         assert!(prompt.contains("150–300"));
+        assert!(prompt.contains("最近 AI 解读"));
+        assert!(prompt.contains("不要复述直播间当前的统计数字或状态项"));
         assert!(!prompt.contains("输出格式要求（由程序固定追加）"));
         assert!(!prompt.contains("[全局提示词与记忆]"));
         assert!(!prompt.contains("\"summary\""));
@@ -943,12 +1632,307 @@ mod tests {
         assert_eq!(summary, "纯文本解读");
         assert_eq!(room, None);
         assert_eq!(global, None);
+    }
 
-        let content = "{\"roomMemory\":\"只有提示词\"}";
+    #[test]
+    fn parse_reply_reads_memory_only_json_without_leaking_raw_json() {
+        // 只有 roomMemory：应提取记忆更新，而不是把 JSON 原文当解读正文
+        let (summary, room, global) = parse_reply("{\"roomMemory\":\"只有提示词\"}");
+        assert_eq!(summary, "");
+        assert_eq!(room.as_deref(), Some("只有提示词"));
+        assert_eq!(global, None);
+    }
+
+    #[test]
+    fn parse_reply_repairs_invalid_escape_in_json() {
+        // 回归：模型输出 `\凌` 等非法 JSON 转义导致严格解析失败，整段 JSON 原样上屏
+        let content = r#"{"summary":"Sea Bed这场\"终于结束了\"，观众常称\"\凌姐\"，弹幕喊\"别走\"","roomMemory":"主播久远凛00，观众常称\"\凌姐\"","globalMemory":null}"#;
         let (summary, room, global) = parse_reply(content);
-        assert_eq!(summary, content);
+        assert_eq!(
+            summary,
+            "Sea Bed这场\"终于结束了\"，观众常称\"凌姐\"，弹幕喊\"别走\""
+        );
+        assert_eq!(room.as_deref(), Some("主播久远凛00，观众常称\"凌姐\""));
+        assert_eq!(global, None);
+        assert!(!summary.contains("{\"summary\""));
+    }
+
+    #[test]
+    fn parse_reply_repairs_unescaped_quotes_and_raw_newlines() {
+        let content = "{\"summary\":\"主播说\"好的\"然后笑了\n下一行\",\"roomMemory\":\"  \"}";
+        let (summary, room, global) = parse_reply(content);
+        assert_eq!(summary, "主播说\"好的\"然后笑了\n下一行");
         assert_eq!(room, None);
         assert_eq!(global, None);
+    }
+
+    #[test]
+    fn parse_reply_does_not_display_unparseable_json_object() {
+        let (summary, room, global) = parse_reply("{\"summary\":");
+        assert_eq!(summary, "");
+        assert_eq!(room, None);
+        assert_eq!(global, None);
+    }
+
+    #[test]
+    fn lifecycle_marks_stream_ended_and_resets_on_new_live_session() {
+        let mut status = InternalAiStatus::default();
+        apply_live_lifecycle(&mut status, Some(1001), "live", 1001);
+        status.last_window_end = 1_000;
+
+        apply_live_lifecycle(&mut status, Some(1001), "preparing", 1001);
+        assert_eq!(status.lifecycle_room_id, Some(1001));
+        assert!(status.stream_ended);
+        assert!(!status.ending_summary_done);
+        assert_eq!(status.last_window_end, 1_000);
+
+        // 重复下播事件不重置总结状态
+        status.ending_summary_done = true;
+        apply_live_lifecycle(&mut status, Some(1001), "preparing", 1001);
+        assert!(status.stream_ended);
+        assert!(status.ending_summary_done);
+
+        // 重新开播：清空本场状态并从头开始窗口
+        apply_live_lifecycle(&mut status, Some(1001), "live", 1001);
+        assert_eq!(status.lifecycle_room_id, Some(1001));
+        assert!(!status.stream_ended);
+        assert!(!status.ending_summary_done);
+        assert_eq!(status.last_window_end, 0);
+        assert_eq!(status.next_attempt_at, 0);
+    }
+
+    #[test]
+    fn lifecycle_ignores_stale_room_events() {
+        let mut status = InternalAiStatus::default();
+        apply_live_lifecycle(&mut status, Some(1002), "preparing", 1001);
+        assert_eq!(status.lifecycle_room_id, None);
+        assert!(!status.stream_ended);
+    }
+
+    #[test]
+    fn build_end_chat_body_adds_whole_stream_instruction_without_frame() {
+        let config = InternalAiConfig {
+            model: "gpt-test".to_string(),
+            include_frame: true,
+            ..InternalAiConfig::default()
+        };
+        let feed = sample_feed();
+        let body = build_end_chat_body(&config, &feed);
+        let system_prompt = body["messages"][0]["content"]
+            .as_str()
+            .expect("system content");
+        assert!(system_prompt.contains("整场直播收尾总结"));
+        assert!(system_prompt.contains("不附带直播间画面"));
+        assert!(system_prompt.contains("不要罗列直播间的统计数字"));
+        assert!(system_prompt.contains("只输出一个 JSON 对象"));
+        assert!(!system_prompt.contains("如本次消息附带一张直播间当前画面截图"));
+        assert_eq!(
+            body["messages"][1]["content"],
+            serde_json::json!(feed.text)
+        );
+        assert!(!body.to_string().contains("image_url"));
+    }
+
+    #[test]
+    fn thinking_params_map_by_provider_and_model() {
+        let feed = sample_feed();
+
+        // OpenCode Go 的 DeepSeek V4.1 Flash：low/high/max，deepseek 格式（thinking + reasoning_effort）
+        let mut opencode = InternalAiConfig {
+            base_url: "https://opencode.ai/zen/go/v1".to_string(),
+            model: "opencode-go/deepseek-v4.1-flash".to_string(),
+            thinking_level: "low".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let body = build_chat_body(&opencode, &feed, None);
+        assert_eq!(body["thinking"], serde_json::json!({ "type": "enabled" }));
+        assert_eq!(body["reasoning_effort"], serde_json::json!("low"));
+
+        // 非 Flash 只支持 high/max：low 往高夹到 high；不支持 middle 概念也夹到 high
+        opencode.thinking_level = "medium".to_string();
+        let body = build_chat_body(&opencode, &feed, None);
+        assert_eq!(body["reasoning_effort"], serde_json::json!("high"));
+
+        opencode.model = "opencode-go/deepseek-v4-pro".to_string();
+        opencode.thinking_level = "low".to_string();
+        let body = build_chat_body(&opencode, &feed, None);
+        assert_eq!(body["reasoning_effort"], serde_json::json!("high"));
+
+        // OpenCode Go 不支持关闭思考：off 不发参数；default 也不发
+        opencode.model = "opencode-go/deepseek-v4.1-flash".to_string();
+        opencode.thinking_level = "off".to_string();
+        let body = build_chat_body(&opencode, &feed, None);
+        assert!(body.get("thinking").is_none());
+        assert!(body.get("reasoning_effort").is_none());
+
+        // DeepSeek 官方：off 显式关闭
+        let official = InternalAiConfig {
+            base_url: "https://api.deepseek.com/v1".to_string(),
+            model: "deepseek-v4.1-flash".to_string(),
+            thinking_level: "off".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let body = build_chat_body(&official, &feed, None);
+        assert_eq!(body["thinking"], serde_json::json!({ "type": "disabled" }));
+
+        // 通用 OpenAI 兼容：reasoning_effort，off 用 none
+        let generic = InternalAiConfig {
+            base_url: "https://api.example.com/v1".to_string(),
+            model: "gpt-test".to_string(),
+            thinking_level: "high".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let body = build_chat_body(&generic, &feed, None);
+        assert_eq!(body["reasoning_effort"], serde_json::json!("high"));
+        assert!(body.get("thinking").is_none());
+        let body = build_chat_body(
+            &InternalAiConfig {
+                thinking_level: "off".to_string(),
+                ..generic
+            },
+            &feed,
+            None,
+        );
+        assert_eq!(body["reasoning_effort"], serde_json::json!("none"));
+
+        // OpenRouter：嵌套 reasoning.effort
+        let openrouter = InternalAiConfig {
+            base_url: "https://openrouter.ai/api/v1".to_string(),
+            model: "deepseek/deepseek-v4.1-flash".to_string(),
+            thinking_level: "max".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let body = build_chat_body(&openrouter, &feed, None);
+        assert_eq!(
+            body["reasoning"],
+            serde_json::json!({ "effort": "max" })
+        );
+        assert!(body.get("reasoning_effort").is_none());
+
+        // 默认不发送任何思考参数
+        let default = InternalAiConfig {
+            base_url: "https://api.example.com/v1".to_string(),
+            model: "gpt-test".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let body = build_chat_body(&default, &feed, None);
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("thinking").is_none());
+        assert!(body.get("reasoning").is_none());
+    }
+
+    #[test]
+    fn context_cache_params_and_headers_are_provider_specific() {
+        let feed = sample_feed();
+        let session = "deskradio-1001-1700000000-0";
+
+        // OpenAI 官方：prompt_cache_key 放请求体
+        let openai = InternalAiConfig {
+            base_url: "https://api.openai.com/v1".to_string(),
+            model: "gpt-test".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let mut body = build_chat_body(&openai, &feed, None);
+        apply_context_cache_body(&mut body, &openai, Some(session));
+        assert_eq!(body["prompt_cache_key"], serde_json::json!(session));
+        assert!(context_cache_headers(&openai, Some(session)).is_empty());
+
+        // 关闭缓存开关后不再带字段
+        let mut disabled = build_chat_body(&openai, &feed, None);
+        let openai_disabled = InternalAiConfig {
+            prompt_cache: false,
+            ..openai.clone()
+        };
+        apply_context_cache_body(&mut disabled, &openai_disabled, Some(session));
+        assert!(disabled.get("prompt_cache_key").is_none());
+
+        // OpenCode：x-opencode-session 请求头
+        let opencode = InternalAiConfig {
+            base_url: "https://opencode.ai/zen/go/v1".to_string(),
+            model: "opencode-go/deepseek-v4.1-flash".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let headers = context_cache_headers(&opencode, Some(session));
+        assert_eq!(
+            headers,
+            vec![("x-opencode-session", session.to_string())]
+        );
+        let mut body = build_chat_body(&opencode, &feed, None);
+        apply_context_cache_body(&mut body, &opencode, Some(session));
+        assert!(body.get("prompt_cache_key").is_none());
+
+        // OpenRouter：x-session-id 请求头
+        let openrouter = InternalAiConfig {
+            base_url: "https://openrouter.ai/api/v1".to_string(),
+            model: "deepseek/deepseek-v4.1-flash".to_string(),
+            ..InternalAiConfig::default()
+        };
+        assert_eq!(
+            context_cache_headers(&openrouter, Some(session)),
+            vec![("x-session-id", session.to_string())]
+        );
+
+        // 通用网关不发未知字段/请求头；模型带 opencode-go/ 前缀也按 OpenCode 会话亲和处理
+        let generic = InternalAiConfig {
+            base_url: "http://127.0.0.1:8080/v1".to_string(),
+            model: "gpt-test".to_string(),
+            ..InternalAiConfig::default()
+        };
+        assert!(context_cache_headers(&generic, Some(session)).is_empty());
+        assert!(context_cache_headers(&opencode, None).is_empty());
+        let proxied_opencode = InternalAiConfig {
+            base_url: "http://127.0.0.1:8080/v1".to_string(),
+            model: "opencode-go/deepseek-v4.1-flash".to_string(),
+            ..InternalAiConfig::default()
+        };
+        assert_eq!(
+            context_cache_headers(&proxied_opencode, Some(session)),
+            vec![("x-opencode-session", session.to_string())]
+        );
+    }
+
+    #[test]
+    fn parse_usage_reads_cache_hit_and_reasoning_tokens() {
+        let deepseek = serde_json::json!({
+            "usage": {
+                "prompt_tokens": 1200,
+                "prompt_cache_hit_tokens": 900,
+                "completion_tokens": 150,
+                "completion_tokens_details": { "reasoning_tokens": 80 }
+            }
+        });
+        let usage = parse_usage(&deepseek).expect("usage");
+        assert_eq!(usage.prompt_tokens, 1200);
+        assert_eq!(usage.cache_hit_tokens, 900);
+        assert_eq!(usage.completion_tokens, 150);
+        assert_eq!(usage.reasoning_tokens, 80);
+
+        let openai = serde_json::json!({
+            "usage": {
+                "prompt_tokens": 1000,
+                "prompt_tokens_details": { "cached_tokens": 640 },
+                "completion_tokens": 60
+            }
+        });
+        let usage = parse_usage(&openai).expect("usage");
+        assert_eq!(usage.prompt_tokens, 1000);
+        assert_eq!(usage.cache_hit_tokens, 640);
+        assert_eq!(usage.reasoning_tokens, 0);
+
+        assert!(parse_usage(&serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn lifecycle_generates_distinct_session_ids_per_session() {
+        let mut first = InternalAiStatus::default();
+        first.reset_lifecycle(1001);
+        let first_id = first.session_id.clone().expect("session id");
+        assert!(first_id.starts_with("deskradio-1001-"));
+
+        let mut second = InternalAiStatus::default();
+        second.reset_lifecycle(1001);
+        assert_ne!(second.session_id.as_deref(), Some(first_id.as_str()));
+        assert!(first_id.chars().count() <= PROMPT_CACHE_KEY_MAX_CHARS);
     }
 
     #[test]
@@ -1033,5 +2017,81 @@ mod tests {
         assert_eq!(result.model, "mock-test");
         assert_eq!(result.reply, "OK");
         server.join().expect("mock server thread");
+    }
+
+    #[tokio::test]
+    async fn request_chat_content_sends_thinking_and_cache_header_and_parses_usage() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock endpoint");
+        let addr = listener.local_addr().expect("mock endpoint addr");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept request");
+            let mut raw = Vec::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                let read = stream.read(&mut buffer).expect("read request");
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buffer[..read]);
+                if let Some(header_end) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&raw[..header_end]).to_ascii_lowercase();
+                    let content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            line.strip_prefix("content-length:")
+                                .and_then(|value| value.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if raw.len() >= header_end + 4 + content_length {
+                        break;
+                    }
+                }
+            }
+            let response_body = r#"{"choices":[{"message":{"content":"{\"summary\":\"ok\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1234,"prompt_cache_hit_tokens":1000,"completion_tokens":56,"completion_tokens_details":{"reasoning_tokens":20}}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write mock response");
+            String::from_utf8_lossy(&raw).to_string()
+        });
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("client");
+        let config = InternalAiConfig {
+            base_url: format!("http://{addr}/v1"),
+            api_key: "local-test-key".to_string(),
+            model: "opencode-go/deepseek-v4.1-flash".to_string(),
+            thinking_level: "low".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let feed = sample_feed();
+        let session = "deskradio-1001-1700000000-7";
+        let mut body = build_chat_body(&config, &feed, None);
+        apply_context_cache_body(&mut body, &config, Some(session));
+        let reply = request_chat_content(&client, &config, &body, Some(session))
+            .await
+            .expect("mock reply");
+        assert_eq!(reply.content, "{\"summary\":\"ok\"}");
+        let usage = reply.usage.expect("usage should be parsed");
+        assert_eq!(usage.prompt_tokens, 1234);
+        assert_eq!(usage.cache_hit_tokens, 1000);
+        assert_eq!(usage.completion_tokens, 56);
+        assert_eq!(usage.reasoning_tokens, 20);
+
+        let captured = server.join().expect("mock server thread");
+        assert!(captured
+            .to_ascii_lowercase()
+            .contains("x-opencode-session: deskradio-1001-1700000000-7"));
+        assert!(captured.contains("\"thinking\":{\"type\":\"enabled\"}"));
+        assert!(captured.contains("\"reasoning_effort\":\"low\""));
+        assert!(!captured.contains("prompt_cache_key"));
     }
 }

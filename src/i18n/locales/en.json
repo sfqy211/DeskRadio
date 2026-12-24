@@ -816,7 +816,18 @@
       "secondsUnit": "s",
       "lastRunAt": "Last run",
       "neverRun": "Not run yet",
-      "lastError": "Last error"
+      "lastError": "Last error",
+      "thinkingLevel": "Thinking level",
+      "thinkingDefault": "Default",
+      "thinkingOff": "Off",
+      "thinkingLow": "Low",
+      "thinkingMedium": "Medium",
+      "thinkingHigh": "High",
+      "thinkingMax": "Max",
+      "thinkingHint": "The wire format follows the base URL and model: DeepSeek-family models send thinking + reasoning_effort (unsupported middle levels clamp upward), OpenRouter sends reasoning.effort, and other OpenAI-compatible endpoints send reasoning_effort; Default sends no thinking parameters. Requests time out after 180 s when thinking is enabled.",
+      "promptCache": "Context cache",
+      "promptCacheHint": "Enables provider session affinity to improve prompt cache hits: prompt_cache_key for api.openai.com, x-session-id for OpenRouter, and x-opencode-session for OpenCode / OpenCode Go; the system prompt prefix stays stable. The latest request's cache-hit tokens are shown below.",
+      "usageLine": "Usage: input {{prompt}} (cache hit {{cache}}) · output {{completion}} (thinking {{reasoning}})"
     },
     "mcpConfirmation": {
       "source": "AI client · Tool",
