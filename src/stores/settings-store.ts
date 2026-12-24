@@ -1,3 +1,4 @@
+import type { BackgroundTheme } from "@/lib/background-theme";
 import { create } from "zustand";
 import { emit } from "@tauri-apps/api/event";
 import { tauriCommands } from "@/lib/tauri";
@@ -162,8 +163,8 @@ interface SettingsState {
    * 背景采样得出的主题覆盖（仅弹幕窗写入）。
    * null = 不覆盖，沿用设置里的 theme。主窗口永不设置它。
    */
-  backgroundThemeOverride: "dark" | "light" | null;
-  setBackgroundThemeOverride: (theme: "dark" | "light" | null) => void;
+  backgroundThemeOverride: BackgroundTheme | null;
+  setBackgroundThemeOverride: (theme: BackgroundTheme | null) => void;
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({

@@ -370,7 +370,7 @@ export interface Settings {
   };
   appearance: {
     theme: "light" | "dark" | "system";
-    /** 弹幕窗跟随屏幕背景亮暗自动切换深浅 */
+    /** 弹幕窗按位置跟随下方画面的颜色和亮度 */
     autoThemeFromBackground?: boolean;
     /** 界面动效：system 跟随系统「减少动态效果」/ enabled 强制开启 / reduced 强制关闭 */
     motion: MotionSetting;

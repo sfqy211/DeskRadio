@@ -3,6 +3,7 @@ import { applyBrandTheme, DEFAULT_BRAND, hexToHslString } from "./brand-theme";
 import { applyTheme } from "./theme";
 import { syncBrandAccent } from "./brand-accent";
 import { applyMotionPreference } from "./motion";
+import { backgroundPalette, type BackgroundTheme } from "./background-theme";
 
 export const FONT_OPTIONS = [
   { value: "system", label: "fonts.system" }, { value: "yahei", label: "fonts.yahei" },
@@ -102,24 +103,29 @@ function toRgba(hex: string, alpha: number) {
 }
 
 /** 每个窗口共用同一份外观设置；透明弹幕窗的底色仍由自己的透明度设置管理。 */
-export function applyVisualTheme(settings: Settings) {
-  const dark = applyTheme(settings.appearance.theme);
+export function applyVisualTheme(settings: Settings, background: BackgroundTheme | null = null) {
+  const dark = applyTheme(background?.mode ?? settings.appearance.theme, !!background);
   const root = document.documentElement;
+  root.toggleAttribute("data-adaptive", !!background);
   const visual = settings.visual;
-  const profile = resolveVisualProfile(settings, dark ? "dark" : "light");
   const light = resolveVisualProfile(settings, "light"), darkProfile = resolveVisualProfile(settings, "dark");
+  const profile = dark ? darkProfile : light;
+  // profile 是解析后的副本，采样不修改用户预设、启动主题或托盘图标。
+  const palette = background && backgroundPalette(background, profile.accent, visual.contrast, settings.appearance.opacity);
+  if (palette) Object.assign(profile, palette);
   applyBrandTheme({ ...settings, appearance: { ...settings.appearance, themeAccentLight: light.accent, themeAccentDark: darkProfile.accent } });
   const mutedAmount = (60 + (visual.contrast - 40) * 0.35) / 100;
+  const muted = palette?.muted ?? mix(profile.background, profile.foreground, mutedAmount);
   const border = mix(profile.background, profile.foreground, (4 + visual.contrast * 0.1) / 100);
   const card = resolveCardColor(profile.background, profile.foreground, dark, profile.card);
   const contentFontFamily = profile.contentFontFamily === "inherit" ? profile.fontFamily : profile.contentFontFamily;
   const values: Record<string, string> = {
     "--app-page": profile.background, "--app-surface": card, "--ink": profile.foreground,
-    "--ink-muted": mix(profile.background, profile.foreground, mutedAmount), "--border-subtle": border,
+    "--ink-muted": muted, "--border-subtle": border,
     "--background": hexToHslString(profile.background), "--foreground": hexToHslString(profile.foreground),
     "--card": hexToHslString(card), "--card-foreground": hexToHslString(profile.foreground),
     "--secondary": hexToHslString(card), "--secondary-foreground": hexToHslString(profile.foreground),
-    "--muted": hexToHslString(card), "--muted-foreground": hexToHslString(mix(profile.background, profile.foreground, mutedAmount)),
+    "--muted": hexToHslString(card), "--muted-foreground": hexToHslString(muted),
     "--border": hexToHslString(border), "--input": hexToHslString(border),
     "--ui-font-family": FONTS[profile.fontFamily],
     "--content-font-family": FONTS[contentFontFamily],
@@ -138,5 +144,5 @@ export function applyVisualTheme(settings: Settings) {
   // 动效偏好：跟随系统 / 强制开启 / 强制关闭（见 appearance.motion）
   applyMotionPreference(settings.appearance.motion);
   // 强调色已写入 CSS 变量：同步给托盘 / 窗口图标（系统亮暗切换也会走到这里）
-  syncBrandAccent();
+  if (!background) syncBrandAccent();
 }

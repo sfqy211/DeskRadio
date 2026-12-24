@@ -3,18 +3,21 @@ import { applyVisualTheme } from "@/lib/visual-theme";
 import { useSettingsStore } from "@/stores/settings-store";
 
 export function useTheme() {
-  const settings = useSettingsStore((state) => state.settings);
-  // 背景采样主题覆盖（仅弹幕窗会写）：非空时优先于设置里的 theme
-  const override = useSettingsStore((state) => state.backgroundThemeOverride);
-
   useEffect(() => {
-    const effective = override
-      ? { ...settings, appearance: { ...settings.appearance, theme: override } }
-      : settings;
-    const apply = () => applyVisualTheme(effective);
+    // 采样只更新 CSS 变量，不让每次颜色变化触发 App 和整个弹幕树重渲染。
+    const apply = () => {
+      const { settings, backgroundThemeOverride } = useSettingsStore.getState();
+      applyVisualTheme(settings, backgroundThemeOverride);
+    };
     apply();
+    const unsubscribe = useSettingsStore.subscribe((state, previous) => {
+      if (state.settings !== previous.settings || state.backgroundThemeOverride?.color !== previous.backgroundThemeOverride?.color) apply();
+    });
     const queries = [window.matchMedia("(prefers-color-scheme: dark)"), window.matchMedia("(prefers-reduced-motion: reduce)")];
     queries.forEach(query => query.addEventListener("change", apply));
-    return () => queries.forEach(query => query.removeEventListener("change", apply));
-  }, [settings, override]);
+    return () => {
+      unsubscribe();
+      queries.forEach(query => query.removeEventListener("change", apply));
+    };
+  }, []);
 }

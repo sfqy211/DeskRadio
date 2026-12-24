@@ -23,11 +23,12 @@ export function getStoredTheme(): ThemeMode | null {
   return null;
 }
 
-export function applyTheme(theme: ThemeMode): boolean {
+export function applyTheme(theme: ThemeMode, temporary = false): boolean {
   const dark = theme === "dark" || (theme === "system" && prefersDark());
   document.documentElement.classList.toggle("dark", dark);
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
 
+  if (temporary) return dark;
   try {
     const storageKey = getThemeStorageKey();
     if (storageKey && localStorage.getItem(storageKey) !== theme) {

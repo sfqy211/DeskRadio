@@ -172,7 +172,7 @@ export function VirtualMessageList({
         style={{ fontSize: `${fontSize}px` }}
       >
         {messages.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-xs text-ink-muted select-none pointer-events-none">
+          <div className="danmaku-list-empty flex h-full items-center justify-center text-xs text-ink-muted select-none pointer-events-none">
             {emptyText}
           </div>
         ) : (

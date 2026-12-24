@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { BackgroundGrid } from "./background-theme";
 import type { Locale } from "@/i18n/languages";
 import type {
   AiInsight,
@@ -154,9 +155,8 @@ export const tauriCommands = {
     clearAudioStream: () =>
       invoke<void>("clear_audio_stream"),
     getInputOnly: () => invoke<boolean>("get_danmaku_input_only"),
-    /** 采样当前调用窗口四周的屏幕平均亮度 0.0~1.0；未开启或失败返回 null */
-    sampleBackgroundLuminance: () =>
-      invoke<number | null>("sample_background_luminance"),
+    /** 采样当前弹幕窗下方的分区颜色，原始画面不进入 WebView。 */
+    sampleBackgroundGrid: () => invoke<BackgroundGrid | null>("sample_background_grid"),
     setInputOnly: (enabled: boolean) =>
       invoke<boolean>("set_danmaku_input_only", { enabled }),
     getRoomsLiveStatus: () =>

@@ -36,6 +36,7 @@ import {
   useWindowPinnedLocked,
 } from "@/hooks/useDanmakuWindowModes";
 import { useSettingsStore } from "@/stores/settings-store";
+import { useBackgroundTheme } from "@/hooks/useBackgroundTheme";
 import { DockCollapsedBar } from "@/components/DockCollapsedBar";
 import { useTranslation } from "@/i18n";
 import type { TitleBarButtons } from "@/types/bilibili";
@@ -374,6 +375,7 @@ export function DanmakuWindow({
   // 侧边吸附（贴边收缩/悬停展开）属于「弹幕小窗」的窗口级行为，直播与视频两种
   // 内容形态共用：进入收起态整窗换成收缩条，展开/收回时内容滑入滑出。
   const { phase: dockPhase, side: dockSide, expand: dockExpand } = useWindowDock();
+  const backdrop = useBackgroundTheme(stealth.visible, inputOnlyActive, dockPhase === "collapsed");
   const preferredDockAnimMs = useSettingsStore((s) => s.settings.appearance.dockAnimMs);
   const dockAnimMs = useReducedMotion() ? 0 : preferredDockAnimMs;
 
@@ -528,10 +530,12 @@ export function DanmakuWindow({
         if (!import.meta.env.DEV) event.preventDefault();
         props.onContextMenu?.(event);
       }}
+      data-custom-accent={style && "--brand-rgb" in style ? "" : undefined}
       className={`danmaku-window window-rounded transition-transform ${className} ${slideClass}`}
       style={{ ...style, transitionDuration: `${dockAnimMs}ms` }}
       onTransitionEnd={slideOut ? handleSlideOutEnd : undefined}
     >
+      {backdrop && <canvas ref={backdrop} className="danmaku-backdrop" aria-hidden="true" />}
       <DanmakuTitleBar
         title={title}
         controls={controls}

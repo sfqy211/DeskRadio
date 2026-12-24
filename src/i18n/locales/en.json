@@ -922,7 +922,7 @@
       "slow": "Slow",
       "customSpeed": "Custom · {{value}} ms",
       "followBackground": "Match screen background",
-      "backgroundHint": "Switch between light and dark themes using the brightness behind the danmaku window. Turn this off to use the selected theme.",
+      "backgroundHint": "On Windows, each part of the window picks up the colors underneath it. Edges blend smoothly, and messages and subtitles change text color for local contrast.",
       "appearance": "Danmaku window appearance",
       "appearanceHint": "Accent and action bar settings apply and save immediately.",
       "accent": "Accent color",

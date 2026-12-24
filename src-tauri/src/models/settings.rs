@@ -101,7 +101,7 @@ pub struct AppearanceSetting {
     /// 界面动效：system 跟随系统「减少动态效果」/ enabled 强制开启 / reduced 强制关闭
     #[serde(default = "default_motion")]
     pub motion: String,
-    /// 弹幕窗跟随屏幕背景亮暗自动切换深浅（采样窗口背后区域亮度）
+    /// 弹幕窗按位置跟随下方画面的颜色和亮度
     #[serde(default)]
     pub auto_theme_from_background: bool,
     pub font_size: u32,

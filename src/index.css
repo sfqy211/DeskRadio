@@ -172,6 +172,78 @@ textarea,
   background-color: rgb(var(--brand-rgb) / calc(var(--bg-a) * 0.14));
 }
 
+/* 窗口自成堆叠上下文，底图在全部内容下方，不参与事件、滚动和吸附布局。 */
+.danmaku-window[data-spatial] {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.danmaku-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: -1;
+  opacity: var(--bg-a);
+}
+[data-spatial].danmaku-window > :is(.danmaku-bg-bar, .danmaku-bg-panel, .video-window-footer) {
+  background-color: color-mix(in srgb, var(--app-surface) calc(var(--bg-a) * 12%), transparent);
+}
+[data-spatial].danmaku-window .panel-shell:is([data-variant="menu"], [data-variant="sheet"]) {
+  --panel-bg: color-mix(in srgb, var(--app-surface) 94%, transparent);
+}
+/* 按字形裁剪整窗反差图。保留勋章、表情、礼物和自带配色的消息。 */
+[data-spatial] [data-local-text] {
+  background-size: var(--local-size);
+  background-position: var(--local-position);
+  background-clip: text;
+}
+[data-spatial] [data-local-text] :is(.danmaku-username-default, .danmaku-username-plain, .danmaku-body:not(.danmaku-accent-text), .danmaku-reply),
+[data-spatial] [data-local-text]:not(.danmaku-message) {
+  -webkit-text-fill-color: transparent;
+}
+[data-spatial] .video-timeline-line.is-current {
+  font-weight: 600;
+  box-shadow: inset 2px 0 rgb(var(--brand-rgb));
+  background-color: rgb(var(--brand-rgb) / 0.14);
+}
+[data-spatial] [data-local-ink="light"] {
+  --ink: rgb(250 250 250);
+  --ink-muted: rgb(240 240 240);
+}
+[data-spatial] [data-local-ink="dark"] {
+  --ink: rgb(16 16 16);
+  --ink-muted: rgb(36 36 36);
+}
+/* 输入框需要显示插入符和选区，使用稳定的半透明底，不对编辑文字做裁剪。 */
+[data-spatial].danmaku-window > .danmaku-bg-panel > .danmaku-bg-bar,
+[data-spatial] .video-window-input > input {
+  background-color: color-mix(in srgb, var(--app-surface) calc(58% + var(--bg-a) * 18%), transparent);
+}
+[data-spatial] .video-window-input > input::placeholder,
+[data-spatial] .danmaku-bg-bar > textarea::placeholder {
+  color: color-mix(in srgb, var(--ink) 82%, var(--app-surface));
+}
+[data-spatial] .danmaku-window-audio span[data-local-ink] {
+  color: var(--ink-muted);
+}
+[data-spatial]:not([data-custom-accent]) [data-local-ink]:is(.is-active, .text-brand) {
+  color: color-mix(in srgb, rgb(var(--brand-rgb)) 58%, var(--ink));
+}
+[data-adaptive] {
+  --danmaku-text-light: var(--ink);
+  --danmaku-text-dark: var(--ink);
+  --danmaku-entry-text-light: var(--ink-muted);
+  --danmaku-entry-text-dark: var(--ink-muted);
+  --danmaku-muted-light: var(--ink-muted);
+  --danmaku-muted-dark: var(--ink-muted);
+  --danmaku-count-light: var(--ink-muted);
+  --danmaku-count-dark: var(--ink-muted);
+}
+
 /* ── 活动栏动态行 ──
    动作由前置图标区分，动作文案与共享组件的默认进场标记隐藏（悬停图标可看原文案）。
    「只看最新」保持单行、高度稳定：昵称占满剩余宽度，过长时末尾省略；

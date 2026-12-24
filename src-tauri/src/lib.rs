@@ -87,7 +87,7 @@ pub struct AppState {
     /// 收起条开关的内存镜像（false = 收缩态不可见，命中区铺满原窗口跨度）。
     /// 由 update_settings 同步，供 50ms 光标轮询与几何计算读取——不能每次读库
     pub dock_enabled: std::sync::atomic::AtomicBool,
-    /// 「跟随屏幕背景亮暗」的内存镜像。背景亮度高频采样（~120ms 一次），
+    /// 「跟随背景」的内存镜像。背景颜色高频采样（~120ms 一次），
     /// 每次读库会成为主要开销，故与设置同步到内存
     pub auto_theme_from_background: std::sync::atomic::AtomicBool,
     /// 「仅输入框」表情面板展开中（true = 窗口是临时面板几何，持久化跳过）
@@ -272,7 +272,7 @@ pub fn run() {
                 state
                     .dock_enabled
                     .store(dock_enabled, std::sync::atomic::Ordering::Relaxed);
-                // 背景跟随开关的内存镜像：亮度采样高频读它
+                // 背景跟随开关的内存镜像：分区采样高频读它
                 let auto_theme = settings
                     .as_ref()
                     .map(|settings| settings.appearance.auto_theme_from_background)
@@ -515,7 +515,7 @@ pub fn run() {
             commands::room::room_entry_action,
             commands::room::switch_room,
             commands::room::get_danmaku_input_only,
-            commands::room::sample_background_luminance,
+            commands::room::sample_background_grid,
             commands::room::set_danmaku_input_only,
             commands::room::set_danmaku_input_only_emotes,
             shortcuts::get_shortcut_errors,
