@@ -18,7 +18,10 @@ let sendError = false;
 let cursor = { x: 30, y: 20 };
 let stealthEnabled = false;
 const stealthVisible = () => !stealthEnabled || (cursor.x >= 0 && cursor.x < innerWidth && cursor.y >= 0 && cursor.y < innerHeight);
-let backgroundLuminance: number | null = null;
+let emoteGate: Promise<void> | null = null;
+let releaseEmotes = () => {};
+let failAudio: (() => void) | undefined;
+let backgroundGrid: import("../src/lib/background-theme").BackgroundGrid | null = null;
 let savedLocale = parameters.get("locale");
 let localeSaveError = false;
 const initialRatio = parameters.get("subtitleRatio");
@@ -50,7 +53,15 @@ mockIPC(async (command, args: any) => {
     case "get_danmaku_input_only": return false;
     case "get_danmaku_stealth": return { enabled: stealthEnabled, visible: stealthVisible() };
     case "get_live_time": return null;
+    case "get_audio_stream_url":
+      return new Promise((_resolve, reject) => {
+        failAudio = () => reject(new Error("旧房间音频连接超时"));
+      });
     case "list_stt_models": return [];
+    case "get_emoticons":
+      if (emoteGate) await emoteGate;
+      return [{pkgId: args.roomId, pkgType: 2, pkgName: "包-" + args.roomId + "-" + args.accountId, emoticons: []}];
+    case "get_favorite_emoticons": return [];
     case "get_rooms_live_status": return { 1: { isLive: true }, 2: { isLive: true } };
     case "set_danmaku_input_only":
       await emit("danmaku-input-only", args.enabled); return args.enabled;
@@ -86,7 +97,7 @@ mockIPC(async (command, args: any) => {
     case "save_selections": Object.assign(saved, args.entries); return;
     case "get_sending_account_id": return "test";
     case "set_video_input_only": return args.enabled;
-    case "sample_background_luminance": return backgroundLuminance;
+    case "sample_background_grid": return backgroundGrid;
     case "plugin:window|cursor_position": return cursor;
     case "plugin:window|inner_position": return { x: 0, y: 0 };
     case "plugin:window|inner_size": return { width: innerWidth, height: innerHeight };
@@ -176,7 +187,8 @@ if (surface === "settings") {
 Object.assign(window, { videoTest: {
   calls, state, saved, broadcast, emit, player, changeSavedLocale, settingsStore: useSettingsStore,
   setLocaleSaveError: (value: boolean) => { localeSaveError = value; },
-  setLuminance: (value: number | null) => { backgroundLuminance = value; },
+  setBackground: (value: number[] | null) => { backgroundGrid = value && { columns: 1, rows: 1, rgb: value }; },
+  setGrid: (value: typeof backgroundGrid) => { backgroundGrid = value; },
   setCursor: (next: typeof cursor) => {
     cursor = next;
     if (stealthEnabled) void emit("danmaku-stealth", { label: windowLabel, enabled: true, visible: stealthVisible() });
@@ -185,5 +197,9 @@ Object.assign(window, { videoTest: {
     subtitleError = errors.subtitle ?? false; danmakuError = errors.danmaku ?? false; sendError = errors.send ?? false;
     queryClient.clear(); await broadcast({});
   },
+  setAccount: (activeAccountId: string) => useAuthStore.setState({ activeAccountId }),
+  failAudio: () => failAudio?.(),
+  delayEmotes: () => { emoteGate = new Promise<void>(resolve => { releaseEmotes = resolve; }); },
+  unblockEmotes: () => { releaseEmotes(); emoteGate = null; },
   setAnonymous: (value: boolean) => useAuthStore.setState({ isAnonymous: value }),
 } });

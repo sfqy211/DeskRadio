@@ -1,4 +1,4 @@
-﻿param([string]$Origin = 'http://localhost:3000')
+param([string]$Origin = 'http://localhost:3000')
 $ErrorActionPreference = 'Stop'
 $session = 'video-window-regression'
 $fixturePath = (Join-Path $PSScriptRoot 'video-window.html').Replace('\', '/')
@@ -244,21 +244,62 @@ assert(!document.documentElement.classList.contains('dark'), '响应系统浅色
     Assert-Page @'
 await settle();
 assert(document.documentElement.classList.contains('dark'), '响应系统深色主题');
-videoTest.setLuminance(0.2);
+videoTest.setBackground([36, 58, 96]);
+videoTest.iconUpdates = videoTest.calls.filter(({command}) => command === 'set_brand_accent').length;
+document.documentElement.dataset.themeStorageKey = 'test-theme';
+localStorage.setItem('test-theme', 'system');
 '@
     Invoke-Browser click 'button[aria-label="主题"]'
     Invoke-Browser find role option click --name '跟随背景' --exact
     Assert-Page @'
 await new Promise((resolve) => setTimeout(resolve, 300));
-assert(videoTest.settingsStore.getState().backgroundThemeOverride === 'dark', '偏暗屏幕背景使用深色');
+const main = document.querySelector('main');
+const palette = () => ['--app-page', '--app-surface', '--ink', '--ink-muted', '--brand-rgb'].map(key => getComputedStyle(main).getPropertyValue(key));
+const cool = palette();
+const canvas = document.querySelector('.danmaku-backdrop');
+const coolBackground = canvas.toDataURL();
+assert(document.documentElement.matches('.dark[data-adaptive]'), '偏暗屏幕背景使用亮字');
 assert(document.querySelector('button[aria-label="主题"]').textContent.includes('跟随背景'), '背景跟随选项保持选中');
-videoTest.setLuminance(0.5);
-await new Promise((resolve) => setTimeout(resolve, 200));
-assert(videoTest.settingsStore.getState().backgroundThemeOverride === 'dark', '背景亮度中间区间保持主题');
-videoTest.setLuminance(0.8);
-await new Promise((resolve) => setTimeout(resolve, 250));
-assert(videoTest.settingsStore.getState().backgroundThemeOverride === 'light' && !document.documentElement.classList.contains('dark'), '偏亮屏幕背景使用浅色');
-assert(videoTest.calls.some(({command}) => command === 'sample_background_luminance'), '调用背景亮度采样');
+videoTest.setBackground([38, 57, 97]);
+await settle(); await settle();
+assert(String(cool) === String(palette()), '微小采样噪声不改变配色');
+videoTest.setBackground([96, 42, 24]);
+await new Promise(resolve => setTimeout(resolve, 600));
+const warm = palette();
+assert(document.documentElement.matches('.dark') && warm.every((color, i) => color !== cool[i]), '同为暗背景，冷暖色分别调整底色、面板、主次文字和强调色');
+assert(canvas.toDataURL() !== coolBackground && getComputedStyle(canvas).opacity === '0.1', '自适应改变实际视频窗底色并保留透明度');
+videoTest.setBackground(null);
+await settle(); await settle();
+assert(String(warm) === String(palette()), '采样失败时保留最近配色');
+videoTest.setBackground([118, 118, 118]);
+await new Promise(resolve => setTimeout(resolve, 600));
+assert(document.documentElement.matches('.dark') && palette()[0] !== warm[0], '中间亮度保持文字方向，底色依然变化');
+videoTest.setBackground([255, 255, 255]);
+await settle(); await settle();
+assert(!document.documentElement.matches('.dark'), '纯白背景使用暗字');
+assert(videoTest.calls.filter(({command}) => command === 'set_brand_accent').length === videoTest.iconUpdates, '自适应配色不改变托盘图标');
+assert(localStorage.getItem('test-theme') === 'system', '采样不覆盖启动主题');
+delete document.documentElement.dataset.themeStorageKey;
+localStorage.removeItem('test-theme');
+assert(videoTest.calls.some(({command}) => command === 'sample_background_grid'), '调用背景颜色采样');
+// 左右反转时平均色不变，仍须重绘。检查交界两侧至少四个不同的中间灰阶。
+const split = reverse => ({columns: 16, rows: 12, rgb: Array.from({length: 16 * 12 * 3}, (_, i) => (i % 48 < 24) !== reverse ? 0 : 255)});
+videoTest.setGrid(split(false));
+await settle(); await settle();
+const red = (x, y) => canvas.getContext('2d').getImageData(x, y, 1, 1).data[0];
+const ramp = [0,6,7,8,9,15].map(x => red(x,6));
+assert(ramp[0] === 0 && ramp.at(-1) === 255 && ramp.slice(1).every((v,i) => v > ramp[i]), '同窗黑白并存且连续过渡');
+const text = main.querySelector('.video-timeline-line [data-local-text]');
+assert(main.hasAttribute('data-spatial') && text, '视频文字与空间底图对齐');
+const ink = new Image();
+ink.src = getComputedStyle(text).backgroundImage.slice(5, -2);
+await ink.decode();
+const probe = document.createElement('canvas').getContext('2d');
+probe.drawImage(ink, 0, 0);
+assert(probe.getImageData(0, 0, 1, 1).data[0] === 255 && probe.getImageData(ink.width - 1, 0, 1, 1).data[0] === 0, '黑底白字、白底黑字的遮罩能实际解码');
+videoTest.setGrid(split(true));
+await settle(); await settle(); await settle();
+assert(red(0,6) > 230 && red(15,6) < 25, '均色未变时交换左右仍更新底图');
 assert(videoTest.calls.some(({command,args}) => command === 'update_settings' && args.settings.appearance.autoThemeFromBackground), '背景跟随设置持久化');
 '@
     Invoke-Browser click 'button[aria-label="主题"]'
@@ -267,6 +308,11 @@ assert(videoTest.calls.some(({command,args}) => command === 'update_settings' &&
     Assert-Page @'
 await settle();
 assert(videoTest.settingsStore.getState().backgroundThemeOverride === null, '关闭背景跟随清除主题覆盖');
+assert(!document.documentElement.hasAttribute('data-adaptive') && !document.querySelector('[data-spatial], .danmaku-backdrop, [data-local-text], [data-local-ink]'), '关闭后移除底图和局部文字覆盖');
+const sampleCount = () => videoTest.calls.filter(({command}) => command === 'sample_background_grid').length;
+const stopped = sampleCount();
+await settle(); await settle();
+assert(sampleCount() === stopped, '关闭后停止采样');
 '@
     Assert-Page @'
 const { patchSettings, settings } = videoTest.settingsStore.getState();
@@ -425,35 +471,66 @@ await videoTest.emit('danmaku-received', {id:'live-rank',roomId:1001,type:'onlin
 await videoTest.emit('danmaku-received', {id:'live-entry',roomId:1001,type:'entry',uid:12,username:'进场观众',content:'进入了直播间',timestamp:Date.now()});
 await new Promise((resolve) => setTimeout(resolve, 300));
 assert(document.body.textContent.includes('直播消息接入回归'), '直播弹幕栏继续接收事件');
+const { settings, patchSettings } = videoTest.settingsStore.getState();
+videoTest.setBackground([16, 58, 88]);
+patchSettings({appearance: {...settings.appearance, autoThemeFromBackground: true, danmakuWindow: {...settings.appearance.danmakuWindow, accentMode: 'custom', accentColor: '#5DC08D'}}});
+await settle(); await settle();
+const liveWindow = document.querySelector('.danmaku-bg-main');
+const liveCanvas = document.querySelector('.danmaku-backdrop');
+const cool = liveCanvas.toDataURL();
+const idle = liveWindow.querySelector('button.transition[data-local-ink]:not(:hover)');
+assert(idle && !/color|all/.test(getComputedStyle(idle).transitionProperty), '自动换色不应反复触发空闲按钮的颜色过渡');
+const message = [...document.querySelectorAll('.danmaku-body')].find(item => item.textContent.includes('直播消息接入回归'));
+assert(message.closest('[data-local-text]') && getComputedStyle(message).webkitTextFillColor === 'rgba(0, 0, 0, 0)', '普通弹幕正文使用局部反差字色');
+videoTest.setBackground([86, 46, 18]);
+await settle(); await settle();
+assert(liveCanvas.toDataURL() !== cool && document.documentElement.matches('.dark'), '同一明暗下直播窗实际底色跟随色调');
+assert(getComputedStyle(liveWindow).getPropertyValue('--brand-rgb').trim() === '93 192 141', '保留独立强调色');
+const island = Array.from({length: 17 * 17 * 3}, (_, i) => Math.hypot(Math.floor(i / 3) % 17 - 8, Math.floor(i / 51) - 8) < 4 ? 255 : 0);
+videoTest.setGrid({columns:17, rows:17, rgb:island});
+await settle(); await settle();
+const ctx = liveCanvas.getContext('2d');
+assert(ctx.getImageData(8,8,1,1).data[0] === 255 && ctx.getImageData(0,0,1,1).data[0] === 0, '直播窗保留四周背景无法推断的内部区域');
+await videoTest.emit('danmaku-stealth', {label:'danmaku', enabled:true, visible:false});
+await settle();
+const samples = () => videoTest.calls.filter(c => c.command === 'sample_background_grid').length;
+const pausedAt = samples();
+await settle(); await settle();
+assert(samples() === pausedAt && liveCanvas.isConnected, '隐身时停止采样且保留上一帧用于淡出');
+await videoTest.emit('danmaku-stealth', {label:'danmaku', enabled:false, visible:true});
+await settle(); await settle();
+assert(samples() > pausedAt, '重新出现时立即恢复采样');
+patchSettings({appearance: settings.appearance});
+await settle();
 assert(document.body.textContent.includes('进场观众') && !document.body.textContent.includes('在线榜'), '活动栏仅展示进场/点赞动态，不展示在线榜');
-const giftTab = [...document.querySelectorAll('button')].find((item) => item.textContent === '礼物');
+const giftTab = button('礼物');
 assert(giftTab, '窄窗口提供礼物栏切换按钮');
 giftTab.click(); await settle();
 assert(document.body.textContent.includes('直播醒目留言回归'), '礼物栏切换后继续接收醒目留言');
-const danmakuTab = [...document.querySelectorAll('button')].find((item) => item.textContent === '弹幕');
+const danmakuTab = button('弹幕');
 assert(danmakuTab, '窄窗口提供弹幕栏切换按钮');
 danmakuTab.click(); await settle();
-const aiTab = [...document.querySelectorAll('button')].find((item) => item.textContent === 'AI');
+const aiTab = button('AI');
 assert(aiTab, '窄窗口提供 AI Tab');
 aiTab.click(); await settle();
 assert(document.body.textContent.includes('AI 实时解读'), 'AI Tab 展示预留占位');
-const backToDanmakuTab = [...document.querySelectorAll('button')].find((item) => item.textContent === '弹幕');
+const backToDanmakuTab = button('弹幕');
 assert(backToDanmakuTab, 'AI 视图保留切换回弹幕的 Tab');
 backToDanmakuTab.click(); await settle();
 const statusButton = document.querySelector('button[title="状态信息"]');
 assert(statusButton, '右上角提供合并状态信息按钮');
 assert(!document.querySelector('.danmaku-window-status-popup.is-open'), '合并状态信息默认收起');
-assert(document.querySelector('.danmaku-window-audio span[title="营收总数"]').textContent.includes('30'), '营收总数默认单独显示并填入数据');
+assert(giftTab.textContent.includes('30') && danmakuTab.textContent === '1', '窄窗页签显示营收与弹幕数');
 assert(document.querySelector('.danmaku-window-audio span[title="在线人数"]'), '在线人数默认单独显示（无数据保留占位）');
 statusButton.click(); await settle();
 const statusPopup = document.querySelector('.danmaku-window-status-popup.is-open');
 assert(statusPopup, '点击状态信息按钮展开合并面板');
 const statusRows = [...statusPopup.querySelectorAll('.danmaku-window-status-row')];
-assert(statusRows.length === 6, '默认合并 6 项（在线人数与营收总数单独显示）');
-const danmakuStatRow = statusRows.find((row) => row.textContent.includes('弹幕数'));
-assert(danmakuStatRow && danmakuStatRow.querySelector('.danmaku-window-status-value').textContent === '1', '弹幕数在合并面板填入数据');
-const durationStatRow = statusRows.find((row) => row.textContent.includes('开播时长'));
-assert(durationStatRow && durationStatRow.querySelector('.danmaku-window-status-value').textContent === '', '无数据项保留展示且置空');
+assert(statusRows.length === 4, '默认合并 4 项（在线人数与开播时长单独显示）');
+const scRow = statusRows.find((row) => row.textContent.includes('醒目留言'));
+assert(scRow && scRow.querySelector('.danmaku-window-status-value').textContent === '1', '醒目留言数在合并面板填入数据');
+const durationStatRow = document.querySelector('.danmaku-window-audio span[title="开播时长"]');
+assert(durationStatRow && durationStatRow.textContent === '', '无数据项保留展示且置空');
 statusButton.click(); await settle();
 assert(!document.querySelector('.danmaku-window-status-popup.is-open'), '再次点击收起合并面板');
 '@
@@ -461,7 +538,8 @@ assert(!document.querySelector('.danmaku-window-status-popup.is-open'), '再次�
     Assert-Page @'
 await settle();
 assert(document.body.textContent.includes('直播消息接入回归') && document.body.textContent.includes('直播醒目留言回归'), '宽窗口同时显示弹幕列与礼物列');
-assert(![...document.querySelectorAll('button')].some((item) => item.textContent === '礼物'), '宽窗口隐藏切换按钮');
+assert(!button('礼物'), '宽窗口隐藏切换按钮');
+assert(document.querySelector('.danmaku-window-audio span[title="营收总数"]').textContent.includes('30'), '宽窗单独显示营收总数');
 '@
     Invoke-Browser set viewport 460 640
     Assert-Page @'
@@ -498,10 +576,20 @@ assert(videoTest.calls.filter(({command}) => command === 'plugin:window|start_dr
 button('解锁位置').click(); await settle();
 document.querySelector('.danmaku-window-titlebar > span').dispatchEvent(new MouseEvent('mousedown', {bubbles:true,button:0})); await settle();
 assert(videoTest.calls.filter(({command}) => command === 'plugin:window|start_dragging').length === before + 1, '直播拖动仍调用原生窗口');
+const livePlayer = document.querySelector('audio');
+const beforeCaption = videoTest.settingsStore.getState().settings.stt;
+videoTest.settingsStore.getState().patchSettings({stt:{...beforeCaption, enabled:true, syncDelayMs:0}});
+await settle();
+await videoTest.emit('stt-transcript', {epoch:41, audioTsMs:0, isFinal:false, text:'字幕独立更新'});
+await settle();
+assert(document.body.textContent.includes('字幕独立更新'), '独立字幕时间轴显示识别结果');
 button('仅输入框模式').click(); await settle();
 assert(document.querySelector('input[aria-label="发送直播弹幕"]') && !document.querySelector('.danmaku-window-titlebar'), '直播紧凑模式由原生事件切换');
 await videoTest.emit('danmaku-input-only', false); await settle();
 assert(document.querySelector('.danmaku-window-titlebar'), '恢复直播完整窗口');
+assert(document.querySelector('audio') === livePlayer && document.querySelectorAll('audio').length === 1 && document.body.textContent.includes('字幕独立更新'), '紧凑切换保留同一播放器和当前字幕');
+videoTest.settingsStore.getState().patchSettings({stt:beforeCaption}); await settle();
+assert(!document.body.textContent.includes('字幕独立更新'), '关闭字幕后移除文字层');
 const settings = videoTest.settingsStore.getState().settings;
 videoTest.settingsStore.getState().patchSettings({appearance:{...settings.appearance,danmakuWindow:{...settings.appearance.danmakuWindow,functionBar:'compact'}}}); await settle();
 assert(document.querySelector('button[title="更多功能"]'), '直播功能栏收纳模式继续可用');
@@ -510,12 +598,28 @@ assert(document.querySelector('button[title="设置"]'), '收纳菜单保留直�
 videoTest.settingsStore.getState().patchSettings({appearance:{...settings.appearance,titleBarButtons:{...settings.appearance.titleBarButtons,pin:false}}}); await settle();
 assert(!document.querySelector('.danmaku-window-titlebar button[aria-label="取消置顶"]'), '直播标题栏同步公共显隐设置');
 videoTest.settingsStore.getState().setSettings(settings); await settle();
+await videoTest.emit('global-shortcut-action', 'playAudio');
+await settle();
+assert(videoTest.calls.some(c => c.command === 'get_audio_stream_url' && c.args.roomId === 1001), '直播播放器响应全局播放指令');
+videoTest.delayEmotes();
+document.querySelector('button[title="表情"]').click();
+await settle();
+assert(videoTest.calls.some(c => c.command === 'get_emoticons' && c.args.roomId === 1001), '按当前房间拉取表情');
+document.querySelector('button[title="表情"]').click(); await settle();
 document.querySelector('button[title="切换直播间"]').click(); await settle();
 const next = [...document.querySelectorAll('button')].find((item) => item.textContent.includes('测试主播乙'));
 assert(next, '直播房间切换器仍列出开播房间'); next.click(); await settle();
 assert(document.querySelector('.danmaku-window-titlebar').textContent.includes('测试主播乙'), '房间切换沿用原地路由和窗口');
 assert(videoTest.calls.some(({command,args}) => command === 'connect_danmaku_stream' && args.roomId === 1002), '切房仍接入新直播流');
 assert(!document.body.textContent.includes('直播消息接入回归'), '切房清理旧房间弹幕');
+videoTest.failAudio(); await settle();
+assert(button('播放音频') && !button('播放音频').disabled && !document.querySelector('[title="旧房间音频连接超时"]'), '切房后忽略上一房间的音频错误');
+videoTest.unblockEmotes();
+document.querySelector('button[title="表情"]').click(); await settle();
+assert(document.querySelector('button[title="包-1002-test"]') && !document.querySelector('button[title="包-1001-test"]'), '旧房间迟到响应不会覆盖新房间表情');
+videoTest.setAccount('second'); await settle();
+assert(document.querySelector('button[title="包-1002-second"]') && !document.querySelector('button[title="包-1002-test"]'), '表情按发送账号隔离');
+document.querySelector('button[title="表情"]').click(); await settle();
 videoTest.setAnonymous(true); await settle();
 assert(document.querySelector('textarea[aria-label="发送直播弹幕"]').disabled, '直播匿名模式禁发');
 button('退出直播间').click(); await settle();
