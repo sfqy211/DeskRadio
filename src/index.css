@@ -218,6 +218,11 @@ textarea,
   --ink: rgb(16 16 16);
   --ink-muted: rgb(36 36 36);
 }
+/* 局部字色由采样帧决定。空闲按钮不要因换色反复启动逐帧过渡；
+   鼠标悬停的反馈、窗口隐身淡出和吸附动画各自保留。 */
+[data-spatial] [data-local-ink].transition:not(:hover) {
+  transition-property: opacity, transform, box-shadow;
+}
 /* 输入框需要显示插入符和选区，使用稳定的半透明底，不对编辑文字做裁剪。 */
 [data-spatial].danmaku-window > .danmaku-bg-panel > .danmaku-bg-bar,
 [data-spatial] .video-window-input > input {

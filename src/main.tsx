@@ -32,7 +32,11 @@ async function bootstrap() {
     useSettingsStore.getState().setSettings(settings);
     applyVisualTheme(useSettingsStore.getState().settings);
     // 其他窗口改了「动效」等外观设置时即时同步，不必重载整个主题
-    useSettingsStore.subscribe((state) => applyMotionPreference(state.settings.appearance.motion));
+    useSettingsStore.subscribe((state, prev) => {
+      if (state.settings.appearance.motion !== prev.settings.appearance.motion) {
+        applyMotionPreference(state.settings.appearance.motion);
+      }
+    });
   } else {
     applyTheme(getStoredTheme() ?? "system");
   }
