@@ -67,7 +67,8 @@ export function VirtualMessageList({
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_ESTIMATE_PX,
     overscan: 10,
-    getItemKey: (index) => messageKey(messages[index]),
+    // 重连时系统消息可能复用同一秒的 ID。加上累计序号，避免 React 留下重复行。
+    getItemKey: (index) => `${messageKey(messages[index])}:${dropped + index}`,
   });
 
   // 滑窗裁剪 / 容器宽度变化后的虚拟器自愈：measure() 只清缓存不重触发行的 ref 测量，
