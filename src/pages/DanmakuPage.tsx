@@ -1,7 +1,6 @@
-import { useTranslation as useDesktopTranslation, i18n as desktopI18n } from "@/i18n";
+import { useTranslation } from "@/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useTranslation } from "@/i18n";
 import { useParams } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -38,6 +37,7 @@ import { useAutoSend } from "@/hooks/useAutoSend";
 import { useAudioPlayer } from "@/hooks/useAudioPlayer";
 import { useLiveSession } from "@/hooks/useLiveSession";
 import { useSttTranscript } from "@/hooks/useSttTranscript";
+import { useLiveEmoticons } from "@/hooks/useLiveEmoticons";
 import { useDanmakuWindowAppearance } from "@/hooks/useDanmakuWindowAppearance";
 import { usePanelDismiss } from "@/hooks/usePanelDismiss";
 import { DanmakuInput } from "@/components/danmaku/DanmakuInput";
@@ -56,8 +56,7 @@ import {
 import { OpacitySlider } from "@/components/settings/OpacitySlider";
 import { useDanmakuStore } from "@/stores/danmaku-store";
 import { useSettingsStore } from "@/stores/settings-store";
-import type { Emoticon, EmoticonPackage, Settings as SettingsType } from "@/types/bilibili";
-import { makePkgKey } from "@/types/bilibili";
+import type { Emoticon, Settings as SettingsType } from "@/types/bilibili";
 
 function serializeEmoticonOptions(emoticon: Emoticon): string | undefined {
   if (emoticon.emoticonOptions) {
@@ -81,7 +80,7 @@ const PANEL = {
 } as const;
 
 export function DanmakuPage() {
-  const { t: translate } = useDesktopTranslation("desktop");
+  const { t: translate } = useTranslation("desktop");
   const { t } = useTranslation("danmaku");
   const { roomId: roomIdParam } = useParams();
   // 房间号 0 是合法值（虚拟直播间），仅 NaN/缺失视为无房间
@@ -100,13 +99,7 @@ export function DanmakuPage() {
   }, []);
   const emoticonPickerOpen = activePanel === PANEL.EMOTICON;
   const giftPanelOpen = activePanel === PANEL.GIFT;
-  // 按账号维护的表情包缓存（key = accountId, value = 该账号的表情包列表）
-  const [emoticonPkgMap, setEmoticonPkgMap] = useState<Map<string, EmoticonPackage[]>>(new Map());
-  // 按账号维护的收藏表情（key = accountId）
-  const [favoriteMap, setFavoriteMap] = useState<Map<string, Emoticon[]>>(new Map());
-  const [loadingEmoticons, setLoadingEmoticons] = useState(false);
-  const [emoticonError, setEmoticonError] = useState<string | null>(null);
-  const [activePkgKey, setActivePkgKey] = useState<string | null>(null);
+
   const autoSendOpen = activePanel === PANEL.AUTO_SEND;
   const settingsOpen = activePanel === PANEL.SETTINGS;
   const filterOpen = activePanel === PANEL.FILTER;
@@ -161,59 +154,8 @@ export function DanmakuPage() {
   );
   const { activeAccountId, isAnonymous, displayTitle, anchorId, exit } = useLiveSession(roomId);
   const liveMarkerTs = useDanmakuStore((state) => state.liveMarkerTs);
-  // 当前有效的发送账号 ID（AccountSwitcher 切换时会更新 activeAccountId）
-  const effectiveSendingId = activeAccountId;
-
-  // 收藏表情包 key（与 makePkgKey 生成的一致）
-  const FAVORITE_PKG_KEY = "-1--1";
-  // 当前账号的收藏表情
-  const currentFavorites = useMemo(
-    () => (effectiveSendingId ? favoriteMap.get(effectiveSendingId) ?? [] : []),
-    [favoriteMap, effectiveSendingId],
-  );
-  // 当前房间可用的表情 unique 集合（用于过滤收藏）
-  // 仅依赖当前账号的包数据，避免其他账号的包变化触发重建
-  const availableEmotUniques = useMemo(() => {
-    const pkgs = effectiveSendingId ? emoticonPkgMap.get(effectiveSendingId) : undefined;
-    if (!pkgs) return new Set<string>();
-    const set = new Set<string>();
-    for (const pkg of pkgs) {
-      for (const emot of pkg.emoticons) {
-        if (emot.emoticonUnique) set.add(emot.emoticonUnique);
-      }
-    }
-    return set;
-  }, [emoticonPkgMap, effectiveSendingId]);
-  // 过滤后的收藏表情（仅保留当前房间可用的）
-  const filteredFavorites = useMemo(
-    () => currentFavorites.filter((e) => e.emoticonUnique && availableEmotUniques.has(e.emoticonUnique)),
-    [currentFavorites, availableEmotUniques],
-  );
-  // 收藏虚拟包（始终显示，空时展示提示）
-  const favoritePkg = useMemo<EmoticonPackage>(() => ({
-    pkgId: -1,
-    pkgName: translate("liveWindow.favorites"),
-    pkgType: -1,
-    currentCover: filteredFavorites[0]?.url,
-    emoticons: filteredFavorites,
-  }), [filteredFavorites, translate]);
-
-  // 当前账号的表情包列表（含收藏包）
-  const emoticonPackages = useMemo(() => {
-    const base = effectiveSendingId ? emoticonPkgMap.get(effectiveSendingId) ?? [] : [];
-    return favoritePkg ? [favoritePkg, ...base] : base;
-  }, [emoticonPkgMap, effectiveSendingId, favoritePkg]);
-  // 已加载表情包中所有表情 URL 集合，用于弹幕表情优先复用本地缓存
-  const cachedEmotUrls = useMemo(() => {
-    const urls = new Set<string>();
-    for (const pkg of emoticonPackages) {
-      for (const emot of pkg.emoticons) {
-        if (emot.url) urls.add(emot.url);
-      }
-    }
-    return urls;
-  }, [emoticonPackages]);
-
+  const emotes = useLiveEmoticons(roomId, activeAccountId, emoticonPickerOpen);
+  const { cachedEmotUrls, emoticonPackages } = emotes;
   const { send, sendEmoticon, sendGift, sending } = useDanmaku();
   const audioSettings = useSettingsStore((s) => s.settings.audio);
   const sttSettings = useSettingsStore((s) => s.settings.stt);
@@ -397,62 +339,6 @@ export function DanmakuPage() {
     ignoreRef: panelIgnoreRefs,
   });
 
-  // ── 窗口透传：见 useDanmakuWindowModes 的 usePassthroughHitTest（两窗共用） ──
-
-  const loadEmoticons = useCallback(async (forceAccountId?: string) => {
-    if (!roomId) return;
-
-    setLoadingEmoticons(true);
-    setEmoticonError(null);
-
-    const accountId = forceAccountId ?? activeAccountId ?? undefined;
-
-    try {
-      const [packages, favorites] = await Promise.all([
-        tauriCommands.room.getEmoticons(roomId, false, accountId),
-        tauriCommands.room.getFavoriteEmoticons(accountId ?? ""),
-      ]);
-      setEmoticonPkgMap((prev) => {
-        const next = new Map(prev);
-        next.set(accountId ?? "", packages);
-        return next;
-      });
-      setFavoriteMap((prev) => {
-        const next = new Map(prev);
-        next.set(accountId ?? "", favorites);
-        return next;
-      });
-      setActivePkgKey((current) => {
-        if (current && (current === FAVORITE_PKG_KEY || packages.some((pkg) => makePkgKey(pkg) === current))) {
-          return current;
-        }
-        return packages[0] ? makePkgKey(packages[0]) : null;
-      });
-    } catch (error) {
-      setEmoticonError(error instanceof Error ? error.message : desktopI18n.t("desktop:liveWindow.loadEmotesFailed"));
-    } finally {
-      setLoadingEmoticons(false);
-    }
-  }, [roomId, activeAccountId]);
-
-  // 当发送账号变化时，如果当前账号没有缓存的表情包，自动加载
-  useEffect(() => {
-    if (!roomId || !emoticonPickerOpen) return;
-    const key = effectiveSendingId ?? "";
-    if (!emoticonPkgMap.has(key) && !loadingEmoticons) {
-      void loadEmoticons();
-    }
-  }, [effectiveSendingId, roomId, emoticonPickerOpen]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleToggleEmoticonPicker = useCallback(async () => {
-    const nextOpen = !emoticonPickerOpen;
-    togglePanel(PANEL.EMOTICON);
-
-    if (nextOpen && emoticonPackages.length === 0 && !loadingEmoticons) {
-      await loadEmoticons();
-    }
-  }, [emoticonPackages.length, emoticonPickerOpen, loadEmoticons, loadingEmoticons, togglePanel]);
-
   const [sendError, setSendError] = useState<string | null>(null);
   const [sendErrorKey, setSendErrorKey] = useState(0);
   const [fullscreenInputActive, setFullscreenInputActive] = useState(false);
@@ -495,38 +381,6 @@ export function DanmakuPage() {
     },
     [roomId, sendEmoticon]
   );
-
-  // 收藏/取消收藏表情
-  const handleToggleFavorite = useCallback(
-    async (emoticon: Emoticon) => {
-      const accountId = effectiveSendingId;
-      const unique = emoticon.emoticonUnique;
-      if (!accountId || !unique) return;
-
-      const isFav = currentFavorites.some((e) => e.emoticonUnique === unique);
-      try {
-        if (isFav) {
-          await tauriCommands.room.removeFavoriteEmoticon(accountId, unique);
-          setFavoriteMap((prev) => {
-            const next = new Map(prev);
-            next.set(accountId, (next.get(accountId) ?? []).filter((e) => e.emoticonUnique !== unique));
-            return next;
-          });
-        } else {
-          await tauriCommands.room.addFavoriteEmoticon(accountId, emoticon);
-          setFavoriteMap((prev) => {
-            const next = new Map(prev);
-            next.set(accountId, [...(next.get(accountId) ?? []), emoticon]);
-            return next;
-          });
-        }
-      } catch (err) {
-        console.error("收藏操作失败:", err);
-      }
-    },
-    [effectiveSendingId, currentFavorites]
-  );
-
 
   const bgAlpha = opacity / 100;
   // 仅输入框模式的描边强度跟背景不透明度反向联动：不透明度越高（窗口越实）描边越浅，
@@ -616,7 +470,7 @@ export function DanmakuPage() {
             </button>
             <button
               type="button"
-              onClick={() => { if (!isAnonymous) void handleToggleEmoticonPicker(); }}
+              onClick={() => { if (!isAnonymous) togglePanel(PANEL.EMOTICON); }}
               disabled={isAnonymous}
               title={isAnonymous ? translate("liveWindow.anonymousUnavailable") : translate("liveWindow.emotes")}
               className={`rounded inline-flex items-center p-1.5 text-xs transition ${
@@ -713,8 +567,7 @@ export function DanmakuPage() {
                           disabled={disabled}
                           title={label}
                           onClick={() => {
-                            if (key === PANEL.EMOTICON) void handleToggleEmoticonPicker();
-                            else togglePanel(key);
+                            togglePanel(key);
                             setBarMenuOpen(false);
                           }}
                           className={`flex h-8 w-8 items-center justify-center rounded-md transition ${
@@ -1008,18 +861,18 @@ export function DanmakuPage() {
         {emoticonPickerOpen && (
           <EmoticonPickerPanel
             roomId={roomId ?? 0}
-            accountId={effectiveSendingId}
-            loading={loadingEmoticons}
-            error={emoticonError}
+            accountId={activeAccountId}
+            loading={emotes.loading}
+            error={emotes.error}
             packages={emoticonPackages}
-            activePkgKey={activePkgKey}
+            activePkgKey={emotes.activePkgKey}
             sending={sending}
-            favoriteUniques={new Set(currentFavorites.flatMap((e) => e.emoticonUnique ? [e.emoticonUnique] : []))}
+            favoriteUniques={emotes.favoriteUniques}
             onClose={() => setActivePanel(null)}
-            onReload={() => void loadEmoticons()}
-            onSelectPackage={setActivePkgKey}
+            onReload={emotes.reload}
+            onSelectPackage={emotes.selectPackage}
             onSelectEmoticon={(emoticon) => void handleSendEmoticon(emoticon)}
-            onToggleFavorite={(emoticon) => void handleToggleFavorite(emoticon)}
+            onToggleFavorite={(emoticon) => void emotes.toggleFavorite(emoticon)}
           />
         )}
 
