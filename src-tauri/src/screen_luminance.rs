@@ -9,7 +9,7 @@ pub struct BackgroundGrid {
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn downsample(
+fn downsample_bgra(
     pixels: &[u8],
     width: usize,
     height: usize,
@@ -43,7 +43,10 @@ fn downsample(
                     count += 1;
                 }
             }
-            rgb.extend(sum.map(|v| ((v + count / 2) / count) as u8));
+            // Windows 放大镜回调的像素字节实测为 B、G、R、A。
+            // 在每格求均值时一次性转成前端约定的 RGB，忽略透明度。
+            let [blue, green, red] = sum;
+            rgb.extend([red, green, blue].map(|v| ((v + count / 2) / count) as u8));
         }
     }
     Some(BackgroundGrid { columns, rows, rgb })
@@ -54,7 +57,7 @@ pub use native::sample;
 
 #[cfg(target_os = "windows")]
 mod native {
-    use super::{downsample, BackgroundGrid};
+    use super::{downsample_bgra, BackgroundGrid};
     use std::{
         cell::Cell,
         sync::{mpsc, OnceLock},
@@ -130,18 +133,19 @@ mod native {
         _: RECT,
         _: HRGN,
     ) -> BOOL {
-        const RGBA: GUID = GUID::from_u128(0xf5c7ad2d_6a8d_43dd_a7a8_a29935261ae9);
+        // 此 GUID 是回调声明的格式，实际字节顺序见 downsample_bgra。
+        const MAG_SOURCE_FORMAT: GUID = GUID::from_u128(0xf5c7ad2d_6a8d_43dd_a7a8_a29935261ae9);
         let cell = CELL_SIZE.get();
         if cell == 0
             || src.is_null()
-            || header.format != RGBA
+            || header.format != MAG_SOURCE_FORMAT
             || header.cbSize > isize::MAX as usize
         {
             return false.into();
         }
         let pixels = std::slice::from_raw_parts(src.cast::<u8>(), header.cbSize);
         let grid = pixels.get(header.offset as usize..).and_then(|bytes| {
-            downsample(
+            downsample_bgra(
                 bytes,
                 header.width as usize,
                 header.height as usize,
@@ -271,6 +275,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn converts_windows_screen_bytes_to_rgb_without_swapping_red_and_blue() {
+        // Windows 实机色块：蓝色 #245CAC、纯蓝、纯红、纯绿、灰色。
+        let pixels = [
+            [172, 92, 36, 255],
+            [255, 0, 0, 0],
+            [0, 0, 255, 255],
+            [0, 255, 0, 255],
+            [140, 140, 140, 255],
+        ];
+        let grid = downsample_bgra(pixels.as_flattened(), 5, 1, 20, 1).unwrap();
+        assert_eq!(
+            grid.rgb,
+            [36, 92, 172, 0, 0, 255, 255, 0, 0, 0, 255, 0, 140, 140, 140]
+        );
+    }
+
+    #[test]
     fn keeps_interior_and_row_order_with_padded_stride() {
         let mut pixels = vec![0; 40 * 9];
         for y in 0..9 {
@@ -284,9 +305,9 @@ mod tests {
                 pixels[i..i + 3].copy_from_slice(&color);
             }
         }
-        let grid = downsample(&pixels, 9, 9, 40, 3).unwrap();
+        let grid = downsample_bgra(&pixels, 9, 9, 40, 3).unwrap();
         assert_eq!((grid.columns, grid.rows), (3, 3));
-        assert_eq!(&grid.rgb[..3], &[20, 40, 80]);
+        assert_eq!(&grid.rgb[..3], &[80, 40, 20]);
         assert_eq!(&grid.rgb[12..15], &[255; 3]);
         assert_eq!(&grid.rgb[24..], &[0; 3]);
     }
@@ -295,9 +316,9 @@ mod tests {
     fn averages_cells_and_rejects_incomplete_frames() {
         let mut pixels = vec![0; 4 * 8];
         pixels[12..15].copy_from_slice(&[200, 100, 50]);
-        let grid = downsample(&pixels, 8, 1, 32, 4).unwrap();
-        assert_eq!(grid.rgb, [100, 50, 25, 0, 0, 0]);
-        assert!(downsample(&pixels, 8, 2, 32, 4).is_none());
-        assert!(downsample(&pixels, 8, 1, 31, 4).is_none());
+        let grid = downsample_bgra(&pixels, 8, 1, 32, 4).unwrap();
+        assert_eq!(grid.rgb, [25, 50, 100, 0, 0, 0]);
+        assert!(downsample_bgra(&pixels, 8, 2, 32, 4).is_none());
+        assert!(downsample_bgra(&pixels, 8, 1, 31, 4).is_none());
     }
 }

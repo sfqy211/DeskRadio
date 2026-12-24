@@ -55,7 +55,7 @@ export function VideoWindowComposer({ playback, settingsOpen, settingsReady, onT
   return <div className="video-window-input">
     <AccountSwitcher viewingAccountId={activeAccountId} />
     <VideoWindowButton title={translate("videoComposer.settings")} active={settingsOpen} disabled={!settingsReady} onClick={onToggleSettings}><Settings /></VideoWindowButton>
-    <DanmakuInput aria-label={translate("videoComposer.label")} maxLength={100} value={message} disabled={sendDisabled}
+    <DanmakuInput className="danmaku-compose-field" aria-label={translate("videoComposer.label")} maxLength={100} value={message} disabled={sendDisabled}
       fullscreenSessionKey={`${identity}:${activeAccountId ?? ""}`} onFullscreenInputActiveChange={setFullscreenInputActive}
       fullscreenSubmit={{ button: sendButton, label: translate("videoComposer.send") }}
       placeholder={canSend ? translate("videoComposer.at", { value: formatClock(currentTime) }) : hasAccount ? translate("videoComposer.waiting") : translate("videoComposer.signIn")}

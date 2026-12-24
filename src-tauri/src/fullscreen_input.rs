@@ -423,6 +423,7 @@ mod native {
                             | "border"
                             | "borderRadius"
                             | "boxShadow"
+                            | "textShadow"
                             | "padding"
                             | "textAlign"
                             | "direction"

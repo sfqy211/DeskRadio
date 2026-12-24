@@ -375,7 +375,7 @@ export function DanmakuWindow({
   // 侧边吸附（贴边收缩/悬停展开）属于「弹幕小窗」的窗口级行为，直播与视频两种
   // 内容形态共用：进入收起态整窗换成收缩条，展开/收回时内容滑入滑出。
   const { phase: dockPhase, side: dockSide, expand: dockExpand } = useWindowDock();
-  const backdrop = useBackgroundTheme(stealth.visible, inputOnlyActive, dockPhase === "collapsed");
+  const windowRoot = useBackgroundTheme(stealth.visible, inputOnlyActive, dockPhase === "collapsed");
   const preferredDockAnimMs = useSettingsStore((s) => s.settings.appearance.dockAnimMs);
   const dockAnimMs = useReducedMotion() ? 0 : preferredDockAnimMs;
 
@@ -525,6 +525,7 @@ export function DanmakuWindow({
   ) : (
     <main
       {...props}
+      ref={windowRoot}
       onContextMenu={(event) => {
         // 无边框透明小窗：屏蔽浏览器右键菜单（开发模式保留便于调试）
         if (!import.meta.env.DEV) event.preventDefault();
@@ -535,7 +536,6 @@ export function DanmakuWindow({
       style={{ ...style, transitionDuration: `${dockAnimMs}ms` }}
       onTransitionEnd={slideOut ? handleSlideOutEnd : undefined}
     >
-      {backdrop && <canvas ref={backdrop} className="danmaku-backdrop" aria-hidden="true" />}
       <DanmakuTitleBar
         title={title}
         controls={controls}

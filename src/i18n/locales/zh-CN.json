@@ -910,7 +910,7 @@
       "slow": "慢",
       "customSpeed": "自定义 · {{value}} ms",
       "followBackground": "跟随背景",
-      "backgroundHint": "在 Windows 上，弹幕窗会分区跟随下方画面的颜色，明暗交界处平滑过渡。普通弹幕和字幕随所在位置调整字色。",
+      "backgroundHint": "在 Windows 上使用系统毛玻璃。每条普通弹幕和字幕按背景明暗选择一种字色，拖动时临时使用白字和深色遮罩。",
       "appearance": "弹幕窗外观",
       "appearanceHint": "强调色与功能栏形态改动即时生效并保存。",
       "accent": "强调色",

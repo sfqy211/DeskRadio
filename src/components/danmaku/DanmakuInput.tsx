@@ -15,7 +15,7 @@ import { tauriCommands, type FullscreenInputRect } from "@/lib/tauri";
 
 const editorStyleProperties = [
   "fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing",
-  "color", "caretColor", "backgroundColor", "border", "borderRadius", "boxShadow",
+  "color", "caretColor", "backgroundColor", "border", "borderRadius", "boxShadow", "textShadow",
   "padding", "textAlign", "direction", "whiteSpace", "overflowWrap",
 ] as const;
 

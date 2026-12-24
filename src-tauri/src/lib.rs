@@ -516,6 +516,7 @@ pub fn run() {
             commands::room::switch_room,
             commands::room::get_danmaku_input_only,
             commands::room::sample_background_grid,
+            window_shell::set_danmaku_glass,
             commands::room::set_danmaku_input_only,
             commands::room::set_danmaku_input_only_emotes,
             shortcuts::get_shortcut_errors,

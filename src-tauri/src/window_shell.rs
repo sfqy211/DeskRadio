@@ -80,6 +80,85 @@ pub fn apply_main_window_backdrop(window: &tauri::WebviewWindow) {
     };
 }
 
+/// 毛玻璃独立于 WebView 的透明度，隐身和仅输入框时必须显式撤销。
+/// 返回原生材质是否成功启用。其他平台继续使用应用主题。
+#[tauri::command]
+pub fn set_danmaku_glass(window: WebviewWindow, enabled: bool, refresh: Option<bool>) -> bool {
+    if !matches!(
+        window.label(),
+        crate::commands::room::DANMAKU_WINDOW_LABEL | crate::commands::video_window::LABEL
+    ) {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        window.hwnd().is_ok_and(|hwnd| {
+            // 大幅换景后 DWM 偶尔仍显示旧画面，同一轮窗口事件里重置材质。
+            if enabled && refresh.unwrap_or(false) {
+                apply_danmaku_glass(hwnd.0, false);
+            }
+            apply_danmaku_glass(hwnd.0, enabled)
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (enabled, refresh);
+        false
+    }
+}
+
+// 小窗使用 WS_EX_NOACTIVATE。主窗的 DWMSBT_TRANSIENTWINDOW 在失焦时会退化为
+// 实色，故这里使用系统的 Acrylic AccentPolicy。接口不可用时不影响普通窗。
+#[cfg(target_os = "windows")]
+fn apply_danmaku_glass(handle: *mut std::ffi::c_void, enabled: bool) -> bool {
+    use windows::{
+        core::{s, w},
+        Win32::{
+            Foundation::{BOOL, HWND},
+            System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        },
+    };
+
+    #[repr(C)]
+    struct AccentPolicy {
+        state: u32,
+        flags: u32,
+        color: u32,
+        animation: u32,
+    }
+    #[repr(C)]
+    struct Attribute {
+        id: u32,
+        value: *mut AccentPolicy,
+        size: usize,
+    }
+    type SetAttribute = unsafe extern "system" fn(HWND, *mut Attribute) -> BOOL;
+    const WCA_ACCENT_POLICY: u32 = 19;
+    const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+    const ACCENT_DISABLED: u32 = 0;
+    let mut policy = AccentPolicy {
+        state: if enabled { ACCENT_ENABLE_ACRYLICBLURBEHIND } else { ACCENT_DISABLED },
+        flags: 0,
+        // Acrylic 需要非零 alpha。明暗和透明度交给上层 UI 控制。
+        color: if enabled { 0x01000000 } else { 0 },
+        animation: 0,
+    };
+    let mut attribute = Attribute {
+        id: WCA_ACCENT_POLICY,
+        value: &mut policy,
+        size: std::mem::size_of::<AccentPolicy>(),
+    };
+    // SAFETY: user32 已由窗口进程加载；两个 C 结构体在整个同步调用期间有效。
+    unsafe {
+        let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else { return false };
+        let Some(proc) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else {
+            return false;
+        };
+        let set: SetAttribute = std::mem::transmute(proc);
+        set(HWND(handle), &mut attribute).as_bool() && enabled
+    }
+}
+
 /// 创建统一配置的弹幕小窗 builder。
 ///
 /// 调用方在返回的 builder 上继续追加窗口尺寸/约束后 `build()`。

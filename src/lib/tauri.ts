@@ -157,6 +157,8 @@ export const tauriCommands = {
     getInputOnly: () => invoke<boolean>("get_danmaku_input_only"),
     /** 采样当前弹幕窗下方的分区颜色，原始画面不进入 WebView。 */
     sampleBackgroundGrid: () => invoke<BackgroundGrid | null>("sample_background_grid"),
+    setDanmakuGlass: (enabled: boolean, refresh = false) =>
+      invoke<boolean>("set_danmaku_glass", { enabled, refresh }),
     setInputOnly: (enabled: boolean) =>
       invoke<boolean>("set_danmaku_input_only", { enabled }),
     getRoomsLiveStatus: () =>

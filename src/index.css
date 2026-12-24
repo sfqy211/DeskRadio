@@ -160,11 +160,11 @@ textarea,
   background-color: rgb(16 18 28 / calc(var(--bg-a) * 0.35));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / calc(var(--bg-a) * 0.05));
 }
-.danmaku-bg-main > .danmaku-bg-panel > .danmaku-bg-bar {
+.danmaku-bg-main:not([data-glass]) > .danmaku-bg-panel > .danmaku-bg-bar {
   background-color: rgb(255 255 255 / calc(var(--bg-a) * 0.16));
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / calc(var(--bg-a) * 0.22)), inset 0 1px 0 rgb(255 255 255 / calc(var(--bg-a) * 0.28));
 }
-.dark .danmaku-bg-main > .danmaku-bg-panel > .danmaku-bg-bar {
+.dark .danmaku-bg-main:not([data-glass]) > .danmaku-bg-panel > .danmaku-bg-bar {
   background-color: rgb(255 255 255 / calc(var(--bg-a) * 0.05));
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / calc(var(--bg-a) * 0.08)), inset 0 1px 0 rgb(255 255 255 / calc(var(--bg-a) * 0.06));
 }
@@ -172,70 +172,85 @@ textarea,
   background-color: rgb(var(--brand-rgb) / calc(var(--bg-a) * 0.14));
 }
 
-/* 窗口自成堆叠上下文，底图在全部内容下方，不参与事件、滚动和吸附布局。 */
-.danmaku-window[data-spatial] {
-  position: relative;
-  isolation: isolate;
-  background: transparent;
+/* 背景完全由系统合成。透明度滑块调节叠在玻璃上的底色和工具栏。 */
+.danmaku-window[data-glass] {
+  background: color-mix(in srgb, var(--app-page) calc(var(--bg-a) * 14%), transparent);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.danmaku-backdrop {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: -1;
-  opacity: var(--bg-a);
-}
-[data-spatial].danmaku-window > :is(.danmaku-bg-bar, .danmaku-bg-panel, .video-window-footer) {
+[data-glass].danmaku-window > :is(.danmaku-bg-bar, .danmaku-bg-panel, .video-window-footer) {
   background-color: color-mix(in srgb, var(--app-surface) calc(var(--bg-a) * 12%), transparent);
 }
-[data-spatial].danmaku-window .panel-shell:is([data-variant="menu"], [data-variant="sheet"]) {
+[data-glass].danmaku-window .panel-shell:is([data-variant="menu"], [data-variant="sheet"]) {
   --panel-bg: color-mix(in srgb, var(--app-surface) 94%, transparent);
 }
-/* 按字形裁剪整窗反差图。保留勋章、表情、礼物和自带配色的消息。 */
-[data-spatial] [data-local-text] {
-  background-size: var(--local-size);
-  background-position: var(--local-position);
-  background-clip: text;
+
+[data-glass] [data-local-ink="dark"] {
+  --ink: rgb(16 16 16);
+  --ink-muted: rgb(36 36 36);
+  --reading-shadow: 0 1px 2px rgb(255 255 255 / 48%), 0 0 1px rgb(255 255 255 / 55%);
 }
-[data-spatial] [data-local-text] :is(.danmaku-username-default, .danmaku-username-plain, .danmaku-body:not(.danmaku-accent-text), .danmaku-reply),
-[data-spatial] [data-local-text]:not(.danmaku-message) {
-  -webkit-text-fill-color: transparent;
+[data-glass] [data-local-ink="light"],
+[data-glass][data-reading-veil] [data-local-ink],
+[data-glass][data-reading-veil] {
+  --ink: rgb(255 255 255);
+  --ink-muted: rgb(242 242 242);
+  --reading-shadow: 0 1px 2px rgb(0 0 0 / 65%), 0 0 1px rgb(0 0 0 / 70%);
 }
-[data-spatial] .video-timeline-line.is-current {
+/* 整条消息（包括换行）使用同一种字色。保留勋章、气泡和付费消息的专属样式。 */
+[data-glass].danmaku-window [data-local-text],
+[data-glass][data-reading-veil] :is(.danmaku-message:not(.danmaku-message-bubble), .video-timeline-line, .video-timeline-heading, .danmaku-window-titlebar > span) {
+  --dm-text: var(--ink);
+  --dm-muted: var(--ink);
+  --dm-entry-text: var(--ink);
+  --dm-count: var(--ink);
+  color: var(--ink);
+  text-shadow: var(--reading-shadow);
+}
+[data-glass][data-reading-veil] {
+  background: rgb(10 14 21 / 38%);
+}
+[data-glass] .video-timeline-line.is-current {
   font-weight: 600;
   box-shadow: inset 2px 0 rgb(var(--brand-rgb));
   background-color: rgb(var(--brand-rgb) / 0.14);
 }
-[data-spatial] [data-local-ink="light"] {
-  --ink: rgb(250 250 250);
-  --ink-muted: rgb(240 240 240);
-}
-[data-spatial] [data-local-ink="dark"] {
-  --ink: rgb(16 16 16);
-  --ink-muted: rgb(36 36 36);
-}
+
 /* 局部字色由采样帧决定。空闲按钮不要因换色反复启动逐帧过渡；
    鼠标悬停的反馈、窗口隐身淡出和吸附动画各自保留。 */
-[data-spatial] [data-local-ink].transition:not(:hover) {
+[data-glass] [data-local-ink].transition:not(:hover) {
   transition-property: opacity, transform, box-shadow;
 }
-/* 输入框需要显示插入符和选区，使用稳定的半透明底，不对编辑文字做裁剪。 */
-[data-spatial].danmaku-window > .danmaku-bg-panel > .danmaku-bg-bar,
-[data-spatial] .video-window-input > input {
-  background-color: color-mix(in srgb, var(--app-surface) calc(58% + var(--bg-a) * 18%), transparent);
+/* 输入区沿用底栏的系统玻璃，仅用轻微明暗差和内描边标示编辑范围。
+   直播窗的边框包住发送按钮，视频窗保留原有的输入框宽度和独立按钮。 */
+.danmaku-window[data-glass] .danmaku-compose-field {
+  --field-line: color-mix(in srgb, var(--ink) 18%, transparent);
+  border-color: transparent;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink) calc(var(--bg-a) * 5%), transparent);
+  box-shadow: inset 0 0 0 1px var(--field-line);
 }
-[data-spatial] .video-window-input > input::placeholder,
-[data-spatial] .danmaku-bg-bar > textarea::placeholder {
-  color: color-mix(in srgb, var(--ink) 82%, var(--app-surface));
+.danmaku-window[data-glass] .danmaku-compose-field:focus-within {
+  --field-line: color-mix(in srgb, rgb(var(--brand-rgb)) 52%, var(--ink) 22%);
+  background-color: color-mix(in srgb, var(--ink) calc(var(--bg-a) * 8%), transparent);
 }
-[data-spatial] .danmaku-window-audio span[data-local-ink] {
+[data-glass] :is(input.danmaku-compose-field, .danmaku-compose-field > textarea) {
+  color: var(--ink);
+  caret-color: currentColor;
+  text-shadow: var(--reading-shadow);
+}
+[data-glass] :is(input.danmaku-compose-field, .danmaku-compose-field > textarea)::placeholder {
+  color: var(--ink-muted);
+  opacity: 0.8;
+  text-shadow: var(--reading-shadow);
+}
+[data-glass] .danmaku-compose-field > button:disabled {
   color: var(--ink-muted);
 }
-[data-spatial]:not([data-custom-accent]) [data-local-ink]:is(.is-active, .text-brand) {
+[data-glass] .danmaku-window-audio span[data-local-ink] {
+  color: var(--ink-muted);
+}
+[data-glass]:not([data-custom-accent]) [data-local-ink]:is(.is-active, .text-brand) {
   color: color-mix(in srgb, rgb(var(--brand-rgb)) 58%, var(--ink));
 }
 [data-adaptive] {

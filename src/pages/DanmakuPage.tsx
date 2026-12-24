@@ -379,7 +379,7 @@ export function DanmakuPage() {
           </div>
 
           {/* 弹幕输入行 */}
-          <div className="danmaku-bg-bar rounded flex items-center pr-1">
+          <div className="danmaku-bg-bar danmaku-compose-field rounded flex items-center pr-1">
             {compactBar && (
               <div className="relative shrink-0">
                 <button

@@ -1,108 +1,130 @@
-import { INK_SCALE, type BackgroundFrame } from "./frame";
+import type { BackgroundFrame } from "./frame";
 
 const textSelector = [
   ".danmaku-message:not(.danmaku-message-bubble)",
-  ".video-timeline-line > span", ".video-timeline-heading", ".danmaku-window-titlebar > span",
+  ".video-timeline-line", ".video-timeline-heading", ".danmaku-window-titlebar > span",
   ".danmaku-activity-latest > span", ".danmaku-list-empty", ".video-window-empty > span",
   ".danmaku-window p:not(.text-white)",
 ].join(",");
 const controlSelector = [
+  ".danmaku-compose-field",
   ".danmaku-window-titlebar button", ".danmaku-window-audio button",
   ".danmaku-window-audio > span", ".danmaku-window-audio span[title]",
   ".danmaku-bg-panel button", ".video-window-input button", ".danmaku-window button.text-ink-muted",
 ].join(",");
 
-interface Control {
-  element: HTMLElement;
-  x: number;
-  y: number;
+interface Area {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
-/** 将两个更新源分开：底图变化不测量 DOM，滚动和布局变化不重新生成字色图。 */
-export function attachSurface(canvas: HTMLCanvasElement) {
-  const root = canvas.parentElement!;
-  const ctx = canvas.getContext("2d")!;
-  let current: BackgroundFrame | null = null;
-  let controls: Control[] = [];
-  let pending = 0;
-  const style = document.createElement("style");
-  document.head.appendChild(style);
-  style.sheet!.insertRule(".danmaku-window[data-spatial] [data-local-text] {}");
-  const inkRule = (style.sheet!.cssRules[0] as CSSStyleRule).style;
+interface Target {
+  element: HTMLElement;
+  text: boolean;
+  areas: Area[];
+}
 
-  function updateControls(frame: BackgroundFrame) {
-    const width = frame.columns * INK_SCALE, height = frame.rows * INK_SCALE;
-    for (const { element, x, y } of controls) {
-      const col = Math.min(width - 1, Math.max(0, Math.floor(x * width)));
-      const row = Math.min(height - 1, Math.max(0, Math.floor(y * height)));
-      const tone = frame.mask[row * width + col] ? "light" : "dark";
+// 所有换行片段合并投票，整条消息始终只有一种字色。混合背景偏向白字，
+// 只有亮底占明显多数才改用黑字。两个阈值之间保持原色以免闪烁。
+function toneFor(target: Target, { columns, rows, lightness }: BackgroundFrame) {
+  let bright = 0;
+  let total = 0;
+  for (const area of target.areas) {
+    const left = Math.max(0, Math.floor(area.left * columns));
+    const right = Math.min(columns, Math.ceil(area.right * columns));
+    const top = Math.max(0, Math.floor(area.top * rows));
+    const bottom = Math.min(rows, Math.ceil(area.bottom * rows));
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        if (lightness[y * columns + x] >= 0.24) bright++;
+        total++;
+      }
+    }
+  }
+  if (!total) return;
+  const previous = target.element.dataset.localInk;
+  const threshold = previous === "dark" ? 0.62 : previous === "light" ? 0.76 : 0.7;
+  return bright / total >= threshold ? "dark" : "light";
+}
+
+/** 缓存文字范围。背景变化只计算字色；滚动、换行等布局变化才测量 DOM。 */
+export function attachSurface(root: HTMLElement) {
+  let current: BackgroundFrame | null = null;
+  let targets: Target[] = [];
+  let pending = 0;
+  let moving = false;
+  root.toggleAttribute("data-glass", true);
+  root.toggleAttribute("data-reading-veil", true);
+
+  function apply() {
+    if (!current || moving) return;
+    for (const target of targets) {
+      const tone = toneFor(target, current);
+      if (!tone) continue;
+      const { element, text } = target;
+      if (text) element.toggleAttribute("data-local-text", true);
       if (element.dataset.localInk !== tone) element.dataset.localInk = tone;
     }
   }
 
   function measure() {
     pending = 0;
-    if (!current) return;
+    if (!current || moving) return;
     const bounds = root.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    // 虚拟列表的 transform 会改变 fixed 背景的参考点，按行的窗口坐标对齐。
-    const elements = root.querySelectorAll<HTMLElement>(textSelector + "," + controlSelector);
-    const positions = Array.from(elements, element => ({ element, rect: element.getBoundingClientRect() }));
-    root.style.setProperty("--local-size", `${bounds.width}px ${bounds.height}px`);
-    controls = [];
-    for (const { element, rect } of positions) {
+    targets = [];
+    for (const element of root.querySelectorAll<HTMLElement>(textSelector + "," + controlSelector)) {
       if (element.closest(".panel-shell")) continue;
-      const x = rect.left - bounds.left;
-      const y = rect.top - bounds.top;
-      if (element.matches(textSelector)) {
-        element.toggleAttribute("data-local-text", true);
-        element.style.setProperty("--local-position", `${-x}px ${-y}px`);
-      } else {
-        controls.push({ element, x: (x + rect.width / 2) / bounds.width, y: (y + rect.height / 2) / bounds.height });
-      }
+      const text = element.matches(textSelector);
+      // 普通弹幕只统计有文字的区域，避免右侧大片留白干扰短句。
+      // 输入框按起笔位置选色，避免分屏另一侧的亮度影响光标和提示文字。
+      const field = element.classList.contains("danmaku-compose-field");
+      const content = field ? element.querySelector("textarea") ?? element
+        : text ? element.querySelector(".danmaku-message-content") ?? element : element;
+      const areas = Array.from(content.getClientRects(), rect => ({
+        left: (rect.left - bounds.left) / bounds.width,
+        top: (rect.top - bounds.top) / bounds.height,
+        right: ((field ? Math.min(rect.right, rect.left + 96) : rect.right) - bounds.left) / bounds.width,
+        bottom: (rect.bottom - bounds.top) / bounds.height,
+      }));
+      if (areas.length) targets.push({ element, text, areas });
     }
-    updateControls(current);
+    apply();
   }
 
-  const schedule = () => { if (!pending && current) pending = requestAnimationFrame(measure); };
+  const schedule = () => { if (!pending && current && !moving) pending = requestAnimationFrame(measure); };
   const observer = new MutationObserver(changes => {
-    // 行高重测、分隔栏拖动都会改变文字位置，忽略自身写入的定位变量。
-    if (changes.some(change => change.type === "childList" ||
+    if (changes.some(change => change.type !== "attributes" ||
       (change.target as Element).matches("[data-index], .video-window-timelines, textarea"))) schedule();
   });
-  observer.observe(root, { childList: true, attributes: true, attributeFilter: ["style"], subtree: true });
+  observer.observe(root, { childList: true, characterData: true, attributes: true, attributeFilter: ["style"], subtree: true });
   const resize = new ResizeObserver(schedule);
   resize.observe(root);
   root.addEventListener("scroll", schedule, true);
 
   return {
+    suspend() {
+      moving = true;
+      root.toggleAttribute("data-reading-veil", true);
+    },
     draw(frame: BackgroundFrame) {
-      if (canvas.width !== frame.columns) canvas.width = frame.columns;
-      if (canvas.height !== frame.rows) canvas.height = frame.rows;
-      ctx.putImageData(new ImageData(frame.rgba, frame.columns, frame.rows), 0, 0);
-      // 避免把大块位图作为整棵 DOM 继承的 CSS 变量反复下发。
-      if (frame.ink !== current?.ink) inkRule.backgroundImage = frame.ink;
-      const first = !current;
+      const remeasure = !current || moving;
       current = frame;
-      if (first) {
-        root.toggleAttribute("data-spatial", true);
-        measure();
-      } else {
-        updateControls(frame);
-      }
+      moving = false;
+      if (remeasure) measure();
+      else apply();
+      root.removeAttribute("data-reading-veil");
     },
     dispose() {
       observer.disconnect();
       resize.disconnect();
       root.removeEventListener("scroll", schedule, true);
       cancelAnimationFrame(pending);
-      style.remove();
-      root.removeAttribute("data-spatial");
-      root.style.removeProperty("--local-size");
-      root.querySelectorAll<HTMLElement>("[data-local-text]").forEach(el => {
-        el.removeAttribute("data-local-text");
-        el.style.removeProperty("--local-position");
-      });
+      root.removeAttribute("data-glass");
+      root.removeAttribute("data-reading-veil");
+      root.querySelectorAll("[data-local-text]").forEach(el => el.removeAttribute("data-local-text"));
       root.querySelectorAll("[data-local-ink]").forEach(el => el.removeAttribute("data-local-ink"));
     },
   };

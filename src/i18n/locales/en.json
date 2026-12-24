@@ -922,7 +922,7 @@
       "slow": "Slow",
       "customSpeed": "Custom · {{value}} ms",
       "followBackground": "Match screen background",
-      "backgroundHint": "On Windows, each part of the window picks up the colors underneath it. Edges blend smoothly, and messages and subtitles change text color for local contrast.",
+      "backgroundHint": "On Windows, use native background blur. Each message or subtitle uses one text color for contrast. While dragging, text stays white over a dark tint.",
       "appearance": "Danmaku window appearance",
       "appearanceHint": "Accent and action bar settings apply and save immediately.",
       "accent": "Accent color",

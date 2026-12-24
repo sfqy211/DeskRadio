@@ -97,6 +97,7 @@ mockIPC(async (command, args: any) => {
     case "save_selections": Object.assign(saved, args.entries); return;
     case "get_sending_account_id": return "test";
     case "set_video_input_only": return args.enabled;
+    case "set_danmaku_glass": return args.enabled;
     case "sample_background_grid": return backgroundGrid;
     case "plugin:window|cursor_position": return cursor;
     case "plugin:window|inner_position": return { x: 0, y: 0 };

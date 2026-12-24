@@ -5,41 +5,53 @@ import { attachSurface } from "@/lib/adaptive/surface";
 import { tauriCommands } from "@/lib/tauri";
 import { useSettingsStore } from "@/stores/settings-store";
 
-/** 窗口只负责生命周期。采样和逐帧数据不经过 React 或全局设置。 */
+/** 系统负责玻璃，采样只用于消息、控件和面板配色。 */
 export function useBackgroundTheme(visible: boolean, compact: boolean, collapsed: boolean) {
   const enabled = useSettingsStore(s => s.settings.appearance.autoThemeFromBackground);
   const setOverride = useSettingsStore(s => s.setBackgroundThemeOverride);
-  const canvas = useRef<HTMLCanvasElement>(null);
-
-  const surface = useRef<ReturnType<typeof attachSurface> | null>(null);
-
-  // 隐身淡出时保留底图，仅停止采样；重新出现时无需切回固定颜色。
-  useLayoutEffect(() => {
-    if (!enabled || compact || collapsed || !canvas.current) return;
-    surface.current = attachSurface(canvas.current);
-    return () => {
-      surface.current?.dispose();
-      surface.current = null;
-    };
-  }, [enabled, compact, collapsed]);
+  const root = useRef<HTMLElement>(null);
+  const active = enabled && visible && !compact && !collapsed;
 
   useLayoutEffect(() => {
-    if (!enabled || !visible || collapsed) return;
-    const runtime = startBackgroundRuntime({
-      sample: tauriCommands.room.sampleBackgroundGrid,
-      onTheme: setOverride,
-      onFrame: frame => surface.current?.draw(frame),
+    const element = root.current;
+    if (!active || !element) return;
+    let disposed = false;
+    let cleanup: (() => void) | undefined;
+    const glass = tauriCommands.room.setDanmakuGlass;
+    void glass(true).then(applied => {
+      if (disposed) return;
+      if (!applied) {
+        setOverride(null);
+        return;
+      }
+      const surface = attachSurface(element);
+      const runtime = startBackgroundRuntime({
+        sample: tauriCommands.room.sampleBackgroundGrid,
+        onTheme: setOverride,
+        onFrame: surface.draw,
+        onMoving: surface.suspend,
+        onSceneChange: () => { void glass(true, true).catch(() => {}); },
+      });
+      const unlisten = getCurrentWindow().onMoved(runtime.moved).catch(() => undefined);
+      cleanup = () => {
+        runtime.stop();
+        surface.dispose();
+        void unlisten.then(off => off?.());
+      };
+    }).catch(() => {
+      // 原生效果不可用时保留用户的普通主题。
+      if (!disposed) setOverride(null);
     });
-    const unlisten = getCurrentWindow().onMoved(runtime.wake).catch(() => undefined);
     return () => {
-      runtime.stop();
-      void unlisten.then(off => off?.());
+      disposed = true;
+      cleanup?.();
+      // 透明 WebView 的 opacity 无法隐藏系统材质。
+      void glass(false).catch(() => {});
     };
-  }, [enabled, visible, compact, collapsed, setOverride]);
+  }, [active, setOverride]);
 
-  // 隐身或吸附收起时保留上次配色，退出或关闭跟随时才还原。
   useLayoutEffect(() => {
     if (enabled) return () => setOverride(null);
   }, [enabled, setOverride]);
-  return enabled && !collapsed && !compact ? canvas : null;
+  return root;
 }
