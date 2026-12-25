@@ -33,7 +33,8 @@ pub async fn search_room(
     match mode.as_str() {
         "roomId" | "link" => {
             let room_id = extract_room_id(&query)?;
-            let room = api.get_room_info(room_id).await?;
+            let mut room = api.get_room_info(room_id).await?;
+            let _ = room_store::fill_missing_room_fields(state.inner(), &mut room.room);
             Ok(vec![SearchRoomResult::from(room)])
         }
         "uid" => {
@@ -55,7 +56,8 @@ pub async fn add_room(
 ) -> Result<RoomInfo, String> {
     let credential = state.credential.lock().await.clone();
     let api = build_api_client(credential, &state);
-    let room = api.get_room_info(room_id).await?;
+    let mut room = api.get_room_info(room_id).await?;
+    let _ = room_store::fill_missing_room_fields(state.inner(), &mut room.room);
     room_store::upsert_room(state.inner(), &room.room)?;
     let _ = tray::refresh_tray(&app);
     Ok(room)
@@ -116,7 +118,10 @@ pub async fn refresh_all_rooms(app: tauri::AppHandle) {
 pub async fn get_room_info(app: tauri::AppHandle, room_id: u64, state: State<'_, AppState>) -> Result<RoomInfo, String> {
     let credential = state.credential.lock().await.clone();
     let api = build_api_client(credential, &state);
-    let room_info = api.get_room_info(room_id).await?;
+    let mut room_info = api.get_room_info(room_id).await?;
+    // 限频/降级时补充接口可能拿不到新头像或昵称：先回填库内旧值，再返回与落库，
+    // 保证已有头像不会被一次失败刷新清空
+    let _ = room_store::fill_missing_room_fields(state.inner(), &mut room_info.room);
     // 同步更新存储中的房间信息（标题、封面等）
     if room_store::upsert_room(state.inner(), &room_info.room).is_ok() {
         let _ = tray::refresh_tray(&app);

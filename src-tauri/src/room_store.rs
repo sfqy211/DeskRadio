@@ -70,6 +70,43 @@ pub fn upsert_room(state: &AppState, room: &Room) -> Result<(), String> {
     })
 }
 
+/// 用库内已有记录补齐新拉取房间信息里的缺项（UID / 标题 / 昵称 / 封面 / 头像）。
+///
+/// 主播信息补取接口限频或降级时会返回空值：返回给前端的 `RoomInfo` 同样要保留
+/// 旧值，不能因为这一次没拿到新头像就把已保存/已展示的头像清空。
+pub fn fill_missing_room_fields(state: &AppState, room: &mut Room) -> Result<(), String> {
+    let saved = load_rooms(state)?
+        .into_iter()
+        .find(|saved| saved.room_id == room.room_id);
+    let Some(saved) = saved else {
+        return Ok(());
+    };
+    if room.uid.is_none() {
+        room.uid = saved.uid;
+    }
+    if room.title.trim().is_empty() {
+        room.title = saved.title;
+    }
+    if room.uname.trim().is_empty() {
+        room.uname = saved.uname;
+    }
+    if room
+        .cover
+        .as_deref()
+        .is_none_or(|value| value.trim().is_empty())
+    {
+        room.cover = saved.cover;
+    }
+    if room
+        .avatar
+        .as_deref()
+        .is_none_or(|value| value.trim().is_empty())
+    {
+        room.avatar = saved.avatar;
+    }
+    Ok(())
+}
+
 /// 回填各主播最近一次的开播起始时间（uid -> 秒级时间戳）。
 /// 只更新与库内值不同的行：60s 轮询反复调用时绝大多数时候是零写入。
 /// B 站接口对未开播房间不提供该信息，因此这里只增不删——下播后保留上一场的开播时间。
