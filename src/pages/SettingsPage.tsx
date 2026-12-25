@@ -46,7 +46,7 @@ function serializeAutosavedSettings({ locale: _locale, ...settings }: Settings):
 const APPEARANCE_SUBSET: Partial<Record<string, (keyof Settings["appearance"])[]>> = {
   danmaku: [
     "fontSize", "showMedal", "showLevel", "hideGloryLevel", "hideFanMedal", "hideAdminBadge",
-    "hideUserIdColor", "hideUsername", "hideContributionRank", "opacity", "emoticonStyle", "autoThemeFromBackground",
+    "hideUserIdColor", "hideUsername", "hideContributionRank", "opacity", "emoticonStyle", "emoticonSize", "autoThemeFromBackground",
     "activityBarMode", "activityFilter", "statusBarMerged", "scInDanmaku", "dockAnimMs", "danmakuWindow", "titleBarButtons",
   ],
 };

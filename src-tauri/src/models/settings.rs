@@ -127,6 +127,9 @@ pub struct AppearanceSetting {
     /// 表情显示样式：hidden / text / image
     #[serde(default = "default_emoticon_style")]
     pub emoticon_style: String,
+    /// 弹幕正文行内表情图片相对字号的高度百分比（100 = 与文字等高）
+    #[serde(default = "default_emoticon_size")]
+    pub emoticon_size: u32,
     /// 活动栏（进场/点赞）显示模式：hidden / latest / scroll
     #[serde(default)]
     pub activity_bar_mode: ActivityBarMode,
@@ -339,6 +342,10 @@ fn default_opacity() -> u32 {
 
 fn default_emoticon_style() -> String {
     "image".into()
+}
+
+fn default_emoticon_size() -> u32 {
+    150
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -671,6 +678,7 @@ impl Default for Settings {
                 hide_bubble_color: false,
                 opacity: 90,
                 emoticon_style: default_emoticon_style(),
+                emoticon_size: default_emoticon_size(),
                 activity_bar_mode: ActivityBarMode::default(),
                 activity_filter: ActivityFilter::default(),
                 status_bar_merged: StatusBarMerged::default(),

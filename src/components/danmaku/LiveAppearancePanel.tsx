@@ -121,6 +121,23 @@ export function LiveAppearancePanel({ audioPlaying, onClose }: {
             />
           </PanelRow>
 
+          <OpacitySlider
+            value={settings.appearance.emoticonSize ?? 150}
+            min={100}
+            max={250}
+            step={5}
+            disabled={settings.appearance.emoticonStyle !== "image"}
+            onChange={(emoticonSize) =>
+              commitSettings({
+                appearance: { ...settings.appearance, emoticonSize },
+              })
+            }
+            label={translate("liveWindow.emoteSize")}
+            className="min-h-[28px] py-0.5"
+            labelClassName="panel-row-label"
+            valueClassName="panel-field-value w-9 text-right"
+          />
+
           <PanelRow label={translate("liveWindow.giftIcons")}>
             <PanelSegmented
               ariaLabel={translate("liveWindow.giftIcons")}

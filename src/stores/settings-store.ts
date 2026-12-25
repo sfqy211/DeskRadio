@@ -78,6 +78,7 @@ export const defaultSettings: Settings = {
     hideBubbleColor: false,
     opacity: 90,
     emoticonStyle: "image",
+    emoticonSize: 150,
     activityBarMode: "latest",
     activityFilter: "all",
     statusBarMerged: { ...DEFAULT_STATUS_BAR_MERGED },

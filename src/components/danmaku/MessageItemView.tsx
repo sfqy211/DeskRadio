@@ -61,6 +61,8 @@ export interface DanmakuMessageAppearance {
   hideContributionRank?: boolean;
   hideBubbleColor?: boolean;
   emoticonStyle?: EmoticonStyle;
+  /** 行内表情图片相对字号的高度百分比（100 = 与文字等高） */
+  emoticonSize?: number;
   plainPriceMessages?: boolean;
   priceColors?: Partial<PriceColors>;
 }
@@ -419,11 +421,16 @@ export const MessageItemView = memo(function MessageItemView({
     hideUsername = false,
     hideContributionRank = false,
     emoticonStyle = "image",
+    emoticonSize = 150,
     plainPriceMessages = false,
     hideBubbleColor = false,
     priceColors,
   } = appearance;
   const scale = fontSize / 14;
+  // 行内表情按字号等比缩放：设置值是相对字号的百分比（100 = 与文字等高）。
+  // 共享组件把 B 站原始像素宽高写进行内样式，这里通过 CSS 变量交给样式表覆盖。
+  const inlineEmoticonSize = Math.min(250, Math.max(100, emoticonSize));
+  const inlineEmoticonHeight = Math.round((fontSize * inlineEmoticonSize) / 100 * 10) / 10;
   const bigEmoticonSize =
     item.type === "danmaku" &&
     item.dmType === 1 &&
@@ -535,7 +542,13 @@ export const MessageItemView = memo(function MessageItemView({
     <div
       className={`danmaku-message${bubble ? " danmaku-message-bubble" : ""}`}
       data-theme={theme}
-      style={{ fontSize, ...bubbleStyle }}
+      style={
+        {
+          fontSize,
+          ...bubbleStyle,
+          "--danmaku-inline-emot-height": `${inlineEmoticonHeight}px`,
+        } as CSSProperties
+      }
     >
       <span
         ref={contentRef}

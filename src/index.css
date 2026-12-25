@@ -323,6 +323,14 @@ span.danmaku-contribution-rank-2 {
   background-color: #dddddd;
 }
 
+/* ── 行内表情大小：跟随弹幕字号与「表情大小」设置 ──
+   共享组件把 B 站表情元数据的像素宽高写进了行内样式，这里用设置的高度覆盖，
+   宽度 auto 保留图片原始比例。高度由 .danmaku-message 上的 CSS 变量给出。 */
+.danmaku-message .danmaku-inline-emot {
+  width: auto !important;
+  height: var(--danmaku-inline-emot-height, 1.5em) !important;
+}
+
 /* ── 房管标识：17px 盾牌勾图标 ──
    本地消息组件把房管徽章排在榜前三之后、弹幕正文之前，并用 ShieldCheck 渲染。 */
 .danmaku-message .danmaku-admin-badge {

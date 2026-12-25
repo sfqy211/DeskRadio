@@ -113,6 +113,17 @@ export function DanmakuSettings({ settings, patchSettings }: SettingsPanelProps)
       <SettingsGroup title={translate("danmakuSettings.messageContent")}>
         <SettingsChoice title={translate("danmakuSettings.emotes")} value={appearance.emoticonStyle} onChange={(emoticonStyle) => update({ emoticonStyle: emoticonStyle as Settings["appearance"]["emoticonStyle"] })}
           options={[{ value: "image", label: translate("danmakuSettings.image") }, { value: "text", label: translate("danmakuSettings.text") }, { value: "hidden", label: translate("danmakuSettings.hidden") }]} />
+        <SettingsRange
+          title={translate("danmakuSettings.emoteSize")}
+          description={translate("danmakuSettings.emoteSizeHint")}
+          value={appearance.emoticonSize ?? 150}
+          min={100}
+          max={250}
+          step={5}
+          unit="%"
+          disabled={appearance.emoticonStyle !== "image"}
+          onChange={(emoticonSize) => update({ emoticonSize })}
+        />
         <SettingsToggle title={translate("danmakuSettings.compactSuperChat")} description={translate("danmakuSettings.compactSuperChatHint")} checked={appearance.scInDanmaku} onChange={(scInDanmaku) => update({ scInDanmaku })} />
         <SettingsToggle
           title={translate("danmakuSettings.plainPrice")}

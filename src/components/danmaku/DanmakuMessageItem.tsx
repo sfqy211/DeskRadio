@@ -53,15 +53,16 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem(props: Client
   const hideContributionRank = useSettingsStore((state) => state.settings.appearance.hideContributionRank);
   const hideBubbleColor = useSettingsStore((state) => state.settings.appearance.hideBubbleColor);
   const emoticonStyle = useSettingsStore((state) => state.settings.appearance.emoticonStyle);
+  const emoticonSize = useSettingsStore((state) => state.settings.appearance.emoticonSize);
   const plainPriceMessages = useSettingsStore((state) => state.settings.appearance.plainPriceMessages);
   const priceColors = useSettingsStore((state) => state.settings.appearance.priceColors);
   const appearance = useMemo(() => ({
     showMedal, hideGloryLevel, hideFanMedal, hideAdminBadge, hideUserIdColor,
-    hideUsername, hideContributionRank, hideBubbleColor, emoticonStyle,
+    hideUsername, hideContributionRank, hideBubbleColor, emoticonStyle, emoticonSize,
     plainPriceMessages, priceColors,
   }), [
     showMedal, hideGloryLevel, hideFanMedal, hideAdminBadge, hideUserIdColor,
-    hideUsername, hideContributionRank, hideBubbleColor, emoticonStyle,
+    hideUsername, hideContributionRank, hideBubbleColor, emoticonStyle, emoticonSize,
     plainPriceMessages, priceColors,
   ]);
 

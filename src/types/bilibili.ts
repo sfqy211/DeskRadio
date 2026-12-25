@@ -387,6 +387,8 @@ export interface Settings {
     hideBubbleColor: boolean;
     opacity: number;
     emoticonStyle: "hidden" | "text" | "image";
+    /** 弹幕正文行内表情图片相对字号的高度百分比（100 = 与文字等高） */
+    emoticonSize: number;
     /** 活动栏（进场/点赞）显示模式：hidden 隐藏 / latest 只看最新一条 / scroll 滚动列表 */
     activityBarMode: "hidden" | "latest" | "scroll";
     /** 活动栏过滤：all 全部 / entry 只看进场 / like 只看点赞 */
