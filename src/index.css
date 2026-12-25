@@ -282,6 +282,9 @@ textarea,
 .danmaku-activity-latest .danmaku-message-content {
   display: flex;
   align-items: center;
+  /* 只让实际内容（昵称/徽章）接收鼠标事件，右侧空白让给外层的整行拖拽 */
+  width: fit-content;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;

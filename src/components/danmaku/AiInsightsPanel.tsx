@@ -101,6 +101,7 @@ export function AiInsightsPanel({
           <div
             data-interactive=""
             className="flex shrink-0 items-center justify-between gap-1 px-2.5 py-1"
+            onMouseDown={onBlankMouseDown}
           >
             <span className="text-xs text-ink-muted">{t("liveWindow.aiTitle")}</span>
             <button
@@ -114,11 +115,13 @@ export function AiInsightsPanel({
           <div
             ref={listRef}
             className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-2"
+            onMouseDown={onBlankMouseDown}
           >
             {insights.map((insight) => (
               <div
                 key={insight.id}
                 className="rounded-md border border-subtle bg-black/[0.02] px-2 py-1.5 dark:bg-white/[0.03]"
+                onMouseDown={onBlankMouseDown}
               >
                 <div className="mb-1 flex items-center gap-1.5 text-[11px] text-ink-muted">
                   <span className="shrink-0 rounded bg-brand/10 px-1 py-px text-brand">
