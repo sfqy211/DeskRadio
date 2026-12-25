@@ -29,7 +29,6 @@ export function useBackgroundTheme(visible: boolean, compact: boolean, collapsed
         sample: tauriCommands.room.sampleBackgroundGrid,
         onTheme: setOverride,
         onFrame: surface.draw,
-        onMoving: surface.suspend,
         onSceneChange: () => { void glass(true, true).catch(() => {}); },
       });
       const unlisten = getCurrentWindow().onMoved(runtime.moved).catch(() => undefined);

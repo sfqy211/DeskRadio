@@ -520,15 +520,29 @@ assert(row.dataset.localInk === 'dark', '白色文档背景改成整条深色字
 assert(field.dataset.localInk === 'dark' && getComputedStyle(editor).color === getComputedStyle(message).color, '白底输入区使用深色字');
 const samples = () => videoTest.calls.filter(c => c.command === 'sample_background_grid').length;
 const movingAt = samples();
-for(let i=0;i<6;i++) {
-  await videoTest.emit('tauri://move',{x:i*10,y:0});
-  await new Promise(resolve=>setTimeout(resolve,35));
+const glassCalls = () => videoTest.calls.filter(c => c.command === 'set_danmaku_glass').length;
+const beforeDrag = glassCalls();
+async function dragAcross(background, ink, color) {
+  videoTest.setBackground(background);
+  for (let i = 0; i < 8; i++) {
+    await videoTest.emit('tauri://move', {x: i * 10, y: 0});
+    assert(liveWindow.hasAttribute('data-glass') && !liveWindow.hasAttribute('data-reading-veil'), '拖动时保留玻璃且不加遮罩');
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert(row.dataset.localInk === ink && getComputedStyle(message).color === color, '未松手时整条弹幕随背景换色');
+  assert(field.dataset.localInk === ink && getComputedStyle(editor).color === color, '拖动中的输入框继续跟随背景');
 }
-assert(liveWindow.hasAttribute('data-reading-veil') && getComputedStyle(message).color === 'rgb(255, 255, 255)', '拖动中整条白字和临时遮罩');
-assert(samples() === movingAt, '连续移动期间暂停取色');
+await dragAcross([12,15,23], 'light', 'rgb(255, 255, 255)');
+await dragAcross([255,255,255], 'dark', 'rgb(16, 16, 16)');
+assert(samples() >= movingAt + 4, '连续移动期间持续取色');
+assert(glassCalls() === beforeDrag, '拖动中不重置玻璃材质');
 videoTest.setBackground([12,15,23]);
+await videoTest.emit('tauri://move', {x: 90, y: 0});
 await settle(); await settle();
-assert(!liveWindow.hasAttribute('data-reading-veil') && row.dataset.localInk === 'light' && samples()>movingAt, '停稳后按新位置恢复字色');
+assert(row.dataset.localInk === 'light' && field.dataset.localInk === 'light', '停稳时应用最终位置的字色');
+const settledAt = samples();
+await settle(); await settle(); await settle();
+assert(samples() - settledAt <= 3, '停稳后恢复低频取色');
 await videoTest.emit('danmaku-stealth', {label:'danmaku', enabled:true, visible:false});
 await settle();
 assert(!liveWindow.hasAttribute('data-glass'), '隐身时移除原生玻璃');

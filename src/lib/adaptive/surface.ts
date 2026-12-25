@@ -54,12 +54,11 @@ export function attachSurface(root: HTMLElement) {
   let current: BackgroundFrame | null = null;
   let targets: Target[] = [];
   let pending = 0;
-  let moving = false;
   root.toggleAttribute("data-glass", true);
   root.toggleAttribute("data-reading-veil", true);
 
   function apply() {
-    if (!current || moving) return;
+    if (!current) return;
     for (const target of targets) {
       const tone = toneFor(target, current);
       if (!tone) continue;
@@ -71,7 +70,7 @@ export function attachSurface(root: HTMLElement) {
 
   function measure() {
     pending = 0;
-    if (!current || moving) return;
+    if (!current) return;
     const bounds = root.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     targets = [];
@@ -94,7 +93,7 @@ export function attachSurface(root: HTMLElement) {
     apply();
   }
 
-  const schedule = () => { if (!pending && current && !moving) pending = requestAnimationFrame(measure); };
+  const schedule = () => { if (!pending && current) pending = requestAnimationFrame(measure); };
   const observer = new MutationObserver(changes => {
     if (changes.some(change => change.type !== "attributes" ||
       (change.target as Element).matches("[data-index], .video-window-timelines, textarea"))) schedule();
@@ -105,17 +104,13 @@ export function attachSurface(root: HTMLElement) {
   root.addEventListener("scroll", schedule, true);
 
   return {
-    suspend() {
-      moving = true;
-      root.toggleAttribute("data-reading-veil", true);
-    },
     draw(frame: BackgroundFrame) {
-      const remeasure = !current || moving;
+      const first = !current;
       current = frame;
-      moving = false;
-      if (remeasure) measure();
-      else apply();
-      root.removeAttribute("data-reading-veil");
+      if (first) {
+        measure();
+        root.removeAttribute("data-reading-veil");
+      } else apply();
     },
     dispose() {
       observer.disconnect();

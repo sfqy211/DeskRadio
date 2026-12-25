@@ -933,7 +933,7 @@
       "slow": "Slow",
       "customSpeed": "Custom · {{value}} ms",
       "followBackground": "Match screen background",
-      "backgroundHint": "On Windows, use native background blur. Each message or subtitle uses one text color for contrast. While dragging, text stays white over a dark tint.",
+      "backgroundHint": "On Windows, use native background blur. Each message or subtitle uses one text color for contrast. Text colors keep adapting as you drag the window.",
       "appearance": "Danmaku window appearance",
       "appearanceHint": "Accent and action bar settings apply and save immediately.",
       "accent": "Accent color",
