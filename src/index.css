@@ -326,6 +326,20 @@ span.danmaku-contribution-rank-2 {
   background-color: #dddddd;
 }
 
+/* ── 行内元素统一高度 ──
+   荣耀等级图标、粉丝牌、昵称统一为 --danmaku-meta-height（18 × 字号/14），
+   与表情 100% 基准相同，整行看起来更整齐。 */
+.danmaku-message .danmaku-medal-badge {
+  height: var(--danmaku-meta-height, 18px);
+  box-sizing: border-box;
+  vertical-align: middle;
+}
+.danmaku-message .danmaku-username {
+  display: inline-block;
+  height: var(--danmaku-meta-height, 18px);
+  line-height: var(--danmaku-meta-height, 18px);
+}
+
 /* ── 行内表情大小：跟随弹幕字号与「表情大小」设置 ──
    共享组件把 B 站表情元数据的像素宽高写进了行内样式，这里用设置的高度覆盖，
    宽度 auto 保留图片原始比例。高度由 .danmaku-message 上的 CSS 变量给出。 */

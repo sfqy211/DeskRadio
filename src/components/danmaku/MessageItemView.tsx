@@ -140,26 +140,18 @@ function getGuardUsernameClass(guardLevel?: number): string {
 }
 
 function getBigEmoticonSize(
-  emoticon?: DanmakuMessage["emoticonOptions"],
-  scale = 1,
+  emoticon: DanmakuMessage["emoticonOptions"],
+  height: number,
 ) {
-  const base = {
-    width: Math.round(48 * scale),
-    height: Math.round(48 * scale),
+  // 高度统一由「表情大小」相对弹幕字号决定；宽度按 B 站原始宽高比还原
+  const sourceWidth = emoticon?.width ?? 0;
+  const sourceHeight = emoticon?.height ?? 0;
+  const ratio = sourceWidth > 0 && sourceHeight > 0 ? sourceWidth / sourceHeight : 1;
+  const resolvedHeight = Math.max(1, Math.round(height));
+  return {
+    width: Math.max(1, Math.round(resolvedHeight * ratio)),
+    height: resolvedHeight,
   };
-  if (!emoticon) {
-    return base;
-  }
-
-  // 官方表情的尺寸上限按 emoticonUnique 判断，B 站原始对象只有 snake_case 拼写
-  if (resolveEmoticonIdentity(emoticon).emoticonUnique?.startsWith("official_")) {
-    return {
-      width: Math.round(Math.min(emoticon.width ?? 48, 56) * scale),
-      height: Math.round(Math.min(emoticon.height ?? 48, 56) * scale),
-    };
-  }
-
-  return base;
 }
 
 function ContextMenu({
@@ -427,16 +419,20 @@ export const MessageItemView = memo(function MessageItemView({
     priceColors,
   } = appearance;
   const scale = fontSize / 14;
-  // 行内表情按字号等比缩放：设置值是相对字号的百分比（100 = 与文字等高）。
-  // 共享组件把 B 站原始像素宽高写进行内样式，这里通过 CSS 变量交给样式表覆盖。
-  const inlineEmoticonSize = Math.min(250, Math.max(100, emoticonSize));
-  const inlineEmoticonHeight = Math.round((fontSize * inlineEmoticonSize) / 100 * 10) / 10;
+  // 行内统一基准高度：荣耀等级图标、粉丝牌、昵称与表情 100% 都取这个高度
+  // （14px 字号下 18px），由 CSS 变量共享给本地样式覆盖共享组件。
+  const metaHeight = Math.round(18 * scale);
+  // 表情图片高度统一按行内基准高度等比缩放：100% = 荣耀等级/粉丝牌等高，
+  // 150% 约为 2 倍字号，接近旧版行内表情的观感。
+  // 行内表情由共享组件写死像素宽高，这里通过 CSS 变量覆盖；大表情直接按同一高度计算。
+  const emoticonScalePercent = Math.min(250, Math.max(100, emoticonSize));
+  const emoticonHeight = Math.round((metaHeight * emoticonScalePercent) / 100 * 10) / 10;
   const bigEmoticonSize =
     item.type === "danmaku" &&
     item.dmType === 1 &&
     item.emoticonOptions &&
     emoticonStyle === "image"
-      ? getBigEmoticonSize(item.emoticonOptions, scale)
+      ? getBigEmoticonSize(item.emoticonOptions, emoticonHeight)
       : null;
   // alt 也使用归一化后的身份：归档里大表情只有 snake_case 的 emoticon_unique
   const bigEmoticonUnique = resolveEmoticonIdentity(
@@ -546,7 +542,8 @@ export const MessageItemView = memo(function MessageItemView({
         {
           fontSize,
           ...bubbleStyle,
-          "--danmaku-inline-emot-height": `${inlineEmoticonHeight}px`,
+          "--danmaku-meta-height": `${metaHeight}px`,
+          "--danmaku-inline-emot-height": `${emoticonHeight}px`,
         } as CSSProperties
       }
     >
@@ -569,7 +566,7 @@ export const MessageItemView = memo(function MessageItemView({
             alt={(labels?.wealthLevel ?? defaultLabels.wealthLevel)(item.wealthLevel)}
             persistent
             className="danmaku-wealth-image"
-            style={{ height: Math.round(18 * scale) }}
+            style={{ height: metaHeight }}
           />
         ) : null}
         {item.medal && showMedal && !hideFanMedal ? (
@@ -590,7 +587,7 @@ export const MessageItemView = memo(function MessageItemView({
             className={`danmaku-contribution-rank danmaku-contribution-rank-${item.contributionRank}`}
             style={{
               fontSize: Math.round(11 * scale),
-              height: Math.round(18 * scale),
+              height: metaHeight,
               padding: `0 ${Math.round(4 * scale)}px`,
             }}
           >

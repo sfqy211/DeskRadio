@@ -955,7 +955,7 @@
       "messageContent": "Message content",
       "emotes": "Emotes",
       "emoteSize": "Emote size",
-      "emoteSizeHint": "Height of inline emote images relative to the danmaku font size; 100% matches the text height, higher values scale proportionally.",
+      "emoteSizeHint": "Height of emote images (including large emotes), based on the height of inline badges such as the glory level at 100%; 150% is about twice the font size.",
       "image": "Images",
       "text": "Text",
       "hidden": "Hidden",
