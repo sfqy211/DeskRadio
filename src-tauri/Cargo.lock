@@ -929,9 +929,9 @@ dependencies = [
 
 [[package]]
 name = "danmaku-kit"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca03569e1cb911665e1fa8a858b07216d575fe4de2ca51960e86454919cb877c"
+checksum = "f37b01794818e14bff9398f0ea2b1ddcb12b4aa55b6b15dcb314e1733c186902"
 dependencies = [
  "base64 0.22.1",
  "blake2",
