@@ -53,6 +53,10 @@ function serializeEmoticonOptions(emoticon: Emoticon): string | undefined {
   return JSON.stringify({ emoticon_unique: emoticon.emoticonUnique });
 }
 
+/** 本次房间会话内保留的已发送文字条数上限（仅内存缓存，退出房间/切房清空）。 */
+const MAX_SEND_HISTORY = 100;
+const EMPTY_SEND_HISTORY: string[] = [];
+
 const PANEL = {
   AUTO_SEND: "autoSend",
   EMOTICON: "emoticon",
@@ -73,6 +77,23 @@ export function DanmakuPage() {
     return Number.isFinite(parsed) ? parsed : null;
   }, [roomIdParam]);
   const [message, setMessage] = useState("");
+  // 当前房间会话内成功发送的文字，供输入栏上下方向键回溯；退出房间（窗口销毁）自然清空
+  const [sendHistory, setSendHistory] = useState<{ roomId: number | null; items: string[] }>({
+    roomId,
+    items: [],
+  });
+  useEffect(() => {
+    setSendHistory({ roomId, items: [] });
+  }, [roomId]);
+  const sendHistoryItems = sendHistory.roomId === roomId ? sendHistory.items : EMPTY_SEND_HISTORY;
+  const recordSendHistory = useCallback((room: number, text: string) => {
+    setSendHistory((prev) => {
+      const items = prev.roomId === room ? prev.items : [];
+      // 连续重复发送不重复入栈，避免要按两次上键才换到下一条
+      if (items[items.length - 1] === text) return { roomId: room, items };
+      return { roomId: room, items: [...items, text].slice(-MAX_SEND_HISTORY) };
+    });
+  }, []);
   const inputBarRef = useRef<HTMLDivElement | null>(null);
   const panelHostRef = useRef<HTMLDivElement | null>(null);
   const panelIgnoreRefs = useMemo(() => [inputBarRef, panelHostRef], []);
@@ -208,6 +229,7 @@ export function DanmakuPage() {
     const text = draft.trim().slice(0, 40);
     try {
       await send(roomId, text);
+      recordSendHistory(roomId, text);
       setMessage((current) => current === draft ? "" : current);
       setSendError(null);
     } catch (error) {
@@ -265,6 +287,7 @@ export function DanmakuPage() {
             {/* 紧凑栏没有底色，输入框只靠一圈中性浅灰描边划出边界；描边深浅由 --field-ring-a
                 跟着「不透明度」设置走：设置越高（窗口越实）描边越浅，越低（越透）描边越深 */}
             <DanmakuInput value={message} onChange={setMessage} onSend={(draft) => void handleSend(draft)} maxLength={40}
+              history={sendHistoryItems}
               fullscreenSessionKey={fullscreenSessionKey} onFullscreenInputActiveChange={setFullscreenInputActive}
               aria-label={t("sendLive")} disabled={isAnonymous}
               style={{ "--field-ring-a": inputOnlyRingAlpha } as React.CSSProperties}
@@ -434,6 +457,7 @@ export function DanmakuPage() {
               </div>
             )}
             <DanmakuInput multiline value={message} onChange={setMessage} onSend={(draft) => void handleSend(draft)} maxLength={40}
+              history={sendHistoryItems}
               fullscreenSessionKey={fullscreenSessionKey} onFullscreenInputActiveChange={setFullscreenInputActive}
               fullscreenSubmit={{ button: sendButton, label: translate("liveWindow.send") }}
               aria-label={t("sendLive")} disabled={isAnonymous}

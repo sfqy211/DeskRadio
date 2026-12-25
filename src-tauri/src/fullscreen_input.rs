@@ -31,6 +31,8 @@ pub(crate) struct FullscreenInputRequest {
     style: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     submit: Option<InputSubmit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -407,6 +409,8 @@ mod native {
                 .placeholder
                 .as_ref()
                 .is_none_or(|text| text.len() <= 512)
+            && request.history.len() <= 100
+            && request.history.iter().all(|text| text.len() <= 4096)
             && request.style.iter().all(|(name, value)| {
                 value.len() <= 512
                     && matches!(

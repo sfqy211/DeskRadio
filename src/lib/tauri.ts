@@ -88,6 +88,8 @@ export interface FullscreenInputRequest {
   label: string;
   placeholder?: string;
   style: Record<string, string>;
+  /** 当前房间会话内成功发送过的文字（旧→新），全屏输入层内可上下方向键回溯。 */
+  history?: string[];
 }
 
 export interface FullscreenInputResult {

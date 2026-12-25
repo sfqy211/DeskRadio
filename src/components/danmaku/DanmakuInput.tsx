@@ -19,6 +19,8 @@ const editorStyleProperties = [
   "padding", "textAlign", "direction", "whiteSpace", "overflowWrap",
 ] as const;
 
+const EMPTY_HISTORY: readonly string[] = [];
+
 function physicalClientRect(element: HTMLElement): FullscreenInputRect {
   const rect = element.getBoundingClientRect();
   const scale = window.devicePixelRatio;
@@ -44,6 +46,7 @@ export function DanmakuInput({
   onCancel,
   editorRef,
   autoResize = true,
+  history = EMPTY_HISTORY,
   ...props
 }: {
   value: string;
@@ -57,6 +60,8 @@ export function DanmakuInput({
   onCancel?: () => void;
   editorRef?: Ref<HTMLInputElement | HTMLTextAreaElement>;
   autoResize?: boolean;
+  /** 本次房间会话内成功发送过的文字（旧→新），供上下方向键回溯。 */
+  history?: readonly string[];
   disabled?: boolean;
   placeholder?: string;
   className?: string;
@@ -65,7 +70,12 @@ export function DanmakuInput({
 }) {
   const composing = useRef(false);
   const compositionEndedAt = useRef(0);
+  const editor = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const historyIndex = useRef(-1);
+  const historyDraft = useRef("");
+  const historyValue = useRef<string | null>(null);
+  const pendingCaret = useRef(false);
   const fullscreenAvailable = fullscreenSessionKey !== undefined && isTauri() && /Windows NT/.test(navigator.userAgent);
   const pendingFullscreenInput = useRef<(() => void) | null>(null);
   const callbacks = useRef({ onChange, onSend, onFullscreenInputActiveChange });
@@ -120,6 +130,7 @@ export function DanmakuInput({
       label: props["aria-label"],
       placeholder: props.placeholder,
       style,
+      history: history.length > 0 ? [...history] : undefined,
     }).catch(() => null);
     if (pendingFullscreenInput.current !== restore || !element.isConnected) return;
     pendingFullscreenInput.current = null;
@@ -135,6 +146,7 @@ export function DanmakuInput({
   };
 
   const bindEditor = useCallback((element: HTMLInputElement | HTMLTextAreaElement | null) => {
+    editor.current = element;
     textarea.current = element instanceof HTMLTextAreaElement ? element : null;
     if (typeof editorRef === "function") editorRef(element);
     else if (editorRef) editorRef.current = element;
@@ -159,6 +171,32 @@ export function DanmakuInput({
     resizeTextarea();
   }, [value, resizeTextarea]);
 
+  // 切换房间/账号、发送成功后列表或外部替换草稿，退出历史回溯状态
+  useEffect(() => {
+    historyIndex.current = -1;
+    historyDraft.current = "";
+    historyValue.current = null;
+    pendingCaret.current = false;
+  }, [history, fullscreenSessionKey]);
+
+  useEffect(() => {
+    if (historyIndex.current === -1 || historyValue.current === null) return;
+    if (value !== historyValue.current) {
+      historyIndex.current = -1;
+      historyDraft.current = "";
+      historyValue.current = null;
+    }
+  }, [value]);
+
+  useLayoutEffect(() => {
+    if (!pendingCaret.current) return;
+    const element = editor.current;
+    if (!element) return;
+    pendingCaret.current = false;
+    const end = element.value.length;
+    element.setSelectionRange(end, end);
+  }, [value]);
+
   // 窗口从隐藏变为可见、字体加载完成、窗口宽度变化时重测一次，
   // 兜住首帧测量失真的场景（单行 input 没有自适应高度，不需要）
   useEffect(() => {
@@ -175,6 +213,54 @@ export function DanmakuInput({
     };
   }, [autoResize, multiline, resizeTextarea]);
 
+  const applyHistoryValue = (
+    element: HTMLInputElement | HTMLTextAreaElement,
+    next: string,
+  ) => {
+    historyValue.current = next;
+    if (next === element.value) {
+      pendingCaret.current = false;
+      const end = element.value.length;
+      element.setSelectionRange(end, end);
+      return;
+    }
+    pendingCaret.current = true;
+    callbacks.current.onChange(next);
+  };
+
+  // 返回 true 表示这次按键用于历史回溯（调用方 preventDefault）。
+  const navigateHistory = (
+    element: HTMLInputElement | HTMLTextAreaElement,
+    direction: -1 | 1,
+  ): boolean => {
+    if (history.length === 0) return false;
+    if (historyIndex.current === -1) {
+      if (direction > 0) return false;
+      // 多行输入时只拦截首行上的上方向键，行内移动光标保持原生行为
+      if (multiline && element instanceof HTMLTextAreaElement) {
+        const start = element.selectionStart ?? 0;
+        const end = element.selectionEnd ?? 0;
+        if (start !== end || element.value.slice(0, start).includes("\n")) return false;
+      }
+      historyDraft.current = element.value;
+      historyIndex.current = history.length - 1;
+      applyHistoryValue(element, history[historyIndex.current]);
+      return true;
+    }
+    const nextIndex = historyIndex.current + direction;
+    if (nextIndex < 0) return true;
+    if (nextIndex >= history.length) {
+      historyIndex.current = -1;
+      const draft = historyDraft.current;
+      historyDraft.current = "";
+      applyHistoryValue(element, draft);
+      return true;
+    }
+    historyIndex.current = nextIndex;
+    applyHistoryValue(element, history[nextIndex]);
+    return true;
+  };
+
   const onKeyDown = (
     event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
   ) => {
@@ -187,6 +273,18 @@ export function DanmakuInput({
     if (event.key === "Escape" && onCancel) {
       event.preventDefault();
       onCancel();
+      return;
+    }
+    if (
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      if (navigateHistory(event.currentTarget, event.key === "ArrowUp" ? -1 : 1)) {
+        event.preventDefault();
+      }
       return;
     }
     if (event.key !== "Enter" || (multiline && event.shiftKey)) return;
@@ -203,11 +301,11 @@ export function DanmakuInput({
     onChange: (
       event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
     ) => {
-      onChange(
-        composing.current
-          ? event.target.value
-          : event.target.value.slice(0, maxLength),
-      );
+      const next = composing.current
+        ? event.target.value
+        : event.target.value.slice(0, maxLength);
+      if (historyIndex.current !== -1) historyValue.current = next;
+      callbacks.current.onChange(next);
     },
     onCompositionStart: () => {
       composing.current = true;

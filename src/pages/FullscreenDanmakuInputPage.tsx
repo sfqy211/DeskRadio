@@ -18,6 +18,8 @@ function positionStyle(rect: FullscreenInputRect, scale: number): CSSProperties 
   };
 }
 
+const EMPTY_HISTORY: string[] = [];
+
 export function FullscreenDanmakuInputPage({ session }: { session: FullscreenInputSession }) {
   const { id, input, position, submitPosition } = session;
   const [text, setText] = useState(input.text);
@@ -88,6 +90,7 @@ export function FullscreenDanmakuInputPage({ session }: { session: FullscreenInp
           placeholder={input.placeholder}
           maxLength={input.maxLength}
           multiline={input.multiline}
+          history={input.history ?? EMPTY_HISTORY}
           value={text}
           onChange={(value) => {
             draft.current = value;
