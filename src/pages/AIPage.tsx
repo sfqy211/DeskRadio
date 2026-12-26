@@ -22,6 +22,8 @@ import {
   SelectTrigger,
 } from "@/components/ui/select";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
+import { useSttModelReady } from "@/hooks/useSttModelReady";
+import { useSettingsStore } from "@/stores/settings-store";
 import { tauriCommands } from "@/lib/tauri";
 import type {
   AiPermissionMode,
@@ -131,6 +133,9 @@ export function AIPage() {
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [memorySaved, setMemorySaved] = useState(false);
   const [internalDraft, setInternalDraft] = useState<InternalAiConfig | null>(null);
+  const withSpeech = internalDraft?.inputMode === "danmaku+transcript";
+  const modelReady = useSttModelReady(withSpeech);
+  const speechEnabled = useSettingsStore((state) => state.settings.stt.enabled);
   const [internalDefaultPrompt, setInternalDefaultPrompt] = useState("");
   const [internalPromptInput, setInternalPromptInput] = useState("");
   const [internalStatus, setInternalStatus] = useState<InternalAiStatus | null>(null);
@@ -581,6 +586,15 @@ export function AIPage() {
                       );
                     })}
                   </div>
+                  {withSpeech && (
+                    <p role="status" className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">
+                      {modelReady === false
+                        ? translate("mcp.asrMissing")
+                        : !speechEnabled
+                          ? translate("mcp.asrDisabled")
+                          : translate("mcp.asrHint")}
+                    </p>
+                  )}
                 </div>
                 <fieldset disabled={internalBusy} className="min-w-0">
                   <legend className="text-xs font-medium text-ink">{translate("mcp.triggerMode")}</legend>
@@ -625,7 +639,9 @@ export function AIPage() {
                     })}
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">
-                    {translate(internalDraft.smartTrigger ? "mcp.smartHint" : "mcp.fixedHint")}
+                    {internalDraft.smartTrigger
+                      ? translate(withSpeech ? "mcp.smartSpeechHint" : "mcp.smartHint")
+                      : translate("mcp.fixedHint")}
                   </p>
                   {invalidTrigger && (
                     <p role="alert" className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
@@ -769,6 +785,9 @@ export function AIPage() {
                       : translate("mcp.neverRun")}
                     {internalStatus?.lastTrigger && ` · ${translate(`mcp.trigger.${internalStatus.lastTrigger}`)}`}
                   </span>
+                  {internalStatus?.lastTranscriptCount != null && (
+                    <span>{translate("mcp.lastTranscriptCount", { amount: internalStatus.lastTranscriptCount })}</span>
+                  )}
                   {internalStatus?.pendingDanmaku != null && (
                     <span>{translate("mcp.pendingDanmaku", { amount: internalStatus.pendingDanmaku })}</span>
                   )}

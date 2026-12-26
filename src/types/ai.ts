@@ -79,7 +79,8 @@ export interface InternalAiStatus {
   lastRoomId?: number | null;
   lastUsage?: InternalAiUsage | null;
   pendingDanmaku?: number | null;
-  lastTrigger?: "interval" | "limit" | "peak" | "end" | null;
+  lastTrigger?: "interval" | "speech" | "limit" | "peak" | "end" | null;
+  lastTranscriptCount?: number | null;
 }
 
 /** 内置 AI 连接测试结果 */

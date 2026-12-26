@@ -1,4 +1,4 @@
-import { useCallback, type RefObject } from "react";
+import { type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useSttTranscript } from "@/hooks/useSttTranscript";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -10,7 +10,6 @@ export function LiveCaptions({ player, target }: {
   target: HTMLDivElement | null;
 }) {
   const delay = useSettingsStore(s => s.settings.stt.syncDelayMs);
-  const getTime = useCallback(() => player.current?.currentTime ?? 0, [player]);
-  const { currentText, isSpeaking } = useSttTranscript(delay, getTime);
+  const { currentText, isSpeaking } = useSttTranscript(delay, player);
   return target ? createPortal(<SubtitleOverlay text={currentText} isSpeaking={isSpeaking} />, target) : null;
 }

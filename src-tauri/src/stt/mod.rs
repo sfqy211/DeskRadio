@@ -1,12 +1,10 @@
-//! Streaming Speech-to-Text (STT) module using sherpa-onnx.
-//!
-//! Pipeline: FLV bytes from proxy → FLV demux → AAC decode (symphonia)
-//! → resample (sherpa-onnx LinearResampler) → sherpa-onnx OnlineRecognizer
-//! → emit transcript events to frontend.
+//! 直播音频只经过一个本地识别器。定稿后将同一条字幕分发到弹幕窗、AI 上下文和 MCP。
 
 pub mod flv_demux;
 pub mod pipeline;
+mod singing;
 pub mod video_stt;
+pub(crate) mod x_asr;
 
 use std::sync::Arc;
 
@@ -15,16 +13,25 @@ use tokio::sync::{mpsc, Notify};
 
 use crate::proxy::stream_proxy::StreamProxyServer;
 
-/// A recognized transcript segment.
+/// 直播定稿字幕。is_final 保留 IPC 兼容性，输出始终为 true。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SttTranscript {
+    /// 所属直播间，供跨房间存活的 MCP 会话过滤。
+    #[serde(skip)]
+    pub room_id: Option<u64>,
     pub text: String,
     pub is_final: bool,
     /// Audio-stream timestamp (ms since the current tee connection started),
     /// so the frontend can align captions with the player's currentTime
     /// instead of wall-clock arrival time.
     pub audio_ts_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<i64>,
+    #[serde(default)]
+    pub from_stream_start: bool,
     /// Timeline generation: incremented on every tee stream switch/reset.
     /// A change of value tells the frontend to re-anchor its alignment.
     pub epoch: u64,
@@ -41,8 +48,6 @@ pub struct SttManager {
 
 impl SttManager {
     /// Start the STT pipeline with the given model directory.
-    ///
-    /// `model_dir` should contain: encoder*.onnx, decoder*.onnx, joiner*.onnx, tokens.txt
     pub async fn start(
         model_dir: String,
         app_handle: AppHandle,
@@ -51,8 +56,24 @@ impl SttManager {
         // Create channel for transcripts (pipeline → emit loop)
         let (transcript_tx, mut transcript_rx) = mpsc::channel::<SttTranscript>(128);
 
-        // Create and start the pipeline (this also creates the bytes channel)
-        let pipeline = pipeline::SttPipeline::start(&model_dir, transcript_tx)?;
+        // 音频可能先于弹幕连接启动，优先使用开窗或切房时保存的房间号。
+        let state = app_handle.state::<crate::AppState>();
+        let room_id = crate::selections_store::load_values(&state, &["currentRoomId".into()])
+            .ok()
+            .and_then(|values| values.get("currentRoomId")?.as_u64())
+            .or_else(|| state.live_context.lock().ok()?.room_id);
+        let anchor = room_id
+            .filter(|_| x_asr::is_model_dir(std::path::Path::new(&model_dir)))
+            .and_then(|id| crate::room_store::get_room_display_info(&state, id))
+            .map(|(name, _)| name)
+            .unwrap_or_default();
+        let resources = app_handle.path().resource_dir().map_err(|e| e.to_string())?;
+        let pipeline = pipeline::SttPipeline::start(
+            &model_dir,
+            anchor,
+            resources.join("resources/ced"),
+            transcript_tx,
+        )?;
 
         // Get the bytes sender for the proxy to tee into
         let bytes_sender = pipeline.get_bytes_sender();
@@ -78,27 +99,26 @@ impl SttManager {
                         break;
                     }
                     msg = transcript_rx.recv() => {
-                        match msg {
-                            Some(transcript) => {
-                                log::trace!("STT transcript: {} (final={})", transcript.text, transcript.is_final);
-                                let _ = app_handle.emit("stt-transcript", transcript.clone());
-                                if let Some(state) = app_handle.try_state::<crate::AppState>() {
-                                    // 只把定稿片段写进 AI 上下文缓冲（partial 会大量刷屏）；
-                                    // 先写缓冲再发广播，watch 会话回填时按此顺序读取可避免重叠
-                                    if transcript.is_final {
-                                        if let Ok(mut context) = state.live_context.lock() {
-                                            context.push_transcript(&transcript.text, transcript.audio_ts_ms, transcript.epoch);
-                                        }
-                                    }
-                                    // 同步给 AI 长会话（MCP 侧按需订阅；无人订阅时 send 返回错误，可忽略）
-                                    let _ = state.transcript_bus.send(transcript);
+                        let Some(mut transcript) = msg else { break };
+                        transcript.room_id = room_id;
+                        let state = app_handle.state::<crate::AppState>();
+                        // 切房时旧管线可能还在排空，拒绝把上一房间的字幕发给新房间。
+                        {
+                            let mut context = state.live_context.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(active_room) = context.room_id {
+                                if Some(active_room) != room_id {
+                                    continue;
                                 }
-                            }
-                            None => {
-                                log::info!("STT transcript channel closed");
-                                break;
+                                context.push_transcript(
+                                    &transcript.text,
+                                    transcript.audio_ts_ms,
+                                    transcript.epoch,
+                                );
+                                // 与 watch 的回填和订阅共用上下文锁，避免同一句重复或丢失。
+                                let _ = state.transcript_bus.send(transcript.clone());
                             }
                         }
+                        let _ = app_handle.emit("stt-transcript", &transcript);
                     }
                 }
             }

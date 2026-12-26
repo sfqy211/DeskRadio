@@ -2,19 +2,21 @@ import { useEffect, useRef } from "react";
 import { useTranslation } from "@/i18n";
 import { useAudioPlayer } from "@/hooks/useAudioPlayer";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
-import { tauriCommands } from "@/lib/tauri";
 import { useDanmakuStore } from "@/stores/danmaku-store";
 import { useSettingsStore } from "@/stores/settings-store";
 
 /** 一个直播会话只保留一个播放器。切换显示模式不会重建音频或语音识别管线。 */
 export function useLivePlayback(roomId: number | null) {
   const { t } = useTranslation("danmaku");
+  const { t: desktop } = useTranslation("desktop");
   const liveMarkerTs = useDanmakuStore((state) => state.liveMarkerTs);
   const audioSettings = useSettingsStore((s) => s.settings.audio);
   const sttSettings = useSettingsStore((s) => s.settings.stt);
   const sttAvailable = useSettingsStore((s) => s.sttAvailable);
   const {
     audioRef,
+    bufferingCaptions,
+    playbackSession,
     isPlaying: audioPlaying,
     isConnecting: audioConnecting,
     isMuted: audioMuted,
@@ -29,12 +31,12 @@ export function useLivePlayback(roomId: number | null) {
   // playAudio/stopAudio 是 AI/MCP 的确定性控制（与 toggleAudio 的翻转语义区分开）
   useTauriEvent<string>("global-shortcut-action", (action) => {
     if (action === "toggleAudio") {
-      if (audioPlaying) void audioStop();
+      if (audioPlaying || bufferingCaptions) void audioStop();
       else void audioPlay();
     } else if (action === "playAudio") {
-      if (!audioPlaying) void audioPlay();
+      if (!audioPlaying && !audioConnecting) void audioPlay();
     } else if (action === "stopAudio") {
-      if (audioPlaying) void audioStop();
+      if (audioPlaying || bufferingCaptions) void audioStop();
     } else if (action === "toggleMute") {
       audioToggleMute();
     }
@@ -57,31 +59,18 @@ export function useLivePlayback(roomId: number | null) {
     }
   }, [liveMarkerTs, roomId, audioSettings.autoPlay, audioPlaying, audioConnecting, audioPlay]);
 
-  // 音频播放 + 已启用实时字幕 → 启动 STT；任一条件消失就停止（包括在弹幕窗设置里
-  // 关掉字幕）。只加启动不加停止的话，关掉开关后识别仍在后台跑，字幕也不会消失。
-  useEffect(() => {
-    if (!sttAvailable) return;
-    if (audioPlaying && sttSettings.enabled) {
-      tauriCommands.stt.start().catch(() => {});
-    } else {
-      tauriCommands.stt.stop().catch(() => {});
-    }
-  }, [audioPlaying, sttAvailable, sttSettings.enabled]);
-  useEffect(() => {
-    if (!sttAvailable) return;
-    return () => {
-      tauriCommands.stt.stop().catch(() => {});
-    };
-  }, [sttAvailable]);
-
   return {
     audioRef,
     captionsEnabled: sttAvailable && sttSettings.enabled,
+    captionModelId: sttSettings.modelId,
+    playbackSession,
     audio: {
-      playing: audioPlaying, loading: audioConnecting, disabled: !roomId, error: audioError,
+      playing: audioPlaying, loading: audioConnecting || bufferingCaptions,
+      cancelLoadingLabel: bufferingCaptions ? desktop("audioSettings.buffering") : undefined,
+      disabled: !roomId, error: audioError,
       volume: audioVolume * 100, muted: audioMuted,
       playLabel: t("playAudio"), pauseLabel: t("stopAudio"),
-      onTogglePlay: () => { void (audioPlaying ? audioStop() : audioPlay()); },
+      onTogglePlay: () => { void (audioPlaying || bufferingCaptions ? audioStop() : audioPlay()); },
       onToggleMute: () => {
         if (audioMuted) audioToggleMute();
         else if (audioVolume === 0) audioSetVolume(audioSettings.defaultVolume / 100);

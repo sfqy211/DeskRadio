@@ -20,6 +20,7 @@ use symphonia::core::units::{Duration, Timestamp};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use super::singing::{caption, SingingDetector};
 use crate::stt::flv_demux::FlvDemuxer;
 use crate::stt::SttTranscript;
 
@@ -459,64 +460,156 @@ pub(crate) fn extract_f32_samples(
     }
 }
 
-/// 待 emit 的识别文本事件（ingest/flush 返回）。
-struct EmittedText {
+// 播放器预缓冲 3.5 秒，给识别和消息传输留出余量。
+const LIVE_SEGMENT_SECONDS: f32 = 2.5;
+
+struct LiveLine {
     text: String,
-    is_final: bool,
+    start_ms: i64,
+    end_ms: i64,
 }
 
-/// 识别引擎：流式（边说边出字）或离线（VAD 切句 + 整句识别）。
+fn samples_ms(samples: u64) -> i64 {
+    (samples * 1000 / TARGET_SAMPLE_RATE) as i64
+}
+
+/// 两类引擎均只返回已断句的定稿。直播字幕与 AI 在识别完成后共用同一条记录。
 enum Engine {
     Streaming {
         recognizer: OnlineRecognizer,
         stream: OnlineStream,
+        audio: Vec<f32>,
     },
     Offline {
         recognizer: OfflineRecognizer,
         vad: VoiceActivityDetector,
+        speech_since_ms: Option<i64>,
+        vad_origin_ms: i64,
+        unvoiced: Vec<f32>,
     },
+}
+
+// 无明显说话特征时，先检测有无歌声，再决定是否把这段音频送给同一个识别器。
+const SONG_WINDOW_SAMPLES: usize = TARGET_SAMPLE_RATE as usize * 3;
+
+fn streaming_result(
+    recognizer: &OnlineRecognizer,
+    stream: &OnlineStream,
+    end_ms: i64,
+    audio: &[f32],
+    detector: Option<&mut SingingDetector>,
+) -> Vec<LiveLine> {
+    let Some(result) = recognizer.get_result(stream) else {
+        return Vec::new();
+    };
+    if result.text.trim().is_empty() {
+        return Vec::new();
+    }
+    // sherpa 的 token 时间相对当前段起点，端点通常还带有尾部静音。
+    let timestamps = result.timestamps.as_deref().unwrap_or_default();
+    let origin = result.start_time.unwrap_or_default();
+    let timestamp_ms = |offset: f32| ((origin + offset) * 1000.0).round() as i64;
+    let start = timestamp_ms(timestamps.first().copied().unwrap_or_default());
+    let start_ms = start.clamp((end_ms - 5000).max(0), end_ms);
+    let end = timestamps.last().map(|&t| timestamp_ms(t) + 300).unwrap_or(end_ms);
+    let end_ms = end.clamp(start_ms, end_ms);
+    let singing = detector.is_some_and(|detector| detector.detect(audio, end_ms));
+    vec![LiveLine {
+        text: caption(&result.text, singing),
+        start_ms,
+        end_ms,
+    }]
+}
+
+fn decode_offline(recognizer: &OfflineRecognizer, samples: &[f32]) -> Option<String> {
+    let stream = recognizer.create_stream();
+    stream.accept_waveform(TARGET_SAMPLE_RATE as i32, samples);
+    recognizer.decode(&stream);
+    stream.get_result()
+        .map(|result| result.text)
+        .filter(|text| !text.trim().is_empty())
+}
+
+fn drain_speech(
+    recognizer: &OfflineRecognizer,
+    vad: &VoiceActivityDetector,
+    origin_ms: i64,
+    mut detector: Option<&mut SingingDetector>,
+) -> Vec<LiveLine> {
+    let mut out = Vec::new();
+    while let Some(seg) = vad.front() {
+        // 强制断句后可能仅留下几十毫秒尾音，过短的片段无法提取模型特征。
+        if seg.samples().len() < TARGET_SAMPLE_RATE as usize / 10 {
+            vad.pop();
+            continue;
+        }
+        if let Some(text) = decode_offline(recognizer, seg.samples()) {
+            let start = seg.start().max(0) as u64;
+            let end_ms = origin_ms + samples_ms(start + seg.samples().len() as u64);
+            let singing = detector.as_deref_mut().is_some_and(|detector| {
+                detector.detect(seg.samples(), end_ms)
+            });
+            out.push(LiveLine {
+                text: caption(&text, singing),
+                start_ms: origin_ms + samples_ms(start),
+                end_ms,
+            });
+        }
+        vad.pop();
+    }
+    out
 }
 
 /// Pipeline configuration state, created once at start.
 struct PipelineState {
     engine: Engine,
+    detector: Option<SingingDetector>,
     resampler: LinearResampler,
     flv_demuxer: FlvDemuxer,
     aac_decoder: Option<AacDecoder>,
-    /// 流式 partial 去重缓存（离线模式不使用）
-    last_streaming_text: String,
 }
 
 impl PipelineState {
-    fn new(model_dir: &Path) -> Result<Self, String> {
+    fn new(model_dir: &Path, anchor: &str, detector_dir: &Path) -> Result<Self, String> {
         let (kind, files) = resolve_model(model_dir)?;
 
         let engine = if kind.is_offline() {
             Engine::Offline {
                 recognizer: Self::create_offline(kind, &files)?,
                 vad: Self::create_vad(model_dir)?,
+                speech_since_ms: None,
+                vad_origin_ms: 0,
+                unvoiced: Vec::new(),
             }
         } else {
-            let recognizer = Self::create_online(kind, &files)?;
+            let recognizer = Self::create_online(kind, &files, Some((model_dir, anchor)))?;
             let stream = recognizer.create_stream();
-            Engine::Streaming { recognizer, stream }
+            Engine::Streaming { recognizer, stream, audio: Vec::new() }
         };
 
         let resampler = LinearResampler::create(48000, 16000)
             .ok_or_else(|| "创建 LinearResampler 失败".to_string())?;
         let flv_demuxer = FlvDemuxer::new();
 
+        let detector = SingingDetector::load(detector_dir);
+        if detector.is_none() {
+            log::warn!("歌声模型不可用，继续进行普通语音识别");
+        }
         Ok(Self {
             engine,
+            detector,
             resampler,
             flv_demuxer,
             aac_decoder: None,
-            last_streaming_text: String::new(),
         })
     }
 
     /// 流式引擎（transducer / paraformer / ctc 三系）。
-    fn create_online(kind: ModelKind, files: &ModelFiles) -> Result<OnlineRecognizer, String> {
+    fn create_online(
+        kind: ModelKind,
+        files: &ModelFiles,
+        live: Option<(&Path, &str)>,
+    ) -> Result<OnlineRecognizer, String> {
         let mut config = OnlineRecognizerConfig::default();
         match kind {
             ModelKind::Transducer => {
@@ -541,6 +634,12 @@ impl PipelineState {
         config.rule1_min_trailing_silence = 2.4;
         config.rule2_min_trailing_silence = 1.2;
         config.rule3_min_utterance_length = 20.0;
+        if let Some((dir, anchor)) = live {
+            if kind == ModelKind::Transducer && super::x_asr::is_model_dir(dir) {
+                super::x_asr::configure_live(&mut config, dir, anchor);
+            }
+            config.rule3_min_utterance_length = LIVE_SEGMENT_SECONDS;
+        }
 
         OnlineRecognizer::create(&config).ok_or_else(|| "创建 OnlineRecognizer 失败".to_string())
     }
@@ -572,101 +671,111 @@ impl PipelineState {
 
     /// Silero VAD（离线模式切句依赖），模型位于模型目录上级的 `_vad/`。
     fn create_vad(model_dir: &Path) -> Result<VoiceActivityDetector, String> {
-        create_vad_with(model_dir, 15.0, 0.4)
+        create_vad_with(model_dir, LIVE_SEGMENT_SECONDS, 0.4)
     }
 
     /// 喂入一段 16kHz 重采样音频并推进识别，返回待 emit 的文本事件。
-    fn ingest(&mut self, resampled: &[f32]) -> Vec<EmittedText> {
+    fn ingest(&mut self, resampled: &[f32], end_ms: i64) -> Vec<LiveLine> {
         match &mut self.engine {
-            Engine::Streaming { recognizer, stream } => {
+            Engine::Streaming { recognizer, stream, audio } => {
+                if self.detector.is_some() {
+                    audio.extend_from_slice(resampled);
+                    if audio.len() > SONG_WINDOW_SAMPLES {
+                        audio.drain(..audio.len() - SONG_WINDOW_SAMPLES);
+                    }
+                }
                 stream.accept_waveform(16000, resampled);
                 while recognizer.is_ready(stream) {
                     recognizer.decode(stream);
                 }
-                let mut out = Vec::new();
-                // 中间结果：文本变化时才发
-                if let Some(result) = recognizer.get_result(stream) {
-                    if !result.text.is_empty() && result.text != self.last_streaming_text {
-                        self.last_streaming_text.clone_from(&result.text);
-                        out.push(EmittedText { text: result.text.clone(), is_final: result.is_final });
-                    }
+                if !recognizer.is_endpoint(stream) {
+                    return Vec::new();
                 }
-                // endpoint 命中：发最终结果并复位
-                if recognizer.is_endpoint(stream) {
-                    if let Some(result) = recognizer.get_result(stream) {
-                        if !result.text.is_empty() {
-                            out.push(EmittedText { text: result.text, is_final: true });
-                        }
-                    }
-                    recognizer.reset(stream);
-                    self.last_streaming_text.clear();
-                }
-                out
+                let lines = streaming_result(recognizer, stream, end_ms, audio, self.detector.as_mut());
+                audio.clear();
+                recognizer.reset(stream);
+                lines
             }
-            Engine::Offline { recognizer, vad } => {
+            Engine::Offline {
+                recognizer,
+                vad,
+                speech_since_ms,
+                vad_origin_ms,
+                unvoiced,
+            } => {
                 vad.accept_waveform(resampled);
-                let mut out = Vec::new();
-                // VAD 段完成 → 整句离线识别
-                while let Some(seg) = vad.front() {
-                    let stream = recognizer.create_stream();
-                    stream.accept_waveform(16000, seg.samples());
-                    recognizer.decode(&stream);
-                    if let Some(result) = stream.get_result() {
-                        if !result.text.trim().is_empty() {
-                            out.push(EmittedText { text: result.text, is_final: true });
-                        }
+                if vad.detected() || !vad.is_empty() {
+                    unvoiced.clear();
+                } else if let Some(detector) = &mut self.detector {
+                    *speech_since_ms = None;
+                    unvoiced.extend_from_slice(resampled);
+                    if unvoiced.len() < SONG_WINDOW_SAMPLES {
+                        return Vec::new();
                     }
-                    vad.pop();
+                    let start_ms = (end_ms - samples_ms(unvoiced.len() as u64)).max(0);
+                    if !detector.detect(unvoiced, end_ms) {
+                        unvoiced.clear();
+                        return Vec::new();
+                    }
+                    let text = decode_offline(recognizer, unvoiced);
+                    unvoiced.clear();
+                    if let Some(text) = text {
+                        return vec![LiveLine { text: caption(&text, true), start_ms, end_ms }];
+                    }
+                    return Vec::new();
                 }
-                out
+                // VAD 的时长参数只让检测更容易断句，连续讲话仍可能超过播放缓冲。
+                if vad.detected() && vad.is_empty() {
+                    let since = *speech_since_ms.get_or_insert(end_ms);
+                    if end_ms - since >= (LIVE_SEGMENT_SECONDS * 1000.0) as i64 {
+                        // flush 只排空缓冲，仍会保留上一句的检测状态；重置后另记时间原点。
+                        vad.flush();
+                        let lines = drain_speech(recognizer, vad, *vad_origin_ms, self.detector.as_mut());
+                        vad.reset();
+                        *vad_origin_ms = end_ms;
+                        *speech_since_ms = None;
+                        return lines;
+                    }
+                } else {
+                    *speech_since_ms = None;
+                }
+                drain_speech(recognizer, vad, *vad_origin_ms, self.detector.as_mut())
             }
         }
     }
 
     /// tee 流切换：复位识别状态（音频时间轴由调用方归零）。
     fn reset_stream(&mut self) {
+        if let Some(detector) = &mut self.detector {
+            detector.reset();
+        }
         match &mut self.engine {
-            Engine::Streaming { recognizer, stream } => {
-                recognizer.reset(stream);
+            Engine::Streaming { recognizer, stream, audio } => {
+                audio.clear();
+                *stream = recognizer.create_stream();
             }
-            Engine::Offline { vad, .. } => {
-                vad.clear();
+            Engine::Offline { vad, unvoiced, speech_since_ms, vad_origin_ms, .. } => {
+                vad.reset();
+                *vad_origin_ms = 0;
+                *speech_since_ms = None;
+                unvoiced.clear();
             }
         }
-        self.last_streaming_text.clear();
     }
 
     /// 停止前排空引擎缓冲（离线模式 flush 尾段并识别）。
-    fn flush(&mut self) -> Vec<EmittedText> {
+    fn flush(&mut self, end_ms: i64) -> Vec<LiveLine> {
         match &mut self.engine {
-            Engine::Streaming { recognizer, stream } => {
+            Engine::Streaming { recognizer, stream, audio } => {
                 stream.input_finished();
                 while recognizer.is_ready(stream) {
                     recognizer.decode(stream);
                 }
-                let mut out = Vec::new();
-                if let Some(result) = recognizer.get_result(stream) {
-                    if !result.text.is_empty() {
-                        out.push(EmittedText { text: result.text, is_final: true });
-                    }
-                }
-                out
+                streaming_result(recognizer, stream, end_ms, audio, self.detector.as_mut())
             }
-            Engine::Offline { recognizer, vad } => {
+            Engine::Offline { recognizer, vad, vad_origin_ms, .. } => {
                 vad.flush();
-                let mut out = Vec::new();
-                while let Some(seg) = vad.front() {
-                    let stream = recognizer.create_stream();
-                    stream.accept_waveform(16000, seg.samples());
-                    recognizer.decode(&stream);
-                    if let Some(result) = stream.get_result() {
-                        if !result.text.trim().is_empty() {
-                            out.push(EmittedText { text: result.text, is_final: true });
-                        }
-                    }
-                    vad.pop();
-                }
-                out
+                drain_speech(recognizer, vad, *vad_origin_ms, self.detector.as_mut())
             }
         }
     }
@@ -684,7 +793,7 @@ impl BatchRecognizer {
         if kind.is_offline() {
             Ok(Self::Offline(PipelineState::create_offline(kind, &files)?))
         } else {
-            Ok(Self::Streaming(PipelineState::create_online(kind, &files)?))
+            Ok(Self::Streaming(PipelineState::create_online(kind, &files, None)?))
         }
     }
 
@@ -712,12 +821,7 @@ impl BatchRecognizer {
                 }
                 recognizer.get_result(&stream).map(|result| result.text)
             }
-            Self::Offline(recognizer) => {
-                let stream = recognizer.create_stream();
-                stream.accept_waveform(16000, samples);
-                recognizer.decode(&stream);
-                stream.get_result().map(|result| result.text)
-            }
+            Self::Offline(recognizer) => decode_offline(recognizer, samples),
         };
         text.map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty())
@@ -821,6 +925,8 @@ impl SttPipeline {
     /// Start the STT pipeline.
     pub fn start(
         model_dir: &str,
+        anchor: String,
+        detector_dir: std::path::PathBuf,
         transcript_tx: mpsc::Sender<SttTranscript>,
     ) -> Result<Self, String> {
         let (bytes_tx, bytes_rx) = mpsc::channel::<PipelineMessage>(128);
@@ -829,7 +935,7 @@ impl SttPipeline {
         let model_dir = model_dir.to_string();
 
         let handle = tokio::task::spawn_blocking(move || {
-            run_pipeline(&model_dir, bytes_rx, transcript_tx, cancel_clone);
+            run_pipeline(&model_dir, &anchor, &detector_dir, bytes_rx, transcript_tx, cancel_clone);
         });
 
         Ok(Self {
@@ -862,15 +968,39 @@ static PIPELINE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// Main blocking loop: recv bytes → demux → decode → resample → recognize → emit.
 fn run_pipeline(
     model_dir: &str,
+    anchor: &str,
+    detector_dir: &Path,
     mut bytes_rx: mpsc::Receiver<PipelineMessage>,
     transcript_tx: mpsc::Sender<SttTranscript>,
     cancel: Arc<AtomicBool>,
 ) {
-    let mut state = match PipelineState::new(Path::new(model_dir)) {
+    let mut state = match PipelineState::new(Path::new(model_dir), anchor, detector_dir) {
         Ok(s) => s,
         Err(e) => {
             log::error!("STT pipeline initialization failed: {e}");
             return;
+        }
+    };
+
+    // 直播端点、采样率变化和尾句都经过同一出口，避免两端各自拼接或重复定稿。
+    // 中途开启字幕或切换模型时没有收到 ResetStream，需由播放器推算起点。
+    let mut from_stream_start = false;
+    let emit_lines = |lines: Vec<LiveLine>, samples: u64, epoch: u64, from_stream_start: bool| {
+        for line in lines {
+            let text = line.text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let _ = transcript_tx.blocking_send(SttTranscript {
+                room_id: None,
+                text: text.to_owned(),
+                is_final: true,
+                audio_ts_ms: samples_ms(samples),
+                start_ms: Some(line.start_ms),
+                end_ms: Some(line.end_ms),
+                from_stream_start,
+                epoch,
+            });
         }
     };
 
@@ -880,7 +1010,6 @@ fn run_pipeline(
     // Buffer for decoded f32 audio samples (before resampling)
     let mut f32_buffer: Vec<f32> = Vec::new();
     let mut chunk_count: u32 = 0;
-    let mut last_transcript_text = String::new();
 
     // Audio timeline for caption alignment: cumulative 16kHz samples fed to
     // the recognizer, converted to ms. Reset on every tee stream switch.
@@ -903,14 +1032,14 @@ fn run_pipeline(
             Some(PipelineMessage::ResetStream) => {
                 // New tee connection: restart the timeline so audioTsMs maps
                 // onto the fresh stream the player is also starting from.
-                epoch += 1;
+                epoch = PIPELINE_EPOCH.fetch_add(1, Ordering::Relaxed);
                 audio_samples = 0;
+                from_stream_start = true;
                 f32_buffer.clear();
                 state.flv_demuxer.reset();
                 // Lazy-rebuild the AAC decoder from the new stream's header.
                 state.aac_decoder = None;
                 state.reset_stream();
-                last_transcript_text.clear();
                 log::info!("STT: tee stream switched, timeline reset (epoch {epoch})");
                 continue;
             }
@@ -928,14 +1057,7 @@ fn run_pipeline(
             let leftover = state.resampler.resample(&[], true);
             if !leftover.is_empty() {
                 audio_samples += leftover.len() as u64;
-                for ev in state.ingest(&leftover) {
-                    let _ = transcript_tx.blocking_send(SttTranscript {
-                        text: ev.text,
-                        is_final: ev.is_final,
-                        audio_ts_ms: (audio_samples * 1000 / TARGET_SAMPLE_RATE) as i64,
-                        epoch,
-                    });
-                }
+                emit_lines(state.ingest(&leftover, samples_ms(audio_samples)), audio_samples, epoch, from_stream_start);
             }
             if let Some(new_resampler) = LinearResampler::create(current_sample_rate as i32, 16000) {
                 state.resampler = new_resampler;
@@ -1003,20 +1125,7 @@ fn run_pipeline(
 
                             // Feed to the engine and advance the audio timeline
                             audio_samples += resampled.len() as u64;
-                            let audio_ts_ms = (audio_samples * 1000 / TARGET_SAMPLE_RATE) as i64;
-                            let events = state.ingest(&resampled);
-                            for ev in events {
-                                if ev.is_final {
-                                    log::info!("STT transcript (final): {}", ev.text);
-                                }
-                                last_transcript_text.clone_from(&ev.text);
-                                let _ = transcript_tx.blocking_send(SttTranscript {
-                                    text: ev.text,
-                                    is_final: ev.is_final,
-                                    audio_ts_ms,
-                                    epoch,
-                                });
-                            }
+                            emit_lines(state.ingest(&resampled, samples_ms(audio_samples)), audio_samples, epoch, from_stream_start);
                         }
                     }
                 }
@@ -1027,12 +1136,10 @@ fn run_pipeline(
                     match AacDecoder::new(sr, ch) {
                         Ok(decoder) => {
                             state.aac_decoder = Some(decoder);
-                            last_transcript_text.clear();
                             log::trace!("STT: AAC decoder reset after error");
                         }
                         Err(e) => {
                             state.aac_decoder = None;
-                            last_transcript_text.clear();
                             log::warn!("STT: failed to reset AAC decoder: {e}");
                         }
                     }
@@ -1050,12 +1157,10 @@ fn run_pipeline(
                 match AacDecoder::new(sr, ch) {
                     Ok(decoder) => {
                         state.aac_decoder = Some(decoder);
-                        last_transcript_text.clear();
                         log::trace!("STT: AAC decoder reset after consecutive decode errors");
                     }
                     Err(e) => {
                         state.aac_decoder = None;
-                        last_transcript_text.clear();
                         log::warn!("STT: failed to reset AAC decoder: {e}");
                     }
                 }
@@ -1068,22 +1173,8 @@ fn run_pipeline(
         let resampled = state.resampler.resample(&f32_buffer, true);
         if !resampled.is_empty() {
             audio_samples += resampled.len() as u64;
-            for ev in state.ingest(&resampled) {
-                let _ = transcript_tx.blocking_send(SttTranscript {
-                    text: ev.text,
-                    is_final: ev.is_final,
-                    audio_ts_ms: (audio_samples * 1000 / TARGET_SAMPLE_RATE) as i64,
-                    epoch,
-                });
-            }
+            emit_lines(state.ingest(&resampled, samples_ms(audio_samples)), audio_samples, epoch, from_stream_start);
         }
     }
-    for ev in state.flush() {
-        let _ = transcript_tx.blocking_send(SttTranscript {
-            text: ev.text,
-            is_final: ev.is_final,
-            audio_ts_ms: (audio_samples * 1000 / TARGET_SAMPLE_RATE) as i64,
-            epoch,
-        });
-    }
+    emit_lines(state.flush(samples_ms(audio_samples)), audio_samples, epoch, from_stream_start);
 }

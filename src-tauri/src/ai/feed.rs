@@ -38,6 +38,8 @@ pub struct FeedResult {
     pub window_start: u64,
     pub window_end: u64,
     pub event_count: usize,
+    /// 仅统计本窗口定稿，未启用语音时为 None。
+    pub transcript_count: Option<usize>,
     pub global_memory: String,
     pub room_memory: String,
     /// 本次请求引用的原卡快照，供写回时校验。
@@ -167,6 +169,7 @@ fn build_feed_since_with(
         gifts: Vec<DanmakuEvent>,
         activity: Vec<DanmakuEvent>,
         transcripts: Vec<TranscriptEntry>,
+        previous_transcript: Option<TranscriptEntry>,
     }
 
     let collected = {
@@ -196,21 +199,15 @@ fn build_feed_since_with(
             .filter(|event| in_window(event.timestamp, window_start, window_end))
             .cloned()
             .collect();
-        let transcripts: Vec<TranscriptEntry> = if include_transcript {
-            let mut items: Vec<TranscriptEntry> = context
-                .recent_transcripts(usize::MAX)
-                .into_iter()
-                .filter(|entry| {
-                    entry.timestamp >= 0
-                        && in_window(entry.timestamp as u64, window_start, window_end)
-                })
-                .collect();
-            if items.len() > MAX_TRANSCRIPT_ENTRIES {
-                items = items.split_off(items.len() - MAX_TRANSCRIPT_ENTRIES);
-            }
-            items
+        let (transcripts, previous_transcript) = if include_transcript {
+            transcript_window(
+                context.recent_transcripts(usize::MAX),
+                window_start,
+                window_end,
+                editable_id.is_some(),
+            )
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
 
         Collected {
@@ -225,6 +222,7 @@ fn build_feed_since_with(
             gifts,
             activity,
             transcripts,
+            previous_transcript,
         }
     };
 
@@ -354,6 +352,9 @@ fn build_feed_since_with(
     if danmaku_aggregate.truncated {
         value["danmakuTruncated"] = json!(true);
     }
+    if include_transcript {
+        value["transcriptHint"] = json!("ASR 自动转写，时间为定稿时间，可能有延迟、误听或其他声源。首尾的 ♪ 表示检测到歌声，可能来自背景播放或连麦者，需核实演唱者。结合相邻句、同期弹幕、房间信息与画面纠错，存疑时避免断言。");
+    }
 
     let mut text = build_feed_text(
         collected.room_id,
@@ -369,6 +370,7 @@ fn build_feed_since_with(
         &danmaku_aggregate,
         &gift_aggregate,
         &collected.transcripts,
+        collected.previous_transcript.as_ref(),
         include_transcript,
         activity_entries,
         &recent_insights,
@@ -388,6 +390,7 @@ fn build_feed_since_with(
         window_start,
         window_end,
         event_count,
+        transcript_count: include_transcript.then_some(collected.transcripts.len()),
         global_memory,
         room_memory,
         editable_summary,
@@ -396,6 +399,37 @@ fn build_feed_since_with(
 
 fn in_window(timestamp: u64, start: u64, end: u64) -> bool {
     timestamp >= start && timestamp <= end
+}
+
+/// 修订上一张卡时保留紧邻的半句话，仅供断句，不计入增量或 MCP 时间窗口。
+fn transcript_window(
+    entries: Vec<TranscriptEntry>,
+    start: u64,
+    end: u64,
+    revising: bool,
+) -> (Vec<TranscriptEntry>, Option<TranscriptEntry>) {
+    let mut previous = None;
+    let mut current = Vec::new();
+    for entry in entries {
+        let Ok(time) = u64::try_from(entry.timestamp) else {
+            continue;
+        };
+        if in_window(time, start, end) {
+            current.push(entry);
+        } else if revising && time < start {
+            previous = Some(entry);
+        }
+    }
+    if current.len() > MAX_TRANSCRIPT_ENTRIES {
+        current = current.split_off(current.len() - MAX_TRANSCRIPT_ENTRIES);
+        previous = None;
+    }
+    let previous = previous.filter(|prev| {
+        current.first().is_some_and(|first| {
+            prev.epoch == first.epoch && first.timestamp - prev.timestamp <= 15
+        })
+    });
+    (current, previous)
 }
 
 /// 截断到 max 个字符（超出时追加省略号）
@@ -689,6 +723,7 @@ fn build_feed_text(
     danmaku: &DanmakuAggregate,
     gifts: &GiftAggregate,
     transcripts: &[TranscriptEntry],
+    previous_transcript: Option<&TranscriptEntry>,
     include_transcript: bool,
     activity_entries: usize,
     recent_insights: &[Value],
@@ -733,10 +768,20 @@ fn build_feed_text(
     if danmaku.groups.is_empty() {
         out.push_str("（无弹幕）\n");
     } else {
+        let show_time = include_transcript && !transcripts.is_empty();
+        if show_time {
+            out.push_str("每组的 +秒表示该弹幕首次出现的时间，相对窗口起点。\n");
+        }
         for group in &danmaku.groups {
             let count = group.get("count").and_then(Value::as_u64).unwrap_or(0);
             let content = group.get("content").and_then(Value::as_str).unwrap_or("");
-            out.push_str(&format!("- ×{count} {content}\n"));
+            if show_time {
+                let first = group["firstAtSecs"].as_u64().unwrap_or(window_start);
+                let offset = first.saturating_sub(window_start);
+                out.push_str(&format!("- +{offset}s ×{count} {content}\n"));
+            } else {
+                out.push_str(&format!("- ×{count} {content}\n"));
+            }
         }
     }
 
@@ -780,12 +825,19 @@ fn build_feed_text(
     out.push_str(&format!("进场：{activity_entries} 次\n"));
 
     if include_transcript {
-        out.push_str("语音字幕：\n");
+        out.push_str("语音字幕（ASR 自动转写，可能误听；+秒为相对窗口起点的定稿时间，可能晚于实际发言）：\n");
         if transcripts.is_empty() {
             out.push_str("（无）\n");
         } else {
+            if let Some(previous) = previous_transcript {
+                out.push_str(&format!(
+                    "上轮末句（仅供衔接）：{}\n",
+                    truncate_chars(&previous.text, 120)
+                ));
+            }
             for entry in transcripts {
-                out.push_str(&format!("- {}\n", entry.text));
+                let offset = (entry.timestamp.max(0) as u64).saturating_sub(window_start);
+                out.push_str(&format!("- +{offset}s {}\n", entry.text));
             }
         }
     }
@@ -919,6 +971,36 @@ mod tests {
             "price": 198000,
             "count": count
         }))
+    }
+
+    #[test]
+    fn transcript_offsets_and_adjacent_context_are_scoped_to_the_stream() {
+        let line = |time, epoch, text: &str| TranscriptEntry {
+            text: text.into(),
+            audio_ts_ms: 0,
+            timestamp: time,
+            epoch,
+        };
+        let before = line(98, 1, "不是今晚开");
+        let after = line(104, 1, "播，是明天晚上八点");
+        let entries = vec![before.clone(), after];
+        assert!(transcript_window(entries.clone(), 100, 110, false).1.is_none());
+        for other in [line(104, 2, "重连"), line(124, 1, "稍后")] {
+            assert!(transcript_window(vec![before.clone(), other], 100, 130, true).1.is_none());
+        }
+        let (lines, previous) = transcript_window(entries, 100, 110, true);
+        assert_eq!(lines.len(), 1);
+        let chat = aggregate_danmaku(&[danmaku("几点开播", "alice", 102)]);
+        let render = |enabled| build_feed_text(
+            1, "主播", "直播", 100, 110, true, None, None, None, 0,
+            &chat, &aggregate_gifts(&[]), &lines, previous.as_ref(), enabled, 0, &[],
+        );
+        let text = render(true);
+        assert!(text.contains("+2s ×1 几点开播"));
+        assert!(text.contains("上轮末句（仅供衔接）：不是今晚开\n- +4s 播，是明天晚上八点"));
+        let chat_only = render(false);
+        assert!(chat_only.contains("- ×1 几点开播"));
+        assert!(!chat_only.contains("今晚") && !chat_only.contains("明天"));
     }
 
     #[test]

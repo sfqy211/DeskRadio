@@ -46,6 +46,6 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
-    "resources": ["resources/wealth-level/*"]
+    "resources": ["resources/wealth-level/*", "resources/ced/*"]
   }
 }

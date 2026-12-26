@@ -70,46 +70,8 @@ pub async fn update_settings(
     // 快捷键绑定可能随设置变更：全量重注册（幂等）
     crate::shortcuts::apply_shortcuts(&app);
 
-    // If STT model changed, restart the pipeline
     if model_changed {
-        let stt_manager = state.stt_manager.clone();
-        let app_clone = app.clone();
-        let stream_proxy = state.stream_proxy.clone();
-        let new_model_id = settings.stt.model_id.clone();
-        tokio::spawn(async move {
-            // Stop existing pipeline
-            let was_running = {
-                let mut manager_lock = stt_manager.lock().await;
-                if let Some(mut manager) = manager_lock.take() {
-                    log::info!("STT model changed, stopping current pipeline");
-                    let _ = manager.stop().await;
-                    true
-                } else {
-                    false
-                }
-            };
-
-            // Restart if it was running
-            if was_running {
-                match super::stt::get_model_dir(&app_clone, &app_clone.state::<AppState>(), &new_model_id) {
-                    Ok(model_dir) => {
-                        match crate::stt::SttManager::start(
-                            model_dir,
-                            app_clone,
-                            stream_proxy,
-                        ).await {
-                            Ok(manager) => {
-                                let mut manager_lock = stt_manager.lock().await;
-                                *manager_lock = Some(manager);
-                                log::info!("STT pipeline restarted with new model: {new_model_id}");
-                            }
-                            Err(e) => log::error!("Failed to restart STT pipeline: {e}"),
-                        }
-                    }
-                    Err(e) => log::error!("STT restart: invalid model dir: {e}"),
-                }
-            }
-        });
+        super::stt::restart_running_pipeline(&app, &state).await?;
     }
 
     Ok(())

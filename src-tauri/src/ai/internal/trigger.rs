@@ -1,4 +1,4 @@
-//! 本地调度只读取缓冲区中的弹幕引用。窗口使用 [start, now)，等当前秒结束后再消费。
+//! 本地调度读取缓冲区中的弹幕和可选定稿字幕。窗口使用 [start, now)，等当前秒结束后再消费。
 
 use super::{InternalAiConfig, MIN_INTERVAL_SECONDS};
 use crate::ai::context::LiveContext;
@@ -17,6 +17,7 @@ const PEAK_MIN_MESSAGES: usize = 8;
 #[serde(rename_all = "camelCase")]
 pub(super) enum Trigger {
     Interval,
+    Speech,
     Limit,
     Peak,
     End,
@@ -95,8 +96,14 @@ impl Schedule {
 
         // 首次达到上限可立即触发，连续请求至少相隔 10 秒。等待不推进游标。
         let cooling = start > observed_from && elapsed < MIN_INTERVAL_SECONDS;
-        let decision = if cooling || pending < config.min_danmaku {
+        let decision = if cooling {
             None
+        } else if pending < config.min_danmaku {
+            // 只有定稿的连续语音可以在到点后独立触发；不计入弹幕峰值和条数上限。
+            let speech = due
+                && config.input_mode == super::INPUT_MODE_DANMAKU_TRANSCRIPT
+                && has_speech(context, start, end);
+            speech.then(|| window(Trigger::Speech, None))
         } else if let Some(peak_end) = self.pending_peak {
             Some(window(Trigger::Peak, Some(peak_end)))
         } else if pending >= config.max_danmaku {
@@ -116,6 +123,22 @@ impl Schedule {
         }
         self.pending_peak = None;
     }
+}
+
+fn has_speech(context: &LiveContext, start: u64, end: u64) -> bool {
+    let mut segments = 0;
+    let mut chars = 0;
+    for entry in context.recent_transcripts(24) {
+        if entry.timestamp < 0 || !(start..=end).contains(&(entry.timestamp as u64)) {
+            continue;
+        }
+        let length = entry.text.chars().filter(|c| c.is_alphanumeric()).count();
+        if length >= 4 {
+            segments += 1;
+            chars += length;
+        }
+    }
+    segments >= 2 && chars >= 24
 }
 
 fn is_peak(events: &[&DanmakuEvent], history_start: u64, start: u64, end: u64) -> bool {
@@ -181,6 +204,31 @@ mod tests {
         assert_eq!((window.start, window.end), (100, 160));
         schedule.consume(window);
         assert_eq!(schedule.poll(&context, &config, 191), (Some(0), None));
+    }
+
+    #[test]
+    fn speech_needs_new_final_segments_and_an_elapsed_interval() {
+        let mut context = LiveContext::new();
+        let mut schedule = Schedule::default();
+        let config = InternalAiConfig {
+            input_mode: super::super::INPUT_MODE_DANMAKU_TRANSCRIPT.into(),
+            ..Default::default()
+        };
+        context.push_transcript("这次比赛暂时停一下等队友回来", 1000, 1);
+        let t = context.recent_transcripts(1)[0].timestamp as u64;
+        schedule.poll(&context, &config, t);
+        assert!(schedule.poll(&context, &config, t + 30).1.is_none());
+        context.push_transcript("等网络恢复之后就可以继续比赛了", 4000, 1);
+        assert!(schedule.poll(&context, &InternalAiConfig::default(), t + 31).1.is_none());
+        let mut fresh = Schedule::default();
+        fresh.poll(&context, &config, t);
+        assert!(fresh.poll(&context, &config, t + 10).1.is_none());
+        let (pending, window) = fresh.poll(&context, &config, t + 30);
+        assert_eq!(pending, Some(0));
+        let window = window.unwrap();
+        assert_eq!(window.trigger, Trigger::Speech);
+        fresh.consume(window);
+        assert!(fresh.poll(&context, &config, t + 60).1.is_none());
     }
 
     #[test]

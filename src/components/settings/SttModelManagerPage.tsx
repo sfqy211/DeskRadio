@@ -319,7 +319,7 @@ function ManagerModelRow({
         </p>
         {name && <span className="mt-1 block break-all text-xs text-ink-muted">{id}</span>}
       </div>
-      {isCurrent ? (
+      {isCurrent && (installed || !name) ? (
         <span
           className={`inline-flex shrink-0 items-center gap-1 text-xs ${
             missing ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"

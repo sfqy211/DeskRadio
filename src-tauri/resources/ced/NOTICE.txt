@@ -1,0 +1,7 @@
+CED Tiny, Xiaomi MiLM Plus / mispeech
+https://huggingface.co/mispeech/ced-tiny
+Apache License 2.0 (see Apache-2.0.txt)
+
+INT8 ONNX model and AudioSet labels from k2-fsa/sherpa-onnx
+sherpa-onnx-ced-tiny-audio-tagging-2024-04-19
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/audio-tagging-models

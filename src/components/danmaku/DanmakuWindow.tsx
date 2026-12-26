@@ -62,6 +62,7 @@ export interface DanmakuWindowControls {
 export interface DanmakuWindowAudio {
   playing: boolean;
   loading: boolean;
+  cancelLoadingLabel?: string;
   disabled: boolean;
   volume: number;
   muted: boolean;
@@ -213,10 +214,10 @@ function DanmakuAudioControls({ audio }: { audio: DanmakuWindowAudio }) {
     <div className="danmaku-window-audio danmaku-bg-panel" data-interactive>
       <DanmakuWindowButton
         title={
-          audio.error ?? (audio.playing ? audio.pauseLabel : audio.playLabel)
+          audio.cancelLoadingLabel ?? audio.error ?? (audio.playing ? audio.pauseLabel : audio.playLabel)
         }
         active={audio.playing}
-        disabled={audio.disabled || audio.loading}
+        disabled={audio.disabled || (audio.loading && !audio.cancelLoadingLabel)}
         onClick={audio.onTogglePlay}
       >
         {audio.loading ? (

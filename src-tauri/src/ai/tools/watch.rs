@@ -4,7 +4,6 @@
 //! 长会话用于「这场播了几个小时，帮我总结」。
 
 use super::{api_with_main, args, current_room_id};
-use crate::ai::context::TranscriptEntry;
 use crate::ai::emoticon;
 use crate::ai::spec::ToolError;
 use crate::ai::watch::{StoredEvent, DEFAULT_MAX_EVENTS};
@@ -116,19 +115,21 @@ pub async fn start(
         }
     }
 
-    // 回填素材在订阅广播**之前**读：STT 发射循环先写上下文再发广播，
-    // 这个顺序保证同一条字幕不会既进回填又进订阅流。
-    let transcript_backfill: Vec<TranscriptEntry> = if with_transcript {
-        state
+    // 与字幕写入共用临界区，保证回填和实时订阅之间没有空隙。
+    let (transcript_backfill, transcript_rx) = if with_transcript {
+        let context = state
             .live_context
             .lock()
-            .map(|context| context.recent_transcripts(TRANSCRIPT_BACKFILL_LIMIT))
-            .unwrap_or_default()
+            .map_err(|_| ToolError::failed("读取直播间上下文失败（锁中毒）"))?;
+        let lines = if context.room_id == Some(room_id) || context.room_id == Some(real_room_id) {
+            context.recent_transcripts(TRANSCRIPT_BACKFILL_LIMIT)
+        } else {
+            Vec::new()
+        };
+        (lines, Some(state.transcript_bus.subscribe()))
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
-
-    let transcript_rx = with_transcript.then(|| state.transcript_bus.subscribe());
     let summary = state
         .live_watch
         .start(

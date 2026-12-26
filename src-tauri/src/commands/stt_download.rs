@@ -2,9 +2,9 @@
 //! 识别模型，经 gh-proxy 镜像加速（失败自动回退直连），解压放置到模型目录。
 //!
 //! 目录分两组：
-//! - 流式（streaming）：边说边出字，低延迟；含 2025 zipformer 中文全家福、
+//! - 流式（streaming）：增量解码，端点定稿；含 2025 zipformer 中文全家福、
 //!   多语种、流式 Paraformer（唯一含粤语）。类型 transducer/paraformer/ctc。
-//! - 离线（offline）：VAD 切句 + 整句识别，延迟 3-5s 但精度显著更高；
+//! - 离线（offline）：VAD 切句后整句识别；
 //!   含 SenseVoice、FunASR-Nano（2025-12）与 FireRedASR2 / Qwen3-ASR（2026）。
 //!   离线模型下载时自动附带 Silero VAD（`_vad/silero_vad_v5.onnx`）。
 //!
@@ -55,12 +55,20 @@ pub struct SttCatalogEntry {
 }
 
 const CATALOG: &[SttCatalogEntry] = &[
+    SttCatalogEntry {
+        id: crate::stt::x_asr::MODEL_ID,
+        filename: "sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2",
+        size_bytes: 133_895_136,
+        description: "X-ASR 480ms · 中英流式，带标点和中文直播热词",
+        group: "streaming",
+        kind: "transducer",
+    },
     // ── 流式组（2025 zipformer 中文系列为主）──────────────────────────
     SttCatalogEntry {
         id: "sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30",
         filename: "sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30.tar.bz2",
         size_bytes: 132_672_143,
-        description: "流式 · 中文 2025 标准版（推荐日常使用）",
+        description: "流式 · 中文 2025 标准版",
         group: "streaming",
         kind: "transducer",
     },
@@ -99,8 +107,8 @@ const CATALOG: &[SttCatalogEntry] = &[
     SttCatalogEntry {
         id: "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10",
         filename: "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10.tar.bz2",
-        size_bytes: 259_055_639,
-        description: "流式 · 多语种 2025（中英日韩泰越俄阿 8 语）",
+        size_bytes: 259_051_665,
+        description: "流式 · Zipformer 8 语（中英日、印尼语、泰越俄阿）",
         group: "streaming",
         kind: "transducer",
     },
@@ -120,20 +128,20 @@ const CATALOG: &[SttCatalogEntry] = &[
         group: "streaming",
         kind: "paraformer",
     },
-    // ── 离线组（VAD 切句 + 整句识别，精度显著更高，延迟 3-5s）──────────
+    // ── 离线组（VAD 切句后整句识别）──────────
     SttCatalogEntry {
-        id: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
-        filename: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
-        size_bytes: 165_789_286,
-        description: "离线 · 中英日韩粤 2025（速度极快，推荐）",
+        id: crate::models::settings::FUNASR_NANO_ID,
+        filename: "sherpa-onnx-sense-voice-funasr-nano-int8-2025-12-17.tar.bz2",
+        size_bytes: 187_695_104,
+        description: "离线 · FunASR Nano（中英日，推荐用于歌回）",
         group: "offline",
         kind: "sensevoice",
     },
     SttCatalogEntry {
-        id: "sherpa-onnx-sense-voice-funasr-nano-int8-2025-12-17",
-        filename: "sherpa-onnx-sense-voice-funasr-nano-int8-2025-12-17.tar.bz2",
-        size_bytes: 187_695_104,
-        description: "离线 · FunASR Nano 2025-12（同架构新一代）",
+        id: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
+        filename: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
+        size_bytes: 165_789_286,
+        description: "离线 · SenseVoice 2025（中英日韩粤）",
         group: "offline",
         kind: "sensevoice",
     },
@@ -407,7 +415,12 @@ async fn run_download(
     let kind = entry.kind.to_string();
     let extract_result =
         tauri::async_runtime::spawn_blocking(move || {
-            let r = extract_tar_bz2(&part_clone, &dest_clone);
+            let r = extract_tar_bz2(&part_clone, &dest_clone).and_then(|()| {
+                if entry.id == crate::stt::x_asr::MODEL_ID {
+                    crate::stt::x_asr::prepare_vocab(&dest_clone)?;
+                }
+                Ok(())
+            });
             if r.is_ok() {
                 // 写入模型类型标记，供识别管线选择加载分支与引擎模式
                 let meta = serde_json::json!({ "kind": kind });

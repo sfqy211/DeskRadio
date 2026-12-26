@@ -160,7 +160,7 @@ export function DanmakuPage() {
     [appWindow, toggleInputOnly],
   );
   const { activeAccountId, isAnonymous, displayTitle, anchorId, exit } = useLiveSession(roomId);
-  const { audioRef, audio, captionsEnabled } = useLivePlayback(roomId);
+  const { audioRef, audio, captionsEnabled, captionModelId, playbackSession } = useLivePlayback(roomId);
   const [captionHost, setCaptionHost] = useState<HTMLDivElement | null>(null);
   const emotes = useLiveEmoticons(roomId, activeAccountId, emoticonPickerOpen);
   const { cachedEmotUrls, emoticonPackages } = emotes;
@@ -283,7 +283,7 @@ export function DanmakuPage() {
     <>
     {/* audio 元素通过 portal 挂载到 body，跨 dockPhase / 仅输入框模式切换时不会被 React 卸载，避免 mpegts 断流 */}
     {createPortal(<audio ref={audioRef} className="hidden" />, document.body)}
-    {captionsEnabled && <LiveCaptions key={roomId} player={audioRef} target={captionHost} />}
+    {captionsEnabled && <LiveCaptions key={[roomId, captionModelId, playbackSession].join(":")} player={audioRef} target={captionHost} />}
     <DanmakuWindow
       className="danmaku-bg-main select-none"
       style={{ ...appearanceStyle, "--bg-a": bgAlpha } as React.CSSProperties}

@@ -142,8 +142,28 @@ pub(crate) async fn ensure_stt_pipeline(
         return Ok(());
     }
 
-    // Read model_id from settings
-    let settings = settings_store::load_settings(state).map_err(|e| format!("读取设置失败: {e}"))?;
+    *manager_lock = Some(start_selected_pipeline(app, state).await?);
+    Ok(())
+}
+
+/// 切换模型和普通启停共用同一把锁，避免快速切换时旧任务覆盖新管线。
+pub(crate) async fn restart_running_pipeline(
+    app: &tauri::AppHandle,
+    state: &AppState,
+) -> Result<(), String> {
+    let mut slot = state.stt_manager.lock().await;
+    if let Some(mut manager) = slot.take() {
+        manager.stop().await?;
+        *slot = Some(start_selected_pipeline(app, state).await?);
+    }
+    Ok(())
+}
+
+async fn start_selected_pipeline(
+    app: &tauri::AppHandle,
+    state: &AppState,
+) -> Result<SttManager, String> {
+    let settings = settings_store::load_settings(state)?;
     let model_dir = get_model_dir(app, state, &settings.stt.model_id)?;
     log::info!("start_stt: model_id={}, dir={}", settings.stt.model_id, model_dir);
 
@@ -162,12 +182,7 @@ pub(crate) async fn ensure_stt_pipeline(
         }
     }
 
-    let stream_proxy = state.stream_proxy.clone();
-    let manager = SttManager::start(model_dir, app.clone(), stream_proxy).await?;
-    *manager_lock = Some(manager);
-
-    log::info!("STT pipeline started");
-    Ok(())
+    SttManager::start(model_dir, app.clone(), state.stream_proxy.clone()).await
 }
 
 /// 停止 STT 管线（幂等）。`stop_stt` 命令与 AI 工具共用一条路径。
@@ -202,31 +217,11 @@ pub async fn switch_stt_model(
     state: State<'_, AppState>,
     model_id: String,
 ) -> Result<(), String> {
-    // Validate model directory exists
-    let _model_dir = get_model_dir(&app, state.inner(), &model_id)?;
-
-    // Stop current pipeline if running — remember whether it was active (#4)
-    let mut manager_lock = state.stt_manager.lock().await;
-    let was_running = manager_lock.is_some();
-    if let Some(mut manager) = manager_lock.take() {
-        manager.stop().await?;
-    }
-
-    // Update settings
-    let mut settings = settings_store::load_settings(&state).map_err(|e| format!("读取设置失败: {e}"))?;
+    get_model_dir(&app, &state, &model_id)?;
+    let mut settings = settings_store::load_settings(&state)?;
     settings.stt.model_id = model_id;
-    settings_store::save_settings(&state, &settings).map_err(|e| format!("保存设置失败: {e}"))?;
-
-    // Only restart pipeline if it was previously running (#4)
-    if was_running {
-        let model_dir = get_model_dir(&app, state.inner(), &settings.stt.model_id)?;
-        let stream_proxy = state.stream_proxy.clone();
-        let manager = SttManager::start(model_dir, app, stream_proxy).await?;
-        *manager_lock = Some(manager);
-    }
-
-    log::info!("STT model switched (was_running={was_running})");
-    Ok(())
+    settings_store::save_settings(&state, &settings)?;
+    restart_running_pipeline(&app, &state).await
 }
 
 /// 设置/重置自定义模型目录（dir 为 None 或空串 = 恢复默认目录）。

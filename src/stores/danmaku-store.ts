@@ -9,8 +9,35 @@ const TRIM_MARGIN = 200;
 /** 入列批处理窗口：洪峰时合并提交，把每秒上百次重渲染压到 ~10 次 */
 const FLUSH_INTERVAL_MS = 100;
 
-let pendingMessages: DanmakuMessage[] = [];
+interface PendingMessage {
+  message: DanmakuMessage;
+  showAt: number;
+}
+let pendingMessages: PendingMessage[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let playback: HTMLAudioElement | null = null;
+
+/** 按接收时已缓冲到的音频位置入队，卡顿时弹幕跟随播放进度一起等待。 */
+export function setDanmakuPlayback(audio: HTMLAudioElement | null) {
+  if (playback === audio) return;
+  playback = audio;
+  // 停止、重连或关字幕时释放旧时间轴上的消息。切房另由 clearMessages 清空。
+  for (const item of pendingMessages) item.showAt = -1;
+}
+
+function flushMessages() {
+  flushTimer = null;
+  const position = playback?.paused ? -1 : playback?.currentTime ?? Infinity;
+  let count = 0;
+  while (count < pendingMessages.length && pendingMessages[count].showAt <= position) count++;
+  if (count) {
+    const batch = pendingMessages.splice(0, count).map(item => item.message);
+    useDanmakuStore.setState(state => applyMessages(state, batch));
+  }
+  if (pendingMessages.length && flushTimer === null) {
+    flushTimer = setTimeout(flushMessages, FLUSH_INTERVAL_MS);
+  }
+}
 
 /**
  * 后到的译文暂存区（key = `${roomId}:${id}`）。
@@ -206,15 +233,11 @@ export const useDanmakuStore = create<DanmakuState>((set) => ({
   blockedKeywords: [],
   scInDanmaku: false,
   addMessage: (message) => {
-    pendingMessages.push(message);
+    const ranges = playback?.buffered;
+    const showAt = ranges?.length ? ranges.end(ranges.length - 1) : (playback ? 0 : -1);
+    pendingMessages.push({ message, showAt });
     if (flushTimer != null) return;
-    flushTimer = setTimeout(() => {
-      flushTimer = null;
-      const batch = pendingMessages;
-      pendingMessages = [];
-      if (batch.length === 0) return;
-      set((state) => applyMessages(state, batch));
-    }, FLUSH_INTERVAL_MS);
+    flushTimer = setTimeout(flushMessages, FLUSH_INTERVAL_MS);
   },
   setLimits: (messageLimit) => set({ messageLimit }),
   setScInDanmaku: (scInDanmaku) => set({ scInDanmaku }),

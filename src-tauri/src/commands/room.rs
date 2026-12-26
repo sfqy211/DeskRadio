@@ -258,7 +258,7 @@ pub(crate) fn refresh_danmaku_window_title(window: &tauri::WebviewWindow) -> tau
 }
 
 /// 切换当前房间并做全部联动：保存选择、刷新托盘、通知前端原地切路由。
-fn apply_room_switch_bookkeeping(
+async fn apply_room_switch_bookkeeping(
     app: &tauri::AppHandle,
     room_id: u64,
     state: &AppState,
@@ -269,6 +269,8 @@ fn apply_room_switch_bookkeeping(
         .and_then(|v| v.as_u64());
 
     if previous != Some(room_id) {
+        // 先排空旧房间的字幕管线，再让常驻弹幕窗切到新房间。
+        crate::commands::stt::stop_stt_pipeline(state).await?;
         let mut entries = serde_json::Map::new();
         entries.insert("currentRoomId".to_string(), serde_json::json!(room_id));
         crate::selections_store::save_values(state, &entries).map_err(|e| e.to_string())?;
@@ -615,7 +617,7 @@ pub async fn open_danmaku_window(
 ) -> Result<(), String> {
     let mut exit_target = state.danmaku_exit_target.lock().await;
 
-    apply_room_switch_bookkeeping(&app, room_id, state.inner())?;
+    apply_room_switch_bookkeeping(&app, room_id, state.inner()).await?;
 
     // 通知主窗口让位：视频播放必须暂停，否则会与直播音轨同时出声。
     // 定向发往 main——两个 webview 共用同一份前端代码，广播会让弹幕窗也收到
@@ -692,7 +694,7 @@ async fn switch_room_with_exit_target(
 ) -> Result<(), String> {
     let mut exit_target = state.danmaku_exit_target.lock().await;
 
-    apply_room_switch_bookkeeping(app, room_id, state)?;
+    apply_room_switch_bookkeeping(app, room_id, state).await?;
 
     // 与 open_danmaku_window 一致：进入弹幕窗口时通知主窗口暂停视频。
     notify_main_window(app, "danmaku-entered", room_id);
@@ -769,6 +771,7 @@ async fn close_danmaku_with_exit_target(
         crate::window_shell::ensure_main_window(app).await?;
     }
     destroy_live_window(&window)?;
+    crate::commands::stt::stop_stt_pipeline(state).await?;
     if return_to_main {
         show_main_window(app);
     }

@@ -500,9 +500,15 @@ export interface SttSetting {
 
 export interface SttTranscript {
   text: string;
+  /** 当前直播管线只发送定稿。兼容旧版事件，忽略临时结果。 */
   isFinal: boolean;
   /** 音频流内时间戳（毫秒，自当前 tee 连接起点起算），用于与播放进度对齐 */
   audioTsMs: number;
+  /** 预缓冲播放时的原始语音片段，毫秒。 */
+  startMs?: number;
+  endMs?: number;
+  /** 管线收到了音频连接的开头，时间轴与播放器同源。 */
+  fromStreamStart?: boolean;
   /** 时间轴世代：tee 连接切换时递增，变化即需重新锚定 */
   epoch: number;
 }
@@ -516,7 +522,7 @@ export interface SttCatalogEntry {
   /** asset 大小（字节） */
   sizeBytes: number;
   description: string;
-  /** streaming（边说边出字）| offline（VAD 切句整句识别，精度更高） */
+  /** streaming（增量解码）| offline（先切句再识别），均按句显示。 */
   group: "streaming" | "offline";
   /** transducer | paraformer | ctc | sensevoice | firered | qwen3 */
   kind: string;

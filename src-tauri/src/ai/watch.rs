@@ -358,11 +358,10 @@ fn push_danmaku(session: &Arc<Mutex<WatchSession>>, event: DanmakuEvent) {
 }
 
 fn push_transcript(session: &Arc<Mutex<WatchSession>>, transcript: SttTranscript) {
-    // 只存定稿片段：流式识别的中间结果会大量刷屏
-    if !transcript.is_final {
+    let mut guard = lock(session);
+    if transcript.room_id != Some(guard.room_id) && transcript.room_id != Some(guard.real_room_id) {
         return;
     }
-    let mut guard = lock(session);
     push_transcript_inner(
         &mut guard,
         &transcript.text,

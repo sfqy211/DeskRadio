@@ -1,6 +1,8 @@
 import { i18n as desktopI18n } from "@/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Mpegts from "mpegts.js";
+import { useTauriEvent } from "@/hooks/useTauriEvent";
+import type { SttTranscript } from "@/types/bilibili";
 import {
   applyAudioOutputDevice,
   outputDeviceLost,
@@ -8,6 +10,7 @@ import {
   type AudioOutputTopology,
 } from "@/lib/audio-output";
 import { tauriCommands } from "@/lib/tauri";
+import { setDanmakuPlayback } from "@/stores/danmaku-store";
 import { useSettingsStore } from "@/stores/settings-store";
 
 /**
@@ -42,9 +45,58 @@ const WATCHDOG_INTERVAL_MS = 5000;
 /** 播放中 currentTime 连续无推进超过该时长视为静默断流（缓冲耗尽/上游断开不触发 ERROR） */
 const WATCHDOG_STALL_MS = 15_000;
 
+// 语音约 2.5 秒分段，歌声每 3 秒判定。首句提前就绪时保留后续长句的提前量。
+const MIN_BUFFER_SECONDS = 3.2;
+const CAPTION_BUFFER_SECONDS = 3.5;
+const BUFFER_TIMEOUT_MS = 10_000;
+
+function bufferedEdge(audio: HTMLAudioElement) {
+  const ranges = audio.buffered;
+  return ranges.length ? ranges.end(ranges.length - 1) : 0;
+}
+
+/** 等待实际可播放的媒体时长。断网、切房或切换字幕时必须能退出。 */
+function waitForCaptionBuffer(
+  audio: HTMLAudioElement,
+  signal: AbortSignal,
+  streamEnded: () => boolean,
+  captionReady: () => boolean,
+) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearInterval(poll);
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const check = () => {
+      if (streamEnded()) return finish();
+      const ranges = audio.buffered;
+      for (let i = 0; i < ranges.length; i++) {
+        if (ranges.start(i) > audio.currentTime + 0.1) break;
+        const ahead = ranges.end(i) - audio.currentTime;
+        if (ahead >= CAPTION_BUFFER_SECONDS || (ahead >= MIN_BUFFER_SECONDS && captionReady())) {
+          finish();
+          return;
+        }
+      }
+    };
+    const poll = setInterval(check, 80);
+    const timeout = setTimeout(finish, BUFFER_TIMEOUT_MS);
+    signal.addEventListener("abort", finish, { once: true });
+    check();
+  });
+}
+
 export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playerRef = useRef<Mpegts.Player | null>(null);
+  const releasePlayback = useRef<(() => void) | null>(null);
+  const [bufferingCaptions, setBufferingCaptions] = useState(false);
+  const firstCaption = useRef(false);
+  useTauriEvent<SttTranscript>("stt-transcript", (line) => {
+    if (line.isFinal && line.text.trim()) firstCaption.current = true;
+  });
   const volumeRef = useRef(defaultVolume);
   const reconnectDelayRef = useRef(RECONNECT_DELAY_MS);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -109,6 +161,9 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
 
   const destroyPlayer = useCallback(() => {
     generation.current++;
+    releasePlayback.current?.();
+    releasePlayback.current = null;
+    setBufferingCaptions(false);
     // 取消待处理的重连
     if (reconnectTimerRef.current) {
       clearTimeout(reconnectTimerRef.current);
@@ -179,6 +234,16 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
     destroyPlayer();
     const request = generation.current;
     const isCurrent = () => request === generation.current;
+    const onFailure = (error: unknown) => {
+      if (!isCurrent()) return;
+      const reason = error instanceof Error ? error.message : desktopI18n.t("desktop:audio.loadFailed");
+      if (!hasPlayedRef.current || /未开播|缺少流信息/.test(reason)) {
+        destroyPlayer();
+        setState((prev) => ({ ...prev, error: reason }));
+        return;
+      }
+      scheduleReconnect(desktopI18n.t("desktop:audio.loadFailedDetail", { value: reason }));
+    };
     try {
       await tauriCommands.room.clearAudioStream();
     } catch {
@@ -217,23 +282,40 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
         }
       );
 
+      let loaded = false;
+      let syncing = false;
+      let mode: AbortController | undefined;
+      let tailTimer: ReturnType<typeof setTimeout> | undefined;
+      const onStreamEnd = (reason: string) => {
+        if (!isCurrent() || tailTimer !== undefined) return;
+        const remaining = bufferedEdge(audio) - audio.currentTime;
+        if (!syncing || remaining < 0.2 || audio.error) {
+          scheduleReconnect(reason);
+          return;
+        }
+        // 上游已结束时仍有整段未播放的缓冲，等播完再重连。
+        const reconnect = () => {
+          if (isCurrent()) scheduleReconnect(reason);
+        };
+        audio.addEventListener("ended", reconnect, { once: true, signal: mode?.signal });
+        tailTimer = setTimeout(reconnect, (remaining + 1) * 1000);
+      };
+
       player.on(Mpegts.Events.ERROR, (errorType, errorDetail, errorInfo) => {
         if (!isCurrent()) return;
         console.error("[audio] mpegts error:", errorType, errorDetail, errorInfo);
         const msg =
           (errorInfo as { msg?: string } | undefined)?.msg || desktopI18n.t("desktop:audio.streamError");
-        scheduleReconnect(desktopI18n.t("desktop:audio.streamErrorDetail", { value: msg }));
+        onStreamEnd(desktopI18n.t("desktop:audio.streamErrorDetail", { value: msg }));
       });
       // 上游（CDN/代理）断开时直播流会"正常"结束，不触发 ERROR，必须单独接住
       player.on(Mpegts.Events.LOADING_COMPLETE, () => {
         if (!isCurrent()) return;
-        scheduleReconnect(desktopI18n.t("desktop:audio.upstreamClosed"));
+        onStreamEnd(desktopI18n.t("desktop:audio.upstreamClosed"));
       });
 
       playerRef.current = player;
       player.attachMediaElement(audio);
-      player.load();
-      stallRef.current = { time: 0, at: Date.now() };
 
       // 播放前设置音量与静音态
       audio.volume = volumeRef.current;
@@ -245,32 +327,89 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
       );
 
       if (!isCurrent()) return;
-      try {
-        await player.play();
-      } catch (playError) {
-        // AbortError 在 React Strict Mode 或快速重连时可能出现，忽略即可
-        if (playError instanceof DOMException && playError.name === "AbortError") {
-          console.warn("[audio] play() aborted (likely interrupted), ignoring");
-        } else {
-          throw playError;
+
+      const resume = async (signal: AbortSignal) => {
+        if (syncing) {
+          setBufferingCaptions(true);
+          await waitForCaptionBuffer(audio, signal, () => tailTimer !== undefined, () => firstCaption.current);
+          if (signal.aborted) return;
         }
-      }
-      if (!isCurrent()) return;
-      reconnectDelayRef.current = RECONNECT_DELAY_MS;
-      hasPlayedRef.current = true;
-      setState((prev) => ({ ...prev, isPlaying: true, isConnecting: false }));
+        setBufferingCaptions(false);
+        stallRef.current = { time: audio.currentTime, at: Date.now() };
+        try {
+          await player.play();
+        } catch (error) {
+          if (!signal.aborted) onFailure(error);
+        }
+      };
+
+      // 连接建立前先接入识别器，确保播放器和识别器从同一个 FLV 头开始计时。
+      const applyCaptionMode = async (enabled: boolean) => {
+        mode?.abort();
+        mode = new AbortController();
+        const { signal } = mode;
+        const wasSynced = syncing;
+        syncing = enabled;
+        setBufferingCaptions(enabled);
+        if (enabled) {
+          firstCaption.current = false;
+          player.pause();
+          setDanmakuPlayback(audio);
+          try {
+            await tauriCommands.stt.start();
+          } catch (error) {
+            if (signal.aborted) return;
+            console.warn("[audio] STT unavailable:", error);
+            syncing = false;
+            setDanmakuPlayback(null);
+          }
+        } else {
+          setDanmakuPlayback(null);
+          if (wasSynced) {
+            void tauriCommands.stt.stop().catch(() => {});
+            const liveEdge = bufferedEdge(audio) - 0.4;
+            if (liveEdge > audio.currentTime) audio.currentTime = liveEdge;
+          }
+        }
+        if (signal.aborted) return;
+        if (!loaded) {
+          player.load();
+          loaded = true;
+        }
+        await resume(signal);
+        if (signal.aborted) return;
+        if (syncing) {
+          // 网络中断耗尽缓冲后重建识别提前量，复用当前连接和识别器。
+          audio.addEventListener("waiting", () => {
+            if (audio.paused || audio.ended || tailTimer !== undefined) return;
+            if (bufferedEdge(audio) - audio.currentTime > 0.3) return;
+            firstCaption.current = false;
+            player.pause();
+            void resume(signal);
+          }, { signal });
+        }
+        reconnectDelayRef.current = RECONNECT_DELAY_MS;
+        hasPlayedRef.current = true;
+        setState((prev) => ({ ...prev, isPlaying: true, isConnecting: false }));
+      };
+
+      const captionsEnabled = (store: ReturnType<typeof useSettingsStore.getState>) =>
+        store.sttAvailable && store.settings.stt.enabled;
+      const unsubscribe = useSettingsStore.subscribe((next, previous) => {
+        if (captionsEnabled(next) !== captionsEnabled(previous)) {
+          void applyCaptionMode(captionsEnabled(next)).catch(onFailure);
+        }
+      });
+      releasePlayback.current = () => {
+        if (tailTimer !== undefined) clearTimeout(tailTimer);
+        mode?.abort();
+        unsubscribe();
+        setDanmakuPlayback(null);
+        if (syncing) void tauriCommands.stt.stop().catch(() => {});
+      };
+      await applyCaptionMode(captionsEnabled(useSettingsStore.getState()));
     } catch (error) {
-      if (!isCurrent()) return;
-      console.error("[audio] play failed:", error);
-      const reason = error instanceof Error ? error.message : desktopI18n.t("desktop:audio.loadFailed");
-      // 未开播/无流是确定态，重试无意义；初始连接失败也直接停在错误态
-      // （避免未开播房间无限重试导致播放按钮永远转圈）。
-      // 会话中已成功播放过的网络类失败仍走无限退避重连。
-      if (!hasPlayedRef.current || /未开播|缺少流信息/.test(reason)) {
-        setState((prev) => ({ ...prev, isPlaying: false, isConnecting: false, error: reason }));
-        return;
-      }
-      scheduleReconnect(desktopI18n.t("desktop:audio.loadFailedDetail", { value: reason }));
+      onFailure(error);
     }
   }, [roomId, destroyPlayer, scheduleReconnect]);
 
@@ -353,6 +492,8 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
   return {
     audioRef,
     isPlaying: state.isPlaying,
+    bufferingCaptions,
+    playbackSession: generation.current,
     isConnecting: state.isConnecting,
     isMuted,
     volume: state.volume,

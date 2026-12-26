@@ -35,6 +35,7 @@ fn question_body(
         &feed.global_memory,
         &feed.room_memory,
         config.include_frame,
+        config.input_mode == INPUT_MODE_DANMAKU_TRANSCRIPT,
     );
     let mut messages = vec![json!({"role": "system", "content": system})];
     for turn in &history[history.len().saturating_sub(HISTORY_TURNS)..] {
@@ -116,6 +117,7 @@ mod tests {
         let config = InternalAiConfig {
             model: "test".into(),
             thinking_level: "low".into(),
+            input_mode: INPUT_MODE_DANMAKU_TRANSCRIPT.into(),
             ..Default::default()
         };
         let feed = FeedResult {
@@ -125,6 +127,7 @@ mod tests {
             window_start: 1,
             window_end: 121,
             event_count: 1,
+            transcript_count: Some(1),
             global_memory: "全局偏好".into(),
             room_memory: "本房背景".into(),
             editable_summary: None,
@@ -140,6 +143,7 @@ mod tests {
         assert_eq!(messages.len(), 10);
         let system = messages[0]["content"].as_str().unwrap();
         assert!(system.contains("全局偏好") && system.contains("本房背景"));
+        assert!(system.contains(super::super::ASR_INSTRUCTIONS));
         assert!(!system.contains(super::super::OUTPUT_CONTRACT));
         assert_eq!(messages[1]["content"], "问2");
         assert_eq!(messages[8]["role"], "assistant");

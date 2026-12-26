@@ -471,11 +471,13 @@ impl Default for ShortcutsSetting {
     }
 }
 
+pub const FUNASR_NANO_ID: &str = "sherpa-onnx-sense-voice-funasr-nano-int8-2025-12-17";
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SttSetting {
     pub enabled: bool,
-    /// Model ID: "large" or "xlarge"
+    /// 已安装的识别模型子目录名。
     pub model_id: String,
     /// Sync delay in ms (-2000 ~ +2000)
     pub sync_delay_ms: i32,
@@ -488,7 +490,7 @@ impl Default for SttSetting {
     fn default() -> Self {
         Self {
             enabled: false,
-            model_id: "large".to_string(),
+            model_id: FUNASR_NANO_ID.to_string(),
             sync_delay_ms: 0,
             custom_model_dir: None,
         }
