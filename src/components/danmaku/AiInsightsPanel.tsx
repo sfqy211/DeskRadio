@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { formatDate } from "@/i18n/format";
@@ -17,7 +17,7 @@ function formatInsightTime(createdAt: number): string {
 
 /**
  * 直播弹幕窗「AI」页：展示实时解读结果（内置 AI 解读与 MCP 推送）。
- * 进入时从后端拉取历史，随后订阅 `ai-insight` 事件增量插入。
+ * 先订阅事件再拉取历史，同 ID 的修订保留原卡位置。
  */
 export function AiInsightsPanel({
   roomId,
@@ -30,43 +30,48 @@ export function AiInsightsPanel({
   const [insights, setInsights] = useState<AiInsight[]>([]);
   const [loading, setLoading] = useState(true);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const historyRequest = useRef(0);
 
   // 切换房间时清空并重新拉取；mock IPC 对未注册命令返回 undefined，需防御性归一化
   useEffect(() => {
-    let cancelled = false;
     setInsights([]);
     setLoading(true);
-    tauriCommands.ai
-      .insightsList(roomId)
-      .then((list) => {
-        if (cancelled) return;
-        setInsights((prev) => {
-          const fetched = Array.isArray(list) ? list.slice(0, MAX_INSIGHTS) : [];
-          if (prev.length === 0) return fetched;
-          // 拉取期间可能已通过事件收到更新的解读，合并时保留并置顶
-          const seen = new Set(fetched.map((item) => item.id));
-          const pending = prev.filter((item) => !seen.has(item.id));
-          return [...pending, ...fetched].slice(0, MAX_INSIGHTS);
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setInsights([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
     return () => {
-      cancelled = true;
+      historyRequest.current++;
     };
+  }, [roomId]);
+
+  const loadHistory = useCallback(async () => {
+    const request = ++historyRequest.current;
+    const list = await tauriCommands.ai.insightsList(roomId).catch(() => []);
+    if (request !== historyRequest.current) return;
+    setInsights((prev) => {
+      if (!Array.isArray(list)) return prev;
+      const incoming = new Map(prev.map((card) => [card.id, card]));
+      const history = list.map((card) => {
+        const event = incoming.get(card.id);
+        incoming.delete(card.id);
+        return event && (event.updatedAt ?? 0) >= (card.updatedAt ?? 0) ? event : card;
+      });
+      return [...incoming.values(), ...history].slice(0, MAX_INSIGHTS);
+    });
+    setLoading(false);
   }, [roomId]);
 
   useTauriEvent<AiInsight>("ai-insight", (insight) => {
     if (!insight || insight.roomId !== roomId) return;
     setInsights((prev) => {
-      if (prev.some((item) => item.id === insight.id)) return prev;
-      return [insight, ...prev].slice(0, MAX_INSIGHTS);
+      const index = prev.findIndex((item) => item.id === insight.id);
+      if (index < 0) {
+        if (insight.updatedAt && !loading) return prev;
+        return [insight, ...prev].slice(0, MAX_INSIGHTS);
+      }
+      if (!insight.updatedAt || insight.updatedAt < (prev[index].updatedAt ?? 0)) return prev;
+      const updated = [...prev];
+      updated[index] = insight;
+      return updated;
     });
-  });
+  }, { onReady: loadHistory });
 
   // 新解读到达时若用户停留在顶部则贴顶显示，避免被新内容顶离视口
   const topId = insights[0]?.id;
@@ -77,6 +82,8 @@ export function AiInsightsPanel({
   }, [topId]);
 
   const handleClear = () => {
+    historyRequest.current++;
+    setLoading(false);
     void tauriCommands.ai.insightsClear(roomId).catch((error) => {
       console.error("Failed to clear AI insights:", error);
     });
@@ -132,6 +139,11 @@ export function AiInsightsPanel({
                   <span className="shrink-0 tabular-nums">
                     {formatInsightTime(insight.createdAt)}
                   </span>
+                  {insight.updatedAt && (
+                    <span className="shrink-0 tabular-nums">
+                      {t("liveWindow.aiUpdated", { time: formatInsightTime(insight.updatedAt) })}
+                    </span>
+                  )}
                   {insight.model && (
                     <span className="min-w-0 truncate opacity-70">{insight.model}</span>
                   )}

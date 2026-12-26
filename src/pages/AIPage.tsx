@@ -405,6 +405,13 @@ export function AIPage() {
   }, [status?.endpoint, token, translate]);
 
   const usingCustomInternalPrompt = Boolean(internalDraft?.systemPrompt);
+  const invalidTrigger = internalDraft && (
+    internalDraft.intervalSeconds < 10 || internalDraft.intervalSeconds > 600 ||
+    (internalDraft.smartTrigger && (
+      internalDraft.minDanmaku < 1 || internalDraft.maxDanmaku > 2000 ||
+      internalDraft.minDanmaku > internalDraft.maxDanmaku
+    ))
+  );
 
   return (
     <section className="flex h-full min-h-0 select-none flex-col">
@@ -575,6 +582,57 @@ export function AIPage() {
                     })}
                   </div>
                 </div>
+                <fieldset disabled={internalBusy} className="min-w-0">
+                  <legend className="text-xs font-medium text-ink">{translate("mcp.triggerMode")}</legend>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {[true, false].map((smart) => (
+                      <button
+                        key={String(smart)}
+                        type="button"
+                        aria-pressed={internalDraft.smartTrigger === smart}
+                        onClick={() => updateInternal({ smartTrigger: smart })}
+                        className={
+                          internalDraft.smartTrigger === smart
+                            ? "rounded-md border border-brand/30 bg-brand/10 px-3 py-1.5 text-[12px] font-medium text-brand"
+                            : "rounded-md border border-subtle px-3 py-1.5 text-[12px] text-ink-muted hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                        }
+                      >
+                        {translate(smart ? "mcp.smartTrigger" : "mcp.fixedTrigger")}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-3">
+                    {(["intervalSeconds", "minDanmaku", "maxDanmaku"] as const).map((key) => {
+                      const interval = key === "intervalSeconds";
+                      if (!interval && !internalDraft.smartTrigger) return null;
+                      return (
+                        <label key={key} className="flex items-center gap-1.5">
+                          <span className="text-xs text-ink">{translate(`mcp.${key}`)}</span>
+                          <input
+                            type="number"
+                            min={interval ? 10 : 1}
+                            max={interval ? 600 : 2000}
+                            value={internalDraft[key] || ""}
+                            onChange={(event) => {
+                              const next = Math.trunc(Number(event.target.value));
+                              updateInternal({ [key]: Math.max(0, Math.min(9999, next)) });
+                            }}
+                            className="numeric w-20 rounded-md border border-subtle bg-transparent px-2 py-1.5 text-[12px] text-ink outline-none focus:border-brand/50"
+                          />
+                          {interval && <span className="text-xs text-ink-muted">{translate("mcp.secondsUnit")}</span>}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">
+                    {translate(internalDraft.smartTrigger ? "mcp.smartHint" : "mcp.fixedHint")}
+                  </p>
+                  {invalidTrigger && (
+                    <p role="alert" className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                      {translate("mcp.triggerError")}
+                    </p>
+                  )}
+                </fieldset>
                 <div>
                   <span className="block text-xs font-medium text-ink">{translate("mcp.thinkingLevel")}</span>
                   <div className="mt-1.5 flex flex-wrap gap-2">
@@ -698,24 +756,6 @@ export function AIPage() {
                     </span>
                   </div>
                 </div>
-                <div>
-                  <label className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-ink">{translate("mcp.intervalSeconds")}</span>
-                    <input
-                      type="number"
-                      min={10}
-                      max={600}
-                      step={5}
-                      value={internalDraft.intervalSeconds}
-                      onChange={(event) => {
-                        const next = Number(event.target.value);
-                        updateInternal({ intervalSeconds: Number.isFinite(next) ? next : 0 });
-                      }}
-                      className="w-24 rounded-md border border-subtle bg-transparent px-3 py-1.5 text-[12px] text-ink outline-none focus:border-brand/50"
-                    />
-                    <span className="text-[12px] text-ink-muted">{translate("mcp.secondsUnit")}</span>
-                  </label>
-                </div>
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-muted">
@@ -727,7 +767,11 @@ export function AIPage() {
                           timeStyle: "short",
                         })
                       : translate("mcp.neverRun")}
+                    {internalStatus?.lastTrigger && ` · ${translate(`mcp.trigger.${internalStatus.lastTrigger}`)}`}
                   </span>
+                  {internalStatus?.pendingDanmaku != null && (
+                    <span>{translate("mcp.pendingDanmaku", { amount: internalStatus.pendingDanmaku })}</span>
+                  )}
                   {internalStatus?.lastError && (
                     <span className="text-rose-600 dark:text-rose-400">
                       {translate("mcp.lastError") + " "}{internalStatus.lastError}
@@ -767,7 +811,7 @@ export function AIPage() {
                   </button>
                   <button
                     type="button"
-                    disabled={internalBusy || internalTesting}
+                    disabled={internalBusy || internalTesting || Boolean(invalidTrigger)}
                     onClick={() => void saveInternal()}
                     className="workspace-button"
                   >

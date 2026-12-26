@@ -5,10 +5,13 @@
 
 use crate::ai::context::{now_secs, TranscriptEntry};
 use crate::ai::emoticon;
+use crate::ai::insights::AiInsight;
 use crate::models::message::DanmakuEvent;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+/// 热度检测与热点摘录共用同一段时间。
+pub(super) const PEAK_WINDOW_SECONDS: u64 = 10;
 /// 弹幕（含表情）合并后的最大组数
 const MAX_DANMAKU_GROUPS: usize = 150;
 /// 礼物/SC/舰长 列表最大条数
@@ -37,6 +40,8 @@ pub struct FeedResult {
     pub event_count: usize,
     pub global_memory: String,
     pub room_memory: String,
+    /// 本次请求引用的原卡快照，供写回时校验。
+    pub editable_summary: Option<AiInsight>,
 }
 
 /// 以当前时间为窗口终点，构建最近 `window_seconds` 秒的聚合片段。
@@ -55,7 +60,14 @@ pub fn build_feed(
     }
     let window_end = now_secs().max(0) as u64;
     let window_start = window_end.saturating_sub(options.window_seconds);
-    build_feed_since(state, window_start, window_end, options.include_transcript)
+    build_feed_since(
+        state,
+        window_start,
+        window_end,
+        options.include_transcript,
+        None,
+        None,
+    )
 }
 
 /// 构建指定时间窗口 [window_start, window_end] 的聚合片段。
@@ -64,6 +76,8 @@ pub fn build_feed_since(
     window_start: u64,
     window_end: u64,
     include_transcript: bool,
+    peak_end: Option<u64>,
+    editable_id: Option<&str>,
 ) -> Result<FeedResult, String> {
     build_feed_since_with(
         state,
@@ -71,6 +85,8 @@ pub fn build_feed_since(
         window_end,
         include_transcript,
         MAX_RECENT_INSIGHTS,
+        peak_end,
+        editable_id,
     )
 }
 
@@ -96,6 +112,8 @@ pub fn build_session_feed(
         window_end,
         include_transcript,
         MAX_SESSION_RECENT_INSIGHTS,
+        None,
+        None,
     )
 }
 
@@ -134,6 +152,8 @@ fn build_feed_since_with(
     window_end: u64,
     include_transcript: bool,
     max_recent_insights: usize,
+    peak_end: Option<u64>,
+    editable_id: Option<&str>,
 ) -> Result<FeedResult, String> {
     struct Collected {
         room_id: u64,
@@ -255,12 +275,19 @@ fn build_feed_since_with(
     };
 
     // 最近的 AI 解读（供模型避免重复）
-    let recent_insight_items = {
+    let (recent_insight_items, editable_summary) = {
         let store = state
             .ai_insights
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        store.recent(collected.room_id, max_recent_insights)
+        let editable = editable_id
+            .and_then(|id| store.editable(collected.room_id, id))
+            .cloned();
+        let mut recent = store.recent(collected.room_id, max_recent_insights);
+        if let Some(card) = &editable {
+            recent.retain(|item| item.id != card.id);
+        }
+        (recent, editable)
     };
     let recent_insights: Vec<Value> = recent_insight_items
         .iter()
@@ -328,7 +355,7 @@ fn build_feed_since_with(
         value["danmakuTruncated"] = json!(true);
     }
 
-    let text = build_feed_text(
+    let mut text = build_feed_text(
         collected.room_id,
         &uname,
         &room_title,
@@ -346,6 +373,13 @@ fn build_feed_since_with(
         activity_entries,
         &recent_insights,
     );
+    if let Some(end) = peak_end {
+        append_peak_context(&mut text, &collected.danmaku, &collected.transcripts, end);
+    }
+    if let Some(card) = &editable_summary {
+        text.push_str("\n[可修订的上一条总结]\n");
+        text.push_str(&card.text);
+    }
 
     Ok(FeedResult {
         value,
@@ -356,6 +390,7 @@ fn build_feed_since_with(
         event_count,
         global_memory,
         room_memory,
+        editable_summary,
     })
 }
 
@@ -397,7 +432,7 @@ fn total_event_count(
 
 /// 合并窗口内的弹幕：文字按 trim 后正文合并，纯表情按表情身份合并；
 /// 结果按出现次数降序、首次出现时间升序排列，最多保留 150 组。
-fn aggregate_danmaku(events: &[DanmakuEvent]) -> DanmakuAggregate {
+fn aggregate_danmaku<'a>(events: impl IntoIterator<Item = &'a DanmakuEvent>) -> DanmakuAggregate {
     struct Group {
         is_emoticon: bool,
         content: String,
@@ -484,6 +519,41 @@ fn aggregate_danmaku(events: &[DanmakuEvent]) -> DanmakuAggregate {
         groups,
         truncated,
         raw_count,
+    }
+}
+
+// 全窗口按频次排序会淹没短时反应。另取峰值附近的匿名内容，给模型定位起因与回应。
+fn append_peak_context(
+    text: &mut String,
+    events: &[DanmakuEvent],
+    transcripts: &[TranscriptEntry],
+    end: u64,
+) {
+    let start = end.saturating_sub(PEAK_WINDOW_SECONDS - 1);
+    let before = start.saturating_sub(PEAK_WINDOW_SECONDS);
+    text.push_str("\n[疑似热点] 以下是本窗口的局部摘录。结合上下文核实事件和观众反应，证据不足就简述当前话题。\n");
+    for (label, from, to) in [
+        ("升温前", before, start.saturating_sub(1)),
+        ("集中反应", start, end),
+    ] {
+        let messages =
+            aggregate_danmaku(events.iter().filter(|e| in_window(e.timestamp, from, to)));
+        text.push_str(&format!("{label}：\n"));
+        for entry in transcripts
+            .iter()
+            .filter(|entry| in_window(entry.timestamp as u64, from, to))
+            .take(5)
+        {
+            text.push_str(&format!("- 字幕 {}\n", truncate_chars(&entry.text, 120)));
+        }
+        for group in messages.groups.iter().take(8) {
+            let content = group["content"].as_str().unwrap_or_default();
+            text.push_str(&format!(
+                "- ×{} {}\n",
+                group["count"],
+                truncate_chars(content, 80)
+            ));
+        }
     }
 }
 
@@ -849,6 +919,31 @@ mod tests {
             "price": 198000,
             "count": count
         }))
+    }
+
+    #[test]
+    fn peak_excerpt_separates_lead_in_and_reactions_without_identity() {
+        let events = [
+            danmaku("旧话题", "alice", 80),
+            danmaku("最后一局", "alice", 90),
+            danmaku("翻盘了", "bob", 91),
+            danmaku("翻盘了", "carol", 100),
+            danmaku("新话题", "alice", 101),
+        ];
+        let transcript = TranscriptEntry {
+            text: "还剩一秒".into(),
+            audio_ts_ms: 0,
+            epoch: 1,
+            timestamp: 85,
+        };
+        let mut text = String::new();
+        append_peak_context(&mut text, &events, &[transcript], 100);
+        assert!(text.contains("升温前：\n- 字幕 还剩一秒\n- ×1 最后一局"));
+        assert!(text.contains("集中反应：\n- ×2 翻盘了"));
+        assert!(!text.contains("旧话题"));
+        assert!(!text.contains("新话题"));
+        assert!(!text.contains("alice"));
+        assert!(!text.contains("bob"));
     }
 
     #[test]

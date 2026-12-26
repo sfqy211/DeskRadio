@@ -18,6 +18,8 @@ pub struct AiInsight {
     pub room_id: u64,
     /// Unix 秒
     pub created_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<u64>,
     /// "summary" | "note" | "alert"
     pub kind: String,
     pub text: String,
@@ -25,6 +27,20 @@ pub struct AiInsight {
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum SummaryAction {
+    Update,
+    Skip,
+    #[default]
+    #[serde(other)]
+    New,
+}
+
+fn normalize_text(text: &str) -> String {
+    text.trim().chars().take(MAX_INSIGHT_CHARS).collect()
 }
 
 #[derive(Default)]
@@ -47,20 +63,15 @@ impl AiInsightStore {
         source: &str,
         model: Option<String>,
     ) -> AiInsight {
-        let trimmed = text.trim();
-        let text = if trimmed.chars().count() > MAX_INSIGHT_CHARS {
-            trimmed.chars().take(MAX_INSIGHT_CHARS).collect()
-        } else {
-            trimmed.to_string()
-        };
         self.seq = self.seq.wrapping_add(1);
         let created_at = now_secs().max(0) as u64;
         let insight = AiInsight {
             id: format!("insight-{room_id}-{created_at}-{}", self.seq),
             room_id,
             created_at,
+            updated_at: None,
             kind: normalize_kind(Some(kind)),
-            text,
+            text: normalize_text(text),
             source: source.to_string(),
             model,
         };
@@ -70,6 +81,60 @@ impl AiInsightStore {
         }
         queue.push_back(insight.clone());
         insight
+    }
+
+    /// 只允许编辑调度器在本场记录的那条内置总结，MCP 插入的卡片不影响目标。
+    pub(super) fn editable(&self, room_id: u64, id: &str) -> Option<&AiInsight> {
+        self.rooms
+            .get(&room_id)?
+            .iter()
+            .rev()
+            .find(|item| item.id == id && item.source == "internal" && item.kind == "summary")
+    }
+
+    pub(super) fn apply_summary(
+        &mut self,
+        room_id: u64,
+        previous: Option<&AiInsight>,
+        action: SummaryAction,
+        text: &str,
+        model: &str,
+    ) -> Option<AiInsight> {
+        if action == SummaryAction::Skip || text.trim().is_empty() {
+            return None;
+        }
+        if let Some(previous) = previous {
+            // 模型请求期间可能已清空、淘汰或修订了原卡，丢弃基于过期正文的回复。
+            let item = self
+                .rooms
+                .get_mut(&room_id)?
+                .iter_mut()
+                .rev()
+                .find(|item| item.source == "internal" && item.kind == "summary")?;
+            if item.id != previous.id
+                || item.text != previous.text
+                || item.updated_at != previous.updated_at
+            {
+                return None;
+            }
+            let text = normalize_text(text);
+            if text == item.text {
+                return None;
+            }
+            if action == SummaryAction::Update {
+                item.text = text;
+                item.updated_at = Some(now_secs().max(0) as u64);
+                item.model = Some(model.to_string());
+                return Some(item.clone());
+            }
+        }
+        Some(self.push(
+            room_id,
+            "summary",
+            text,
+            "internal",
+            Some(model.to_string()),
+        ))
     }
 
     /// 某房间全部解读，最新在前。
@@ -125,14 +190,69 @@ pub fn push_and_emit(
             .unwrap_or_else(|error| error.into_inner());
         store.push(room_id, kind, text, source, model)
     };
-    use tauri::Emitter;
-    let _ = app.emit_to("danmaku", "ai-insight", &insight);
+    emit_insight(app, &insight);
     insight
+}
+
+pub(super) fn emit_insight(app: &tauri::AppHandle, insight: &AiInsight) {
+    use tauri::Emitter;
+    let _ = app.emit_to("danmaku", "ai-insight", insight);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_keep_the_same_card_and_do_not_move_mcp_messages() {
+        use SummaryAction::*;
+        let mut store = AiInsightStore::new();
+        let first = store.apply_summary(1, None, New, "讨论怕输", "m").unwrap();
+        let note = store.push(1, "note", "外部提醒", "mcp", None);
+        assert!(store.editable(1, &note.id).is_none());
+        assert!(store.editable(2, &first.id).is_none());
+        let edited = store
+            .apply_summary(1, Some(&first), Update, "讨论怕输，观众接梗", "m")
+            .unwrap();
+        assert_eq!(edited.id, first.id);
+        assert_eq!(edited.created_at, first.created_at);
+        assert!(edited.updated_at.is_some());
+        assert_eq!(store.list(1)[0].id, note.id);
+        assert_eq!(store.list(1)[1].text, edited.text);
+        assert!(store
+            .apply_summary(1, Some(&edited), Skip, "应忽略", "m")
+            .is_none());
+        assert!(store
+            .apply_summary(1, Some(&edited), New, &edited.text, "m")
+            .is_none());
+        assert!(store
+            .apply_summary(1, Some(&edited), Update, " ", "m")
+            .is_none());
+        let next = store
+            .apply_summary(1, Some(&edited), New, "开始点歌", "m")
+            .unwrap();
+        assert_ne!(next.id, edited.id);
+        assert_eq!(store.list(1).len(), 3);
+    }
+
+    #[test]
+    fn stale_replies_cannot_overwrite_newer_text_or_restore_cleared_cards() {
+        use SummaryAction::*;
+        let mut store = AiInsightStore::new();
+        let first = store.apply_summary(1, None, Update, "第一条", "m").unwrap();
+        let updated = store
+            .apply_summary(1, Some(&first), Update, "已更新", "m")
+            .unwrap();
+        assert!(store
+            .apply_summary(1, Some(&first), Update, "迟到", "m")
+            .is_none());
+        assert_eq!(store.list(1)[0].text, "已更新");
+        store.clear(1);
+        assert!(store
+            .apply_summary(1, Some(&updated), Update, "迟到", "m")
+            .is_none());
+        assert!(store.list(1).is_empty());
+    }
 
     #[test]
     fn ring_caps_per_room_and_keeps_newest_first() {

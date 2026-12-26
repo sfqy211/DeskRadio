@@ -1,14 +1,18 @@
 //! 内置 OpenAI 兼容解读（Mode B）。
 //!
-//! 后台定时读取当前直播间增量弹幕/字幕，经配置的 OpenAI 兼容接口生成实时解读，
+//! 根据直播间热度或固定间隔读取增量弹幕/字幕，经配置的 OpenAI 兼容接口生成实时解读，
 //! 写入 `ai::insights` 并推送前端；模型认为值得长期保留时，也会更新全局/房间提示词。
 //! 配置存在 `app_metadata` 的 `aiInternalConfig` 键里。
 
+use crate::ai::insights::SummaryAction;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::MutexGuard;
 use std::time::Duration;
 use tauri::{Emitter, Manager};
+
+mod trigger;
+use trigger::{Schedule, Trigger};
 
 const CONFIG_KEY: &str = "aiInternalConfig";
 const DEFAULT_INTERVAL_SECONDS: u64 = 30;
@@ -46,9 +50,9 @@ pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是一个 B 站直播间实时解�
 1. 只依据提供的数据解读，不要编造数据中不存在的信息。
 2. 相同内容的消息已经合并并标注次数，不要把重复出现的消息当成很多不同用户在说。
 3. 数据中没有提供任何用户 ID 或昵称，不要猜测或虚构具体用户身份。
-4. 如果数据中包含语音字幕，可结合字幕理解直播内容；没有字幕时只依据弹幕与礼物；附带直播画面时结合画面实际可见内容解读，看不清的细节不要编造。
-5. 解读正文（summary）保持简洁，约 60–160 字，突出当前话题、氛围和变化。
-6. 避免重复：某个话题、情绪、梗或判断如果在「最近 AI 解读」里已经说过，本窗口没有新进展时不要重复输出；有新变化时只补充变化与进展，必要时简要衔接，不要从头复述。
+4. 结合可用的语音字幕和画面核实事件。直播间标题只提供背景。单条调侃只能说明观众说了什么，不能据此推断主播说了什么、做了什么或正在唱哪一段。没有证据的细节直接略去。
+5. 有明确爆点时，先讲发生了什么，再用一两个细节解释观众反应，约 60–160 字。弹幕突然增多只是线索，集体应援、问候、告别或复读本身不算新事件。平稳时只写一句 10–35 字的简讯，聚焦一个话题，不报刷屏次数，不列举表情，不补充“没有其他变化”等评语。
+6. 对照「可修订的上一条总结」和「最近 AI 解读」。把围绕同一件事的讨论写在一张卡里，只保留主线和最有代表性的新细节。换了个说法、表情或发言变密都算重复。首次出现的平淡话题仍用一句话概括。
 7. 不要复述直播间当前的统计数字或状态项（在线人数、看过人数、点赞数、弹幕总数或速率、礼物总额、直播时长等）：这些数据可以用来判断热度、节奏与是否值得解读，但观众在界面上能直接看到，不要在 summary 里报数或罗列这些指标。
 
 记忆更新规则：
@@ -59,7 +63,13 @@ pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是一个 B 站直播间实时解�
 12. 需要更新记忆时，提供整合现有内容后的完整文本，而不是增量片段；没有需要更新的内容时省略对应字段或设为 null。"#;
 
 /// 程序固定追加的输出契约（不可由用户编辑）
-const OUTPUT_CONTRACT: &str = "输出格式要求（由程序固定追加）：\n只输出一个 JSON 对象，不要使用 Markdown 代码块，也不要输出任何额外文字。JSON 格式：\n{\"summary\":\"本次解读正文（纯文本，可多段）\",\"roomMemory\":\"可选：更新后的完整主播提示词与记忆，不需要更新时省略或设为 null\",\"globalMemory\":\"可选：更新后的完整全局提示词与记忆，不需要更新时省略或设为 null\"}";
+const OUTPUT_CONTRACT: &str = r#"输出格式要求（由程序固定追加）：
+只输出一个 JSON 对象，不要使用 Markdown 代码块，也不要输出任何额外文字。JSON 格式：
+{"action":"new 或 update 或 skip","summary":"完整卡片正文（纯文本）","roomMemory":"可选：更新后的完整主播提示词与记忆，不需要更新时省略或设为 null","globalMemory":"可选：更新后的完整全局提示词与记忆，不需要更新时省略或设为 null"}
+先决定 action：
+- skip：没有值得补充的新信息，或只是复读、持续应援、零散插话。summary 置为空字符串。
+- update：有「可修订的上一条总结」且主话题延续时优先选此项。保留原文主旨和仍然准确的表述，仅补充或修正关键细节。summary 会直接替换原文，须给出可独立阅读的完整短文，避免逐轮追加、罗列弹幕和使用“更新”前缀。
+- new：首次解读、主话题切换、出现值得单独回看的大转折或独立爆点时才另起一条。弹幕峰值本身不决定 action。"#;
 
 /// 返回默认可编辑引导语。
 pub fn default_system_prompt() -> &'static str {
@@ -80,6 +90,10 @@ pub struct InternalAiConfig {
     pub input_mode: String,
     /// 解读周期（秒），限制在 10..=600
     pub interval_seconds: u64,
+    /// 智能触发按原始弹幕条数和局部峰值提前解读，关闭后按固定间隔解读。
+    pub smart_trigger: bool,
+    pub min_danmaku: usize,
+    pub max_danmaku: usize,
     /// 每次解读时是否附带当前直播画面帧（部分模型不支持多模态，默认关闭）
     #[serde(default)]
     pub include_frame: bool,
@@ -101,6 +115,9 @@ impl Default for InternalAiConfig {
             model: String::new(),
             input_mode: INPUT_MODE_DANMAKU.to_string(),
             interval_seconds: DEFAULT_INTERVAL_SECONDS,
+            smart_trigger: true,
+            min_danmaku: 5,
+            max_danmaku: 80,
             include_frame: false,
             system_prompt: String::new(),
             thinking_level: DEFAULT_THINKING_LEVEL.to_string(),
@@ -131,9 +148,14 @@ pub struct InternalAiStatus {
     /// 最近一次请求的 token 用量（含缓存命中与思考 token）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_usage: Option<InternalAiUsage>,
-    /// 上一次成功处理到的窗口终点（内部调度用）
+    /// 智能触发当前已累计的弹幕条数
+    pub pending_danmaku: Option<usize>,
+    last_trigger: Option<Trigger>,
+    /// 上一张可修订的内置总结，仅在本场内有效。
     #[serde(skip)]
-    pub last_window_end: u64,
+    editable_id: Option<String>,
+    #[serde(skip)]
+    schedule: Schedule,
     /// 下一次允许尝试的时间（内部节流用）
     #[serde(skip)]
     pub next_attempt_at: u64,
@@ -157,7 +179,9 @@ impl InternalAiStatus {
         self.lifecycle_room_id = Some(room_id);
         self.stream_ended = false;
         self.ending_summary_done = false;
-        self.last_window_end = 0;
+        self.editable_id = None;
+        self.schedule = Schedule::default();
+        self.pending_danmaku = None;
         self.next_attempt_at = 0;
         let seq = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
         let now = crate::ai::context::now_secs().max(0);
@@ -186,6 +210,10 @@ pub fn normalize_config(mut config: InternalAiConfig) -> InternalAiConfig {
     config.interval_seconds = config
         .interval_seconds
         .clamp(MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS);
+    config.min_danmaku = config.min_danmaku.clamp(1, trigger::BUFFER_CAPACITY);
+    config.max_danmaku = config
+        .max_danmaku
+        .clamp(config.min_danmaku, trigger::BUFFER_CAPACITY);
     config.thinking_level = normalize_thinking_level(&config.thinking_level);
     config.system_prompt = config.system_prompt.trim().to_string();
     if config.system_prompt.chars().count() > MAX_SYSTEM_PROMPT_CHARS {
@@ -523,6 +551,7 @@ pub(crate) fn build_end_chat_body(
         false,
     );
     system_prompt.push_str(END_OF_STREAM_PROMPT_SUFFIX);
+    system_prompt.push_str("本次收尾总结必须选择 new 并给出非空 summary，即使部分内容与最近解读重合。");
     let mut body = serde_json::json!({
         "model": &config.model,
         "messages": [
@@ -557,13 +586,12 @@ fn strip_code_fence(raw: &str) -> &str {
     body.strip_suffix("```").unwrap_or(body).trim()
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 struct ModelReply {
-    #[serde(default)]
-    summary: Option<String>,
-    #[serde(default, rename = "roomMemory")]
+    action: SummaryAction,
+    summary: String,
     room_memory: Option<String>,
-    #[serde(default, rename = "globalMemory")]
     global_memory: Option<String>,
 }
 
@@ -577,36 +605,32 @@ fn clean_optional_text(value: Option<String>) -> Option<String> {
 /// 字符串内未转义的引号/换行）导致严格解析失败时，按字段做一次宽容提取，
 /// 避免把整段 JSON 原文（含转义符）当成解读正文展示。只有确认不是 JSON
 /// 对象/数组的纯文本回复才原样作为正文。
-pub(crate) fn parse_reply(content: &str) -> (String, Option<String>, Option<String>) {
+fn parse_reply(content: &str) -> ModelReply {
     let cleaned = strip_code_fence(content).trim();
-    if let Ok(reply) = serde_json::from_str::<ModelReply>(cleaned) {
-        return (
-            clean_optional_text(reply.summary).unwrap_or_default(),
-            clean_optional_text(reply.room_memory),
-            clean_optional_text(reply.global_memory),
-        );
-    }
-    if let Some(parts) = extract_lenient_reply(cleaned) {
-        return parts;
-    }
-    if cleaned.starts_with('{') || cleaned.starts_with('[') {
-        return (String::new(), None, None);
-    }
-    (cleaned.to_string(), None, None)
-}
-
-fn extract_lenient_reply(source: &str) -> Option<(String, Option<String>, Option<String>)> {
-    let summary = extract_json_string_field(source, "summary");
-    let room_memory = extract_json_string_field(source, "roomMemory");
-    let global_memory = extract_json_string_field(source, "globalMemory");
-    if summary.is_none() && room_memory.is_none() && global_memory.is_none() {
-        return None;
-    }
-    Some((
-        summary.unwrap_or_default().trim().to_string(),
-        clean_optional_text(room_memory),
-        clean_optional_text(global_memory),
-    ))
+    let mut reply = serde_json::from_str::<ModelReply>(cleaned).unwrap_or_else(|_| {
+        let mut reply = ModelReply {
+            action: match extract_json_string_field(cleaned, "action").as_deref() {
+                Some("skip") => SummaryAction::Skip,
+                Some("update") => SummaryAction::Update,
+                _ => SummaryAction::New,
+            },
+            summary: extract_json_string_field(cleaned, "summary").unwrap_or_default(),
+            room_memory: extract_json_string_field(cleaned, "roomMemory"),
+            global_memory: extract_json_string_field(cleaned, "globalMemory"),
+        };
+        if reply.summary.is_empty()
+            && reply.room_memory.is_none()
+            && reply.global_memory.is_none()
+            && !cleaned.starts_with(['{', '['])
+        {
+            reply.summary = cleaned.to_string();
+        }
+        reply
+    });
+    reply.summary = reply.summary.trim().to_string();
+    reply.room_memory = clean_optional_text(reply.room_memory);
+    reply.global_memory = clean_optional_text(reply.global_memory);
+    reply
 }
 
 /// 从近似 JSON 文本里提取指定字段的字符串值：兼容非法转义、未转义引号与
@@ -961,6 +985,7 @@ fn apply_live_lifecycle(
             }
             if !status.stream_ended {
                 status.stream_ended = true;
+                status.pending_danmaku = None;
                 status.ending_summary_done = false;
                 status.next_attempt_at = 0;
             }
@@ -1015,6 +1040,7 @@ async fn run_ending_summary(
     config: &InternalAiConfig,
     room_id: u64,
     now: u64,
+    session_id: Option<&str>,
 ) {
     let include_transcript = config.input_mode == INPUT_MODE_DANMAKU_TRANSCRIPT;
     let feed = match crate::ai::feed::build_session_feed(state, include_transcript) {
@@ -1027,19 +1053,24 @@ async fn run_ending_summary(
             return;
         }
     };
+    if feed.room_id != room_id || !session_is_current(state, room_id, session_id, true) {
+        return;
+    }
     if feed.event_count == 0 {
         log::debug!("[ai] 下播总结跳过：房间 {room_id} 缓冲区没有可总结的事件");
         let mut current = lock_status(state);
         current.last_error = None;
         current.last_room_id = Some(room_id);
-        current.last_window_end = feed.window_end;
         current.ending_summary_done = true;
         current.next_attempt_at = 0;
         return;
     }
 
-    let session_id = lock_status(state).session_id.clone();
-    let reply = match request_end_summary(state, config, &feed, session_id.as_deref()).await {
+    let result = request_end_summary(state, config, &feed, session_id).await;
+    if !session_is_current(state, room_id, session_id, true) {
+        return;
+    }
+    let reply = match result {
         Ok(reply) => reply,
         Err(error) => {
             log::warn!("[ai] 下播总结请求失败: {error}");
@@ -1051,8 +1082,8 @@ async fn run_ending_summary(
     };
     let ChatReply { content, usage } = reply;
 
-    let (summary, room_update, global_update) = parse_reply(&content);
-    let summary = summary.trim();
+    let reply = parse_reply(&content);
+    let summary = reply.summary.trim();
     if !summary.is_empty() {
         crate::ai::insights::push_and_emit(
             app,
@@ -1070,8 +1101,8 @@ async fn run_ending_summary(
         app,
         state,
         &feed,
-        room_update.as_deref(),
-        global_update.as_deref(),
+        reply.room_memory.as_deref(),
+        reply.global_memory.as_deref(),
     );
 
     log::info!(
@@ -1081,15 +1112,36 @@ async fn run_ending_summary(
         feed.window_end
     );
     let mut current = lock_status(state);
+    if current.session_id.as_deref() != session_id || !current.stream_ended {
+        return;
+    }
     current.last_run_at = Some(now);
     current.last_error = None;
     current.last_room_id = Some(feed.room_id);
-    current.last_window_end = feed.window_end;
+    current.last_trigger = Some(Trigger::End);
     current.ending_summary_done = true;
     current.next_attempt_at = 0;
     if usage.is_some() {
         current.last_usage = usage;
     }
+}
+
+// 抓帧或请求模型期间可能切房、下播或重新开播，旧请求不能覆盖新场次的游标。
+fn session_is_current(
+    state: &crate::AppState,
+    room_id: u64,
+    session_id: Option<&str>,
+    ended: bool,
+) -> bool {
+    let room = state
+        .live_context
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .room_id;
+    let current = lock_status(state);
+    room == Some(room_id)
+        && current.session_id.as_deref() == session_id
+        && current.stream_ended == ended
 }
 
 /// 单次调度：读取配置 → 判断场次/窗口 → 调模型 → 保存结果与提示词。
@@ -1103,88 +1155,74 @@ pub async fn tick(app: &tauri::AppHandle) {
         let mut current = lock_status(state);
         current.last_error = None;
         current.last_room_id = None;
-        current.last_window_end = 0;
+        current.editable_id = None;
+        current.schedule = Schedule::default();
+        current.pending_danmaku = None;
         current.next_attempt_at = 0;
         return;
     }
 
     if config.base_url.is_empty() || config.model.is_empty() {
         let mut current = lock_status(state);
+        current.pending_danmaku = None;
         if current.last_error.as_deref() != Some(MISSING_CONFIG_ERROR) {
             current.last_error = Some(MISSING_CONFIG_ERROR.to_string());
         }
         return;
     }
 
-    let (room_id, connected) = {
+    let (room_id, session_id, window, editable_id) = {
         let context = state
             .live_context
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        (context.room_id, context.connected)
-    };
-    let Some(room_id) = room_id else {
-        return;
-    };
-
-    // 切房后重置场次状态（下播标记、总结完成标记与窗口游标）
-    {
         let mut current = lock_status(state);
+        let Some(room_id) = context.room_id else {
+            current.pending_danmaku = None;
+            return;
+        };
         if current.lifecycle_room_id != Some(room_id) {
             current.reset_lifecycle(room_id);
         }
-    }
-
-    let (
-        stream_ended,
-        ending_summary_done,
-        last_room_id,
-        last_window_end,
-        next_attempt_at,
-        session_id,
-    ) = {
-        let current = lock_status(state);
+        if now < current.next_attempt_at || current.ending_summary_done {
+            return;
+        }
+        // 下播收尾不受连接状态和条数限制。
+        let window = if current.stream_ended {
+            None
+        } else {
+            if !context.connected {
+                current.pending_danmaku = None;
+                return;
+            }
+            let (pending, decision) = current.schedule.poll(&context, &config, now);
+            current.pending_danmaku = pending;
+            let Some(window) = decision else {
+                return;
+            };
+            Some(window)
+        };
         (
-            current.stream_ended,
-            current.ending_summary_done,
-            current.last_room_id,
-            current.last_window_end,
-            current.next_attempt_at,
+            room_id,
             current.session_id.clone(),
+            window,
+            current.editable_id.clone(),
         )
     };
 
-    // 下播后只做一次整场收尾总结，之后本场不再周期解读/抓帧；
-    // 即使 WS 已断开（connected=false）也要完成收尾总结。
-    if stream_ended {
-        if ending_summary_done || now < next_attempt_at {
-            return;
-        }
-        run_ending_summary(app, state, &config, room_id, now).await;
+    let Some(window) = window else {
+        run_ending_summary(app, state, &config, room_id, now, session_id.as_deref()).await;
         return;
-    }
-
-    if !connected {
-        return;
-    }
-    if now < next_attempt_at {
-        return;
-    }
-
-    let window_end = now;
-    let window_start =
-        if last_room_id == Some(room_id) && last_window_end > 0 && last_window_end < window_end {
-            last_window_end
-        } else {
-            now.saturating_sub(config.interval_seconds)
-        };
+    };
 
     let include_transcript = config.input_mode == INPUT_MODE_DANMAKU_TRANSCRIPT;
     let feed = match crate::ai::feed::build_feed_since(
         state,
-        window_start,
-        window_end,
+        window.start,
+        window.end,
         include_transcript,
+        window.peak_end,
+        editable_id.as_deref(),
     ) {
         Ok(feed) => feed,
         Err(error) => {
@@ -1196,12 +1234,13 @@ pub async fn tick(app: &tauri::AppHandle) {
         }
     };
 
+    if feed.room_id != room_id {
+        return;
+    }
     if feed.event_count == 0 {
         let mut current = lock_status(state);
         current.last_error = None;
-        current.last_room_id = Some(room_id);
-        current.last_window_end = window_end;
-        current.next_attempt_at = now.saturating_add(config.interval_seconds);
+        current.schedule.consume(window);
         return;
     }
 
@@ -1226,66 +1265,74 @@ pub async fn tick(app: &tauri::AppHandle) {
         None
     };
 
-    let reply = match request_summary(
-        state,
-        &config,
-        &feed,
-        frame.as_ref(),
-        session_id.as_deref(),
-    )
-    .await
-    {
+    if !session_is_current(state, room_id, session_id.as_deref(), false) {
+        return;
+    }
+    let result =
+        request_summary(state, &config, &feed, frame.as_ref(), session_id.as_deref()).await;
+    if !session_is_current(state, room_id, session_id.as_deref(), false) {
+        return;
+    }
+    let reply = match result {
         Ok(reply) => reply,
         Err(error) => {
             log::warn!("[ai] 内置解读请求失败: {error}");
             let mut current = lock_status(state);
             current.last_error = Some(truncate_chars(&error, ERROR_MAX_CHARS));
-            if current.last_room_id != Some(room_id) {
-                current.last_window_end = 0;
-            }
-            current.last_room_id = Some(room_id);
-            current.next_attempt_at = now.saturating_add(config.interval_seconds);
+            let failed_at = crate::ai::context::now_secs().max(0) as u64;
+            current.next_attempt_at = failed_at.saturating_add(config.interval_seconds);
             return;
         }
     };
     let ChatReply { content, usage } = reply;
 
-    let (summary, room_update, global_update) = parse_reply(&content);
-    let summary = summary.trim();
-    if !summary.is_empty() {
-        crate::ai::insights::push_and_emit(
-            app,
-            state,
-            feed.room_id,
-            "summary",
-            summary,
-            "internal",
-            Some(config.model.clone()),
+    let reply = parse_reply(&content);
+    let changed = {
+        let mut current = lock_status(state);
+        if current.session_id != session_id || current.stream_ended {
+            return;
+        }
+        let mut store = state.ai_insights.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = store.apply_summary(
+            room_id,
+            feed.editable_summary.as_ref(),
+            reply.action,
+            &reply.summary,
+            &config.model,
         );
+        if let Some(card) = &changed {
+            current.editable_id = Some(card.id.clone());
+        }
+        current.last_run_at = Some(now);
+        current.last_error = None;
+        current.last_room_id = Some(room_id);
+        current.last_trigger = Some(window.trigger);
+        current.schedule.consume(window);
+        current.pending_danmaku = config.smart_trigger.then_some(0);
+        current.next_attempt_at = 0;
+        if usage.is_some() {
+            current.last_usage = usage;
+        }
+        changed
+    };
+    if let Some(card) = changed {
+        crate::ai::insights::emit_insight(app, &card);
     }
     apply_parsed_updates(
         app,
         state,
         &feed,
-        room_update.as_deref(),
-        global_update.as_deref(),
+        reply.room_memory.as_deref(),
+        reply.global_memory.as_deref(),
     );
 
     log::debug!(
-        "[ai] 内置解读完成：房间 {} 窗口 {}~{}",
+        "[ai] 内置解读完成：房间 {} 窗口 {}~{} 触发 {:?}",
         feed.room_id,
         feed.window_start,
-        feed.window_end
+        feed.window_end,
+        window.trigger
     );
-    let mut current = lock_status(state);
-    current.last_run_at = Some(now);
-    current.last_error = None;
-    current.last_room_id = Some(feed.room_id);
-    current.last_window_end = feed.window_end;
-    current.next_attempt_at = now.saturating_add(config.interval_seconds);
-    if usage.is_some() {
-        current.last_usage = usage;
-    }
 }
 
 #[cfg(test)]
@@ -1305,6 +1352,7 @@ mod tests {
             system_prompt: "   ".to_string(),
             thinking_level: "  HIGH ".to_string(),
             prompt_cache: false,
+            ..InternalAiConfig::default()
         });
         assert!(normalized.enabled);
         assert!(normalized.include_frame);
@@ -1367,11 +1415,16 @@ mod tests {
         });
         let parsed: InternalAiConfig = serde_json::from_value(old).expect("旧配置应可反序列化");
         assert_eq!(parsed.system_prompt, "");
+        assert!(parsed.smart_trigger);
+        assert_eq!((parsed.min_danmaku, parsed.max_danmaku), (5, 80));
         assert_eq!(parsed.thinking_level, DEFAULT_THINKING_LEVEL);
         assert!(parsed.prompt_cache);
 
         let serialized = serde_json::to_value(InternalAiConfig {
             system_prompt: "自定义引导语".to_string(),
+            smart_trigger: false,
+            min_danmaku: 20,
+            max_danmaku: 10,
             thinking_level: "high".to_string(),
             prompt_cache: false,
             ..InternalAiConfig::default()
@@ -1385,6 +1438,8 @@ mod tests {
         assert_eq!(roundtrip.system_prompt, "自定义引导语");
         assert_eq!(roundtrip.thinking_level, "high");
         assert!(!roundtrip.prompt_cache);
+        assert!(!roundtrip.smart_trigger);
+        assert_eq!(normalize_config(roundtrip).max_danmaku, 20);
     }
 
     #[test]
@@ -1423,6 +1478,7 @@ mod tests {
             event_count: 2,
             global_memory: "全局记忆".to_string(),
             room_memory: "房间记忆".to_string(),
+            editable_summary: None,
         }
     }
 
@@ -1600,91 +1656,106 @@ mod tests {
     #[test]
     fn parse_reply_reads_json_and_strips_fences() {
         let content = "```json\n{\"summary\":\" 今晚在聊新版本 \",\"roomMemory\":\" 主播常聊新版本 \",\"globalMemory\":null}\n```";
-        let (summary, room, global) = parse_reply(content);
-        assert_eq!(summary, "今晚在聊新版本");
-        assert_eq!(room.as_deref(), Some("主播常聊新版本"));
-        assert_eq!(global, None);
+        let reply = parse_reply(content);
+        assert_eq!(reply.summary, "今晚在聊新版本");
+        assert_eq!(reply.action, SummaryAction::New);
+        assert_eq!(reply.room_memory.as_deref(), Some("主播常聊新版本"));
+        assert_eq!(reply.global_memory, None);
 
         let single_line = "```json {\"summary\":\"单行\",\"roomMemory\":\"r\"}```";
-        let (summary, room, global) = parse_reply(single_line);
-        assert_eq!(summary, "单行");
-        assert_eq!(room.as_deref(), Some("r"));
-        assert_eq!(global, None);
+        let reply = parse_reply(single_line);
+        assert_eq!(reply.summary, "单行");
+        assert_eq!(reply.room_memory.as_deref(), Some("r"));
+        assert_eq!(reply.global_memory, None);
+    }
+
+    #[test]
+    fn parse_summary_actions_and_keep_memory_on_skip() {
+        let update = parse_reply(r#"{"action":"update","summary":"修改后的完整正文"}"#);
+        assert_eq!(update.action, SummaryAction::Update);
+        assert_eq!(update.summary, "修改后的完整正文");
+        let skip = parse_reply(r#"{"action":"skip","summary":"","roomMemory":"长期信息"}"#);
+        assert_eq!(skip.action, SummaryAction::Skip);
+        assert_eq!(skip.room_memory.as_deref(), Some("长期信息"));
+        let repaired = parse_reply(r#"{"action":"update","summary":"弹幕说"好"之后又变了"}"#);
+        assert_eq!(repaired.action, SummaryAction::Update);
+        assert_eq!(repaired.summary, "弹幕说\"好\"之后又变了");
     }
 
     #[test]
     fn parse_reply_treats_empty_prompts_as_none() {
         let content = "{\"summary\":\"解读\",\"roomMemory\":\"\",\"globalMemory\":\"   \"}";
-        let (summary, room, global) = parse_reply(content);
-        assert_eq!(summary, "解读");
-        assert_eq!(room, None);
-        assert_eq!(global, None);
+        let reply = parse_reply(content);
+        assert_eq!(reply.summary, "解读");
+        assert_eq!(reply.room_memory, None);
+        assert_eq!(reply.global_memory, None);
     }
 
     #[test]
     fn parse_reply_falls_back_to_raw_text() {
-        let (summary, room, global) = parse_reply("直播间气氛轻松愉快");
-        assert_eq!(summary, "直播间气氛轻松愉快");
-        assert_eq!(room, None);
-        assert_eq!(global, None);
+        let reply = parse_reply("直播间气氛轻松愉快");
+        assert_eq!(reply.summary, "直播间气氛轻松愉快");
+        assert_eq!(reply.room_memory, None);
+        assert_eq!(reply.global_memory, None);
 
-        let (summary, room, global) = parse_reply("```\n纯文本解读\n```");
-        assert_eq!(summary, "纯文本解读");
-        assert_eq!(room, None);
-        assert_eq!(global, None);
+        let reply = parse_reply("```\n纯文本解读\n```");
+        assert_eq!(reply.summary, "纯文本解读");
+        assert_eq!(reply.room_memory, None);
+        assert_eq!(reply.global_memory, None);
     }
 
     #[test]
     fn parse_reply_reads_memory_only_json_without_leaking_raw_json() {
         // 只有 roomMemory：应提取记忆更新，而不是把 JSON 原文当解读正文
-        let (summary, room, global) = parse_reply("{\"roomMemory\":\"只有提示词\"}");
-        assert_eq!(summary, "");
-        assert_eq!(room.as_deref(), Some("只有提示词"));
-        assert_eq!(global, None);
+        let reply = parse_reply("{\"roomMemory\":\"只有提示词\"}");
+        assert_eq!(reply.summary, "");
+        assert_eq!(reply.room_memory.as_deref(), Some("只有提示词"));
+        assert_eq!(reply.global_memory, None);
     }
 
     #[test]
     fn parse_reply_repairs_invalid_escape_in_json() {
         // 回归：模型输出 `\凌` 等非法 JSON 转义导致严格解析失败，整段 JSON 原样上屏
         let content = r#"{"summary":"Sea Bed这场\"终于结束了\"，观众常称\"\凌姐\"，弹幕喊\"别走\"","roomMemory":"主播久远凛00，观众常称\"\凌姐\"","globalMemory":null}"#;
-        let (summary, room, global) = parse_reply(content);
+        let reply = parse_reply(content);
         assert_eq!(
-            summary,
+            reply.summary,
             "Sea Bed这场\"终于结束了\"，观众常称\"凌姐\"，弹幕喊\"别走\""
         );
-        assert_eq!(room.as_deref(), Some("主播久远凛00，观众常称\"凌姐\""));
-        assert_eq!(global, None);
-        assert!(!summary.contains("{\"summary\""));
+        assert_eq!(reply.room_memory.as_deref(), Some("主播久远凛00，观众常称\"凌姐\""));
+        assert_eq!(reply.global_memory, None);
+        assert!(!reply.summary.contains("{\"summary\""));
     }
 
     #[test]
     fn parse_reply_repairs_unescaped_quotes_and_raw_newlines() {
         let content = "{\"summary\":\"主播说\"好的\"然后笑了\n下一行\",\"roomMemory\":\"  \"}";
-        let (summary, room, global) = parse_reply(content);
-        assert_eq!(summary, "主播说\"好的\"然后笑了\n下一行");
-        assert_eq!(room, None);
-        assert_eq!(global, None);
+        let reply = parse_reply(content);
+        assert_eq!(reply.summary, "主播说\"好的\"然后笑了\n下一行");
+        assert_eq!(reply.room_memory, None);
+        assert_eq!(reply.global_memory, None);
     }
 
     #[test]
     fn parse_reply_does_not_display_unparseable_json_object() {
-        let (summary, room, global) = parse_reply("{\"summary\":");
-        assert_eq!(summary, "");
-        assert_eq!(room, None);
-        assert_eq!(global, None);
+        let reply = parse_reply("{\"summary\":");
+        assert_eq!(reply.summary, "");
+        assert_eq!(reply.room_memory, None);
+        assert_eq!(reply.global_memory, None);
     }
 
     #[test]
     fn lifecycle_marks_stream_ended_and_resets_on_new_live_session() {
         let mut status = InternalAiStatus::default();
         apply_live_lifecycle(&mut status, Some(1001), "live", 1001);
-        status.last_window_end = 1_000;
+        status.schedule.start = Some(1_000);
+        status.editable_id = Some("previous".into());
 
         apply_live_lifecycle(&mut status, Some(1001), "preparing", 1001);
         assert_eq!(status.lifecycle_room_id, Some(1001));
         assert!(status.stream_ended);
         assert!(!status.ending_summary_done);
-        assert_eq!(status.last_window_end, 1_000);
+        assert_eq!(status.schedule.start, Some(1_000));
 
         // 重复下播事件不重置总结状态
         status.ending_summary_done = true;
@@ -1697,7 +1768,8 @@ mod tests {
         assert_eq!(status.lifecycle_room_id, Some(1001));
         assert!(!status.stream_ended);
         assert!(!status.ending_summary_done);
-        assert_eq!(status.last_window_end, 0);
+        assert_eq!(status.schedule.start, None);
+        assert_eq!(status.editable_id, None);
         assert_eq!(status.next_attempt_at, 0);
     }
 

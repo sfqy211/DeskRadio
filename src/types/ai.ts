@@ -30,6 +30,7 @@ export interface AiInsight {
   id: string;
   roomId: number;
   createdAt: number; // unix secs
+  updatedAt?: number; // 最近一次原位修订的 Unix 秒
   kind: string;      // "summary" | "note" | "alert"
   text: string;
   source: "internal" | "mcp" | string;
@@ -53,6 +54,9 @@ export interface InternalAiConfig {
   model: string;
   inputMode: "danmaku" | "danmaku+transcript";
   intervalSeconds: number;
+  smartTrigger: boolean;
+  minDanmaku: number;
+  maxDanmaku: number;
   /** 每次解读时附带当前直播画面帧（需多模态模型） */
   includeFrame: boolean;
   /** 自定义内置解读提示词；空字符串使用默认模板 */
@@ -69,6 +73,8 @@ export interface InternalAiStatus {
   lastError?: string | null;
   lastRoomId?: number | null;
   lastUsage?: InternalAiUsage | null;
+  pendingDanmaku?: number | null;
+  lastTrigger?: "interval" | "limit" | "peak" | "end" | null;
 }
 
 /** 内置 AI 连接测试结果 */
