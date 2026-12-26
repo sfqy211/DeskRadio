@@ -4,12 +4,11 @@ import { createFrameProcessor, type BackgroundFrame } from "./frame";
 interface BackgroundPort {
   sample: () => Promise<BackgroundGrid | null>;
   onTheme: (theme: BackgroundTheme) => void;
-  onFrame: (frame: BackgroundFrame) => void;
   onSceneChange: () => void;
 }
 
-// 同时最多处理一份采样。只把亮度网格交给界面，毛玻璃的更新与采样周期无关。
-export function startBackgroundRuntime({ sample, onTheme, onFrame, onSceneChange }: BackgroundPort) {
+// 同时最多处理一份采样。只把整窗配色交给界面，毛玻璃的更新与采样周期无关。
+export function startBackgroundRuntime({ sample, onTheme, onSceneChange }: BackgroundPort) {
   let stopped = false;
   let timer = 0;
   let movingUntil = 0;
@@ -79,7 +78,6 @@ export function startBackgroundRuntime({ sample, onTheme, onFrame, onSceneChange
         onTheme(latest);
       }
     }
-    if (frame) onFrame(frame);
     unchanged = frame ? 0 : unchanged + 1;
     return unchanged >= 6 ? 500 : frame?.largeChange ? 120 : 200;
   }

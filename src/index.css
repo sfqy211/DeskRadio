@@ -185,30 +185,31 @@ textarea,
   --panel-bg: color-mix(in srgb, var(--app-surface) 94%, transparent);
 }
 
-[data-glass] [data-local-ink="dark"] {
+/* 玻璃上的普通文字共用一种字色。用四向短阴影勾边，避免细字被描边吃掉。 */
+.danmaku-window[data-glass] {
   --ink: rgb(16 16 16);
-  --ink-muted: rgb(36 36 36);
-  --reading-shadow: 0 1px 2px rgb(255 255 255 / 48%), 0 0 1px rgb(255 255 255 / 55%);
+  --ink-muted: var(--ink);
+  --ink-edge: rgb(255 255 255 / 42%);
+  --reading-shadow: -.55px 0 1px var(--ink-edge), .55px 0 1px var(--ink-edge),
+    0 -.55px 1px var(--ink-edge), 0 .55px 1px var(--ink-edge);
+  color: var(--ink);
+  text-shadow: var(--reading-shadow);
 }
-[data-glass] [data-local-ink="light"],
-[data-glass][data-reading-veil] [data-local-ink],
-[data-glass][data-reading-veil] {
+.dark .danmaku-window[data-glass] {
   --ink: rgb(255 255 255);
-  --ink-muted: rgb(242 242 242);
-  --reading-shadow: 0 1px 2px rgb(0 0 0 / 65%), 0 0 1px rgb(0 0 0 / 70%);
+  --ink-edge: rgb(0 0 0 / 44%);
 }
-/* 整条消息（包括换行）使用同一种字色。保留勋章、气泡和付费消息的专属样式。 */
-[data-glass].danmaku-window [data-local-text],
-[data-glass][data-reading-veil] :is(.danmaku-message:not(.danmaku-message-bubble), .video-timeline-line, .video-timeline-heading, .danmaku-window-titlebar > span) {
+.danmaku-window[data-glass] :is(.danmaku-message:not(.danmaku-message-bubble), .video-timeline-line) {
   --dm-text: var(--ink);
   --dm-muted: var(--ink);
   --dm-entry-text: var(--ink);
   --dm-count: var(--ink);
-  color: var(--ink);
   text-shadow: var(--reading-shadow);
+  color: var(--ink);
 }
-[data-glass][data-reading-veil] {
-  background: rgb(10 14 21 / 38%);
+/* 自带底色的卡片、菜单与徽章不继承玻璃文字的反色描边。 */
+[data-glass] :is(.panel-shell, .danmaku-context-menu, .danmaku-message-bubble, .danmaku-medal-badge, .danmaku-price-chip) {
+  text-shadow: none;
 }
 [data-glass] .video-timeline-line.is-current {
   font-weight: 600;
@@ -216,9 +217,9 @@ textarea,
   background-color: rgb(var(--brand-rgb) / 0.14);
 }
 
-/* 局部字色由采样帧决定。空闲按钮不要因换色反复启动逐帧过渡；
+/* 空闲按钮不要因换色反复启动逐帧过渡；
    鼠标悬停的反馈、窗口隐身淡出和吸附动画各自保留。 */
-[data-glass] [data-local-ink].transition:not(:hover) {
+[data-glass] button.transition:not(:hover) {
   transition-property: opacity, transform, box-shadow;
 }
 /* 输入区沿用底栏的系统玻璃，仅用轻微明暗差和内描边标示编辑范围。
@@ -247,10 +248,7 @@ textarea,
 [data-glass] .danmaku-compose-field > button:disabled {
   color: var(--ink-muted);
 }
-[data-glass] .danmaku-window-audio span[data-local-ink] {
-  color: var(--ink-muted);
-}
-[data-glass]:not([data-custom-accent]) [data-local-ink]:is(.is-active, .text-brand) {
+[data-glass]:not([data-custom-accent]) button:is(.is-active, .text-brand) {
   color: color-mix(in srgb, rgb(var(--brand-rgb)) 58%, var(--ink));
 }
 [data-adaptive] {
@@ -306,24 +304,29 @@ textarea,
   display: none;
 }
 
-/* ── 榜前三徽章：与粉丝牌保持一致的圆角与紧凑尺寸 ──
-   共享组件以内联样式写死 18px 高和 0 4px 内边距，这里用更高的选择器
-   收敛为粉丝牌同款 4px 圆角、11px 字号、1.25 行高与随字号缩放的内边距；
-   底色改参考图的低饱和纯色（黄/灰/橙粉），配黑字，去掉高饱和渐变。 */
+/* 榜前三单独配色，避免正文的反色描边在徽章内部形成黑边。 */
 span.danmaku-contribution-rank {
   height: auto !important;
   padding: 0.09em 0.45em !important;
   border-radius: 4px;
-  color: #000000;
   line-height: 1.25;
-  background-image: none;
-  background-color: #fdb492;
+  text-shadow: none;
+  color: #733717;
+  background: #ffcfb3;
 }
-span.danmaku-contribution-rank-1 {
-  background-color: #ffdd33;
+span.danmaku-contribution-rank-1 { color: #674500; background: #ffe38b; }
+span.danmaku-contribution-rank-2 { color: #35445c; background: #dfe6ef; }
+:is(.dark, .danmaku-message[data-theme="dark"]) span.danmaku-contribution-rank {
+  color: #ffc39f;
+  background: #583625;
 }
-span.danmaku-contribution-rank-2 {
-  background-color: #dddddd;
+:is(.dark, .danmaku-message[data-theme="dark"]) span.danmaku-contribution-rank-1 {
+  color: #ffe18a;
+  background: #51401c;
+}
+:is(.dark, .danmaku-message[data-theme="dark"]) span.danmaku-contribution-rank-2 {
+  color: #e3ebf6;
+  background: #394454;
 }
 
 /* ── 行内元素统一高度 ──

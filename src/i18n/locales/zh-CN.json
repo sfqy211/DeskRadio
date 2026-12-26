@@ -960,7 +960,7 @@
       "slow": "慢",
       "customSpeed": "自定义 · {{value}} ms",
       "followBackground": "跟随背景",
-      "backgroundHint": "在 Windows 上使用系统毛玻璃。每条普通弹幕和字幕按背景明暗选择一种字色，拖动窗口时也会随背景调整。",
+      "backgroundHint": "在 Windows 上使用系统毛玻璃。全窗文字随背景明暗统一切换黑白，搭配轻微反色描边。拖动时也会持续调整。",
       "appearance": "弹幕窗外观",
       "appearanceHint": "强调色与功能栏形态改动即时生效并保存。",
       "accent": "强调色",

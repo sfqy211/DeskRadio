@@ -7,9 +7,6 @@ interface FilteredSample extends BackgroundTheme {
 export interface BackgroundFrame {
   theme: BackgroundTheme;
   largeChange: boolean;
-  columns: number;
-  rows: number;
-  lightness: Float32Array<ArrayBuffer>;
 }
 
 type RGB = BackgroundTheme["color"];
@@ -31,47 +28,17 @@ export function filterSample(previous: FilteredSample | null, sample: Background
     return next;
   });
   if (!changed) return previous;
-  // 平均色只给菜单和原生控件提供基础主题。窗口底色由系统合成器实时处理。
-  const color = sum.map(value => Math.round(value / (columns * rows))) as RGB;
-  const grid = { columns, rows, rgb: filtered };
-  if (previous && color.every((v, i) => Math.abs(v - previous.color[i]) <= 3)) {
-    return { ...previous, grid };
+  // 亮底占明显多数才切到黑字，明暗各半时优先白字。用不同的进入和退出
+  // 阈值，防止拖过分界线或视频亮度小幅波动时整个窗口反复闪烁。
+  const count = columns * rows;
+  let bright = 0;
+  for (let i = 0; i < filtered.length; i += 3) {
+    if (luminance(filtered[i], filtered[i + 1], filtered[i + 2]) >= 0.24) bright++;
   }
-  // 深浅标志只决定文字明暗方向和原生控件样式。黑白文字等对比度点约为 0.179。
-  const lightness = luminance(...color);
-  const threshold = previous ? (previous.mode === "dark" ? 0.205 : 0.155) : 0.179;
-  return { grid, color, mode: lightness < threshold ? "dark" : "light" };
-}
-
-// 在小网格上做可分离的高斯近似，边缘重复最近颜色，避免四周出现暗边。
-// 这里只估计毛玻璃下的亮度，不生成背景图或字形遮罩。
-function smoothGrid({ columns, rows, rgb }: BackgroundGrid) {
-  const pixels = new Uint8ClampedArray(rgb.length);
-  const horizontal = new Float32Array(rgb.length);
-  const weights = [1, 4, 6, 4, 1];
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < columns; x++) {
-      const dest = (y * columns + x) * 3;
-      for (let k = -2; k <= 2; k++) {
-        const src = (y * columns + Math.max(0, Math.min(columns - 1, x + k))) * 3;
-        for (let c = 0; c < 3; c++) horizontal[dest + c] += rgb[src + c] * weights[k + 2] / 16;
-      }
-    }
-  }
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < columns; x++) {
-      const dest = (y * columns + x) * 3;
-      for (let c = 0; c < 3; c++) {
-        let sum = 0;
-        for (let k = -2; k <= 2; k++) {
-          const src = (Math.max(0, Math.min(rows - 1, y + k)) * columns + x) * 3;
-          sum += horizontal[src + c] * weights[k + 2];
-        }
-        pixels[dest + c] = sum / 16;
-      }
-    }
-  }
-  return pixels;
+  const threshold = previous?.mode === "light" ? 0.62 : 0.72;
+  const mode = bright / count >= threshold ? "light" : "dark";
+  const color = sum.map(value => Math.round(value / count)) as RGB;
+  return { grid: { columns, rows, rgb: filtered }, color, mode };
 }
 
 export function createFrameProcessor() {
@@ -87,13 +54,6 @@ export function createFrameProcessor() {
       largeChange = difference > sample.rgb.length * 65;
     }
     previous = next;
-    const { columns, rows } = next.grid;
-    const pixels = smoothGrid(next.grid);
-    const lightness = new Float32Array(columns * rows);
-    for (let i = 0; i < lightness.length; i++) {
-      const offset = i * 3;
-      lightness[i] = luminance(pixels[offset], pixels[offset + 1], pixels[offset + 2]);
-    }
-    return { columns, rows, largeChange, lightness, theme: { color: next.color, mode: next.mode } };
+    return { largeChange, theme: { color: next.color, mode: next.mode } };
   };
 }

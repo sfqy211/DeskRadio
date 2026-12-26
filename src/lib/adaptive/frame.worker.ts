@@ -7,6 +7,5 @@ self.onmessage = ({ data }: MessageEvent<BackgroundGrid | null>) => {
     processFrame = createFrameProcessor();
     return;
   }
-  const frame = processFrame(data);
-  self.postMessage(frame, { transfer: frame ? [frame.lightness.buffer] : [] });
+  self.postMessage(processFrame(data));
 };
