@@ -157,6 +157,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -500,6 +501,8 @@ pub fn run() {
             commands::room::remove_room,
             commands::room::set_live_audio_playback,
             commands::room::get_room_info,
+            commands::live_frame::capture_live_snapshot,
+            commands::live_frame::copy_live_snapshot,
             commands::room::get_rooms,
             commands::room::get_live_time,
             commands::room::is_mock_enabled,

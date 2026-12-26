@@ -15,6 +15,7 @@ import { PanelShell } from "@/components/ui/DanmakuPanel";
 import { LiveAppearancePanel } from "@/components/danmaku/LiveAppearancePanel";
 import { FilterPanel } from "@/components/danmaku/FilterPanel";
 import { LiveCaptions } from "@/components/danmaku/LiveCaptions";
+import { LiveSnapshotButton } from "@/components/danmaku/LiveSnapshotButton";
 import { DanmakuStreamStatus } from "@/components/danmaku/DanmakuStreamStatus";
 import {
   LiveRoomContent,
@@ -324,19 +325,24 @@ export function DanmakuPage() {
       switcher={<RoomSwitcher roomId={roomId} />}
       audio={{
         ...audio,
-        tabs: isWideLayout ? (
-          <button
-            type="button"
-            aria-label={translate("liveWindow.aiTab")}
-            aria-pressed={askingAi}
-            onClick={() => changeRoomTab(askingAi ? "danmaku" : "ai")}
-            className={`rounded px-2 py-1 text-xs ${askingAi ? "bg-brand/10 text-brand" : "text-ink-muted hover:bg-brand/10"}`}
-            title={askingAi ? translate("liveWindow.aiBack") : translate("liveWindow.aiTitle")}
-          >
-            {translate("liveWindow.aiTab")}
-          </button>
-        ) : (
-          <LiveRoomTabs activeTab={activeRoomTab} onChange={changeRoomTab} />
+        tabs: (
+          <>
+            {roomId !== null && <LiveSnapshotButton key={roomId} roomId={roomId} />}
+            {isWideLayout ? (
+              <button
+                type="button"
+                aria-label={translate("liveWindow.aiTab")}
+                aria-pressed={askingAi}
+                onClick={() => changeRoomTab(askingAi ? "danmaku" : "ai")}
+                className={`rounded px-2 py-1 text-xs ${askingAi ? "bg-brand/10 text-brand" : "text-ink-muted hover:bg-brand/10"}`}
+                title={askingAi ? translate("liveWindow.aiBack") : translate("liveWindow.aiTitle")}
+              >
+                {translate("liveWindow.aiTab")}
+              </button>
+            ) : (
+              <LiveRoomTabs activeTab={activeRoomTab} onChange={changeRoomTab} />
+            )}
+          </>
         ),
         status: <DanmakuStreamStatus roomId={roomId} showMessageCounts={isWideLayout} />,
       }}

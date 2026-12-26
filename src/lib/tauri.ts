@@ -19,6 +19,7 @@ import type {
   FavResourcePage,
   GiftBagItem,
   GiftConfig,
+  LiveSnapshot,
   SearchVideoPage,
   SubtitleLine,
   VideoComment,
@@ -135,6 +136,8 @@ export const tauriCommands = {
     reorderRooms: (roomIds: number[]) => invoke<void>("reorder_rooms", { roomIds }),
     getFollowLives: () => invoke<SearchRoomResult[]>("get_follow_lives"),
     getInfo: (roomId: number) => invoke<RoomInfo>("get_room_info", { roomId }),
+    captureSnapshot: (roomId: number) => invoke<LiveSnapshot>("capture_live_snapshot", { roomId }),
+    copySnapshot: (imageBase64: string) => invoke<void>("copy_live_snapshot", { imageBase64 }),
     openDanmaku: (roomId: number) => invoke<void>("open_danmaku_window", { roomId }),
     /** 进入直播间上报（设置 receive.entryAction 开启时生效；虚拟直播间与匿名模式在 Rust/前端侧跳过） */
     entryAction: (roomId: number) => invoke<void>("room_entry_action", { roomId }),

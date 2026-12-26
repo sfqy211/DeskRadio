@@ -8,6 +8,7 @@ pub mod auth;
 pub mod danmaku;
 pub mod download;
 pub mod gift;
+pub mod live_frame;
 pub mod log;
 pub mod message_template;
 pub mod proxy;

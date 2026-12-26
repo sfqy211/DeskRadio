@@ -33,10 +33,11 @@ export function LiveRoomTabs({
   const danmakuValue = compactCount(danmakuCount);
   const giftValue = formatGiftTotal(giftTotal);
 
-  const tabs: { key: LiveRoomTab; label: string; content: ReactNode }[] = [
+  const tabs: { key: LiveRoomTab; label: string; value?: string; content: ReactNode }[] = [
     {
       key: "danmaku",
       label: t("messages"),
+      value: danmakuValue,
       content: (
         <>
           <MessageSquare className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
@@ -47,6 +48,7 @@ export function LiveRoomTabs({
     {
       key: "gift",
       label: translate("liveWindow.gifts"),
+      value: giftValue,
       content: (
         <>
           <Gift className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
@@ -68,14 +70,14 @@ export function LiveRoomTabs({
       role="tablist"
       aria-label={translate("liveWindow.contentTabs")}
     >
-      {tabs.map(({ key, label, content }) => (
+      {tabs.map(({ key, label, value, content }) => (
         <button
           key={key}
           type="button"
           role="tab"
           aria-selected={activeTab === key}
           aria-label={label}
-          title={label}
+          title={value ? `${label} · ${value}` : label}
           onClick={() => onChange(key)}
           className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
             activeTab === key ? "bg-brand/10 text-brand" : "text-ink-muted"

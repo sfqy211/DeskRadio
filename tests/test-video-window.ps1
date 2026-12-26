@@ -601,6 +601,20 @@ assert(durationStatRow && durationStatRow.textContent === '', '无数据项保�
 statusButton.click(); await settle();
 assert(!document.querySelector('.danmaku-window-status-popup.is-open'), '再次点击收起合并面板');
 '@
+    Assert-Page @'
+const snapshotCount = () => videoTest.calls.filter(c => c.command === 'capture_live_snapshot').length;
+assert(snapshotCount() === 0, '进入房间不自动抓帧');
+button('查看直播画面').click(); await settle(); await settle();
+const preview = document.querySelector('[role="dialog"] img');
+assert(preview?.naturalWidth === 640 && preview.naturalHeight === 360, '展示已解码的直播快照');
+assert(!videoTest.calls.some(c => c.command === 'copy_live_snapshot'), '仅预览时不写入剪贴板');
+button('刷新画面').click(); await settle(); await settle();
+document.querySelector('[role="dialog"] .panel-btn-primary').click(); await settle();
+const copied = videoTest.calls.find(c => c.command === 'copy_live_snapshot');
+assert(copied.args.imageBase64 === preview.src.split(',')[1] && snapshotCount() === 2, '复制显示中的原图，避免额外抓帧');
+button('关闭').click(); await settle();
+assert(!document.querySelector('[role="dialog"] img'), '关闭快照后恢复直播页');
+'@
     Invoke-Browser set viewport 720 640
     Assert-Page @'
 await settle();

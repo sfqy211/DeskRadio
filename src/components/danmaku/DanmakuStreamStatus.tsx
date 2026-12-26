@@ -14,6 +14,7 @@ import {
 import { useTranslation } from "@/i18n";
 import { compactCount, computeGiftTotal, formatGiftTotal } from "@/lib/danmaku-stats";
 import { useLiveDuration } from "@/hooks/useLiveDuration";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { usePanelDismiss } from "@/hooks/usePanelDismiss";
 import {
   DEFAULT_STATUS_BAR_MERGED,
@@ -80,8 +81,9 @@ export const DanmakuStreamStatus = memo(function DanmakuStreamStatus({
     totalLikeCount: compactCount(totalLikeCount),
   };
 
-  const standaloneItems = STATUS_BAR_ITEMS.filter((key) => !mergedConfig[key]);
-  const mergedItems = STATUS_BAR_ITEMS.filter((key) => mergedConfig[key]);
+  const compact = useMediaQuery("(max-width: 319px)");
+  const standaloneItems = compact ? [] : STATUS_BAR_ITEMS.filter((key) => !mergedConfig[key]);
+  const mergedItems = compact ? STATUS_BAR_ITEMS : STATUS_BAR_ITEMS.filter((key) => mergedConfig[key]);
   usePanelDismiss({ open: open && mergedItems.length > 0, onClose: close, ignoreRef: hostRef });
 
   return (

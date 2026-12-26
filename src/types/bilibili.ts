@@ -252,6 +252,13 @@ export interface UrlInfo {
   extra: string;
 }
 
+export interface LiveSnapshot {
+  roomId: number;
+  source: "live" | "keyframe";
+  capturedAt: number | null;
+  imageBase64: string;
+}
+
 export interface StreamInfo {
   currentQn: number;
   acceptQn: number[];

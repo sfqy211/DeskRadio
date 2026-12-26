@@ -46,6 +46,22 @@ mockIPC(async (command, args: any) => {
     case "ai_get_permission_mode": return "autonomous";
     case "ai_get_watch_max_minutes": return 240;
     case "ai_ask": return "本轮观众正在讨论比赛阵容。";
+    case "capture_live_snapshot": {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 360;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "#1e445c";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "white";
+      ctx.font = "32px sans-serif";
+      ctx.fillText(String(args.roomId), 24, 54);
+      return {
+        roomId: args.roomId, source: "live", capturedAt: Math.floor(Date.now() / 1000),
+        imageBase64: canvas.toDataURL("image/jpeg").split(",")[1],
+      };
+    }
+    case "copy_live_snapshot": return;
     case "set_locale":
       if (localeSaveError) throw "LOCALE_SAVE_FAILED";
       await changeSavedLocale(args.locale);

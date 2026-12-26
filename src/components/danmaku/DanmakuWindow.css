@@ -75,6 +75,43 @@
   padding-left: 6px;
   border-left: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
 }
+/* 先收缩计数，再压缩页签间距，给相机和状态按钮留出空间。 */
+.danmaku-window-audio .danmaku-room-tabs {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.danmaku-room-tabs button svg {
+  flex-shrink: 0;
+}
+.danmaku-room-tabs .tabular-nums {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 389px) {
+  .danmaku-room-tabs {
+    margin: 0;
+    padding-left: 2px;
+  }
+  .danmaku-room-tabs button {
+    padding-inline: 4px;
+  }
+  .danmaku-room-tabs .tabular-nums {
+    display: none;
+  }
+}
+@media (max-width: 319px) {
+  .danmaku-window-audio:has(.danmaku-room-tabs) {
+    gap: 1px;
+    padding-inline: 4px;
+  }
+  .danmaku-window-audio [role="status"] {
+    max-width: 48px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
 .danmaku-window-audio > .numeric {
   margin-left: auto;
   color: var(--ink-muted);
@@ -122,6 +159,8 @@
   z-index: 30;
   display: none;
   min-width: 136px;
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
   padding: 6px 8px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--app-surface) 84%, transparent);
