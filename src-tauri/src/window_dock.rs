@@ -321,7 +321,7 @@ fn enter_dock(app: &AppHandle, window: &WebviewWindow, side: DockSide) {
 /// 前端收到 "expanded" 事件后先准备 DOM（卸载收缩条、挂载隐藏态的主内容），
 /// 再回调 dock_apply_expand 命令执行真正的 set_size/set_position，
 /// 避免窗口已扩大但收缩条仍在渲染导致的闪现。
-/// 后端同时 spawn 一个 300ms 兜底任务，防止前端无响应时窗口永久停留在收缩态。
+/// 后端同时 spawn 一个 1s 兜底任务，防止前端无响应时窗口永久停留在收缩态。
 fn expand_dock(app: &AppHandle, window: &WebviewWindow) {
     let state = app.state::<AppState>();
     let label = window.label().to_string();
@@ -963,8 +963,7 @@ fn start_polling(window: &WebviewWindow, app: &AppHandle) {
                                     d.phase = DockPhase::Collapsing;
                                     drop(docks);
                                     emit_dock_changed(&app_handle, &label, "collapsing", Some(side));
-                                    // 兜底：前端依赖 transform transitionend 回调 dock_collapse，
-                                    // 任何样式覆盖/动画被禁用都可能丢事件；1s 后仍在 Collapsing
+                                    // 兜底：若前端动画结束后未能回调 dock_collapse，1s 后仍在 Collapsing
                                     // 则后端自行收起（collapse_dock 会复核光标仍在窗外）。
                                     let fallback_app = app_handle.clone();
                                     let fallback_label = label.clone();

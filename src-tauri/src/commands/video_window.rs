@@ -165,6 +165,8 @@ pub async fn open_video_danmaku_window(
         .max_inner_size(ws::DANMAKU_MAX_W, ws::DANMAKU_MAX_H)
         .visible(false);
         let window = builder.build().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "windows")]
+        crate::window_shell::install_borderless_frame(&window).map_err(|e| e.to_string())?;
         crate::brand_icon::apply_to_window(&app, &window);
         // 先隐藏创建并按保存值定位，再显示：不显式定位时 Windows 按级联规则摆放
         // 新窗口，每次重开都向右下偏移（与直播弹幕窗同一坑，见 create_danmaku_window）

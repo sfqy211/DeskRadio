@@ -520,6 +520,7 @@ pub fn run() {
             commands::room::get_danmaku_input_only,
             commands::room::sample_background_grid,
             window_shell::set_danmaku_glass,
+            window_shell::set_danmaku_glass_clip,
             commands::room::set_danmaku_input_only,
             commands::room::set_danmaku_input_only_emotes,
             shortcuts::get_shortcut_errors,

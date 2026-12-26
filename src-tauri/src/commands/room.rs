@@ -348,6 +348,8 @@ async fn create_danmaku_window(
         .visible(false)
         .build()
         .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "windows")]
+    crate::window_shell::install_borderless_frame(&window).map_err(|e| e.to_string())?;
     crate::brand_icon::apply_to_window(app, &window);
 
     if let Some((x, y)) = saved.position {
