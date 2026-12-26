@@ -37,6 +37,11 @@ export interface AiInsight {
   model?: string;
 }
 
+export interface AiQuestionTurn {
+  question: string;
+  answer: string;
+}
+
 /** 最近一次内置解读请求的 token 用量 */
 export interface InternalAiUsage {
   promptTokens: number;

@@ -609,6 +609,7 @@ pub fn run() {
             ai::commands::ai_mcp_regenerate_token,
             ai::commands::ai_insights_list,
             ai::commands::ai_insights_clear,
+            ai::commands::ai_ask,
             ai::commands::ai_internal_config_get,
             ai::commands::ai_internal_config_set,
             ai::commands::ai_internal_status,

@@ -4,6 +4,7 @@ import { useTranslation } from "@/i18n";
 import { formatDate } from "@/i18n/format";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { tauriCommands } from "@/lib/tauri";
+import { useAiQuestionStore } from "@/stores/ai-question-store";
 import type { AiInsight } from "@/types/ai";
 
 /** 列表最多保留的解读条数（新消息从顶部插入） */
@@ -28,6 +29,7 @@ export function AiInsightsPanel({
 }) {
   const { t } = useTranslation("desktop");
   const [insights, setInsights] = useState<AiInsight[]>([]);
+  const questions = useAiQuestionStore((state) => state.questions);
   const [loading, setLoading] = useState(true);
   const listRef = useRef<HTMLDivElement | null>(null);
   const historyRequest = useRef(0);
@@ -73,15 +75,21 @@ export function AiInsightsPanel({
     });
   }, { onReady: loadHistory });
 
-  // 新解读到达时若用户停留在顶部则贴顶显示，避免被新内容顶离视口
-  const topId = insights[0]?.id;
+  const cards = [...questions, ...insights].sort((a, b) => b.createdAt - a.createdAt);
+  // 提问时回到顶部查看回答；自动解读到达时保留用户的阅读位置。
+  const topId = cards[0]?.id;
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
     if (el.scrollTop <= 4) el.scrollTop = 0;
   }, [topId]);
+  const latestQuestion = questions[0]?.id;
+  useEffect(() => {
+    if (latestQuestion && listRef.current) listRef.current.scrollTop = 0;
+  }, [latestQuestion]);
 
   const handleClear = () => {
+    useAiQuestionStore.getState().reset(roomId);
     historyRequest.current++;
     setLoading(false);
     void tauriCommands.ai.insightsClear(roomId).catch((error) => {
@@ -95,7 +103,7 @@ export function AiInsightsPanel({
       className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       onMouseDown={onBlankMouseDown}
     >
-      {insights.length === 0 ? (
+      {cards.length === 0 ? (
         <div className="pointer-events-none flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-5 text-center">
           <Sparkles className="h-6 w-6 text-ink-muted opacity-60" />
           <p className="text-xs text-ink-muted">{t("liveWindow.aiTitle")}</p>
@@ -124,7 +132,25 @@ export function AiInsightsPanel({
             className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-2"
             onMouseDown={onBlankMouseDown}
           >
-            {insights.map((insight) => (
+            {cards.map((insight) => "question" in insight ? (
+              <div
+                key={insight.id}
+                className="rounded-md border border-brand/20 bg-brand/5 px-2 py-1.5 text-xs leading-relaxed"
+                onMouseDown={onBlankMouseDown}
+              >
+                <div className="mb-1 flex items-center gap-1.5 text-[11px] text-ink-muted">
+                  <span className="font-medium text-brand">{t("liveWindow.aiMyQuestion")}</span>
+                  <span className="tabular-nums">{formatInsightTime(insight.createdAt)}</span>
+                </div>
+                <p className="whitespace-pre-wrap break-words font-medium text-ink">{insight.question}</p>
+                <div className="mt-1.5 flex items-start gap-1.5 border-t border-brand/15 pt-1.5">
+                  <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" aria-hidden="true" />
+                  <p aria-live="polite" className="min-w-0 whitespace-pre-wrap break-words text-ink">
+                    {insight.answer || t("liveWindow.aiThinking")}
+                  </p>
+                </div>
+              </div>
+            ) : (
               <div
                 key={insight.id}
                 className="rounded-md border border-subtle bg-black/[0.02] px-2 py-1.5 dark:bg-white/[0.03]"

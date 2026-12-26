@@ -45,6 +45,7 @@ mockIPC(async (command, args: any) => {
     case "ai_mcp_status": return { running: false, endpoint: "" };
     case "ai_get_permission_mode": return "autonomous";
     case "ai_get_watch_max_minutes": return 240;
+    case "ai_ask": return "本轮观众正在讨论比赛阵容。";
     case "set_locale":
       if (localeSaveError) throw "LOCALE_SAVE_FAILED";
       await changeSavedLocale(args.locale);

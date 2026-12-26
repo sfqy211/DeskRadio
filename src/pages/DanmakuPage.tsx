@@ -1,5 +1,5 @@
 import { useTranslation } from "@/i18n";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -32,10 +32,12 @@ import { useLiveEmoticons } from "@/hooks/useLiveEmoticons";
 import { useDanmakuWindowAppearance } from "@/hooks/useDanmakuWindowAppearance";
 import { usePanelDismiss } from "@/hooks/usePanelDismiss";
 import { DanmakuInput } from "@/components/danmaku/DanmakuInput";
+import { AiQuestionInput } from "@/components/danmaku/AiQuestionInput";
 import { DanmakuWindow } from "@/components/danmaku/DanmakuWindow";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { tauriCommands } from "@/lib/tauri";
 import { useDanmakuStore } from "@/stores/danmaku-store";
+import { useAiQuestionStore } from "@/stores/ai-question-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import type { Emoticon } from "@/types/bilibili";
 
@@ -171,10 +173,19 @@ export function DanmakuPage() {
   const compactBar = (danmakuWindow?.functionBar ?? "pinned") === "compact";
   const isWideLayout = useMediaQuery(WIDE_LAYOUT_QUERY);
   const [activeRoomTab, setActiveRoomTab] = useState<LiveRoomTab>("danmaku");
-  // 宽窗双列时无页签；只有 AI 视图需要保留页签以便切回
-  const showRoomTabs = !isWideLayout || activeRoomTab === "ai";
+  const askingAi = activeRoomTab === "ai";
   const [barMenuOpen, setBarMenuOpen] = useState(false);
   useEffect(() => { setBarMenuOpen(false); }, [roomId]);
+  const liveMarker = useDanmakuStore((state) => state.liveMarkerTs);
+  useLayoutEffect(() => {
+    useAiQuestionStore.getState().reset(roomId);
+  }, [roomId, liveMarker]);
+
+  const changeRoomTab = (tab: LiveRoomTab) => {
+    setActivePanel(null);
+    setBarMenuOpen(false);
+    setActiveRoomTab(tab);
+  };
 
   // 直播与视频弹幕窗共用背景自适应配色和独立强调色。
   const appearanceStyle = useDanmakuWindowAppearance();
@@ -286,13 +297,15 @@ export function DanmakuPage() {
           <>
             {/* 紧凑栏没有底色，输入框只靠一圈中性浅灰描边划出边界；描边深浅由 --field-ring-a
                 跟着「不透明度」设置走：设置越高（窗口越实）描边越浅，越低（越透）描边越深 */}
-            <DanmakuInput value={message} onChange={setMessage} onSend={(draft) => void handleSend(draft)} maxLength={40}
-              history={sendHistoryItems}
-              fullscreenSessionKey={fullscreenSessionKey} onFullscreenInputActiveChange={setFullscreenInputActive}
-              aria-label={t("sendLive")} disabled={isAnonymous}
-              style={{ "--field-ring-a": inputOnlyRingAlpha } as React.CSSProperties}
-              className="min-w-0 flex-1 rounded bg-transparent px-2 py-1.5 text-sm outline-none ring-1 ring-inset ring-[rgb(148_163_184_/_var(--field-ring-a))] focus:ring-brand/70"
-            />
+            {askingAi ? <AiQuestionInput key={roomId} roomId={roomId ?? 0} compact /> : (
+              <DanmakuInput value={message} onChange={setMessage} onSend={(draft) => void handleSend(draft)} maxLength={40}
+                history={sendHistoryItems}
+                fullscreenSessionKey={fullscreenSessionKey} onFullscreenInputActiveChange={setFullscreenInputActive}
+                aria-label={t("sendLive")} disabled={isAnonymous}
+                style={{ "--field-ring-a": inputOnlyRingAlpha } as React.CSSProperties}
+                className="min-w-0 flex-1 rounded bg-transparent px-2 py-1.5 text-sm outline-none ring-1 ring-inset ring-[rgb(148_163_184_/_var(--field-ring-a))] focus:ring-brand/70"
+              />
+            )}
             {/* 拖动 + 恢复完整窗口二合一：按住移动超过 4px 就走系统拖动，
                 松手前没产生位移就算一次点击，回到完整窗口 */}
             <button
@@ -311,12 +324,23 @@ export function DanmakuPage() {
       switcher={<RoomSwitcher roomId={roomId} />}
       audio={{
         ...audio,
-        tabs: showRoomTabs ? (
-          <LiveRoomTabs activeTab={activeRoomTab} onChange={setActiveRoomTab} />
-        ) : undefined,
-        status: <DanmakuStreamStatus roomId={roomId} showMessageCounts={!showRoomTabs} />,
+        tabs: isWideLayout ? (
+          <button
+            type="button"
+            aria-label={translate("liveWindow.aiTab")}
+            aria-pressed={askingAi}
+            onClick={() => changeRoomTab(askingAi ? "danmaku" : "ai")}
+            className={`rounded px-2 py-1 text-xs ${askingAi ? "bg-brand/10 text-brand" : "text-ink-muted hover:bg-brand/10"}`}
+            title={askingAi ? translate("liveWindow.aiBack") : translate("liveWindow.aiTitle")}
+          >
+            {translate("liveWindow.aiTab")}
+          </button>
+        ) : (
+          <LiveRoomTabs activeTab={activeRoomTab} onChange={changeRoomTab} />
+        ),
+        status: <DanmakuStreamStatus roomId={roomId} showMessageCounts={isWideLayout} />,
       }}
-      footer={
+      footer={askingAi ? <AiQuestionInput key={roomId} roomId={roomId ?? 0} /> : (
         /* 发送栏 */
         <div data-interactive="" className="danmaku-bg-panel relative px-3 py-2">
           {sendError && (
@@ -482,7 +506,7 @@ export function DanmakuPage() {
               </button>
             </div>
           </div>
-      }
+      )}
     >
       {(win) => (
       <>

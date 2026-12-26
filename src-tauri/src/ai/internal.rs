@@ -11,6 +11,7 @@ use std::sync::MutexGuard;
 use std::time::Duration;
 use tauri::{Emitter, Manager};
 
+pub(super) mod question;
 mod trigger;
 use trigger::{Schedule, Trigger};
 
@@ -475,6 +476,17 @@ pub(crate) fn build_system_prompt(
     } else {
         trimmed_guidance
     };
+    let mut prompt = format!("{guidance}\n\n{OUTPUT_CONTRACT}");
+    append_context_instructions(&mut prompt, global_memory, room_memory, frame_enabled);
+    prompt
+}
+
+fn append_context_instructions(
+    prompt: &mut String,
+    global_memory: &str,
+    room_memory: &str,
+    frame_enabled: bool,
+) {
     let global_text = if global_memory.trim().is_empty() {
         EMPTY_PROMPT_LABEL
     } else {
@@ -486,10 +498,6 @@ pub(crate) fn build_system_prompt(
         room_memory
     };
 
-    let mut prompt = String::new();
-    prompt.push_str(guidance);
-    prompt.push_str("\n\n");
-    prompt.push_str(OUTPUT_CONTRACT);
     if frame_enabled {
         prompt.push_str(FRAME_SYSTEM_PROMPT_SUFFIX);
     }
@@ -497,7 +505,24 @@ pub(crate) fn build_system_prompt(
     prompt.push_str(global_text);
     prompt.push_str("\n\n[当前主播提示词与记忆]\n");
     prompt.push_str(room_text);
-    prompt
+}
+
+fn user_content(
+    text: &str,
+    frame: Option<&crate::ai::tools::live::CapturedFrame>,
+) -> serde_json::Value {
+    match frame {
+        Some(frame) => serde_json::json!([
+            { "type": "text", "text": text },
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": format!("data:image/jpeg;base64,{}", frame.image_base64),
+                }
+            }
+        ]),
+        None => serde_json::json!(text),
+    }
 }
 
 /// 构造 OpenAI 兼容 Chat Completions 请求体。
@@ -513,18 +538,7 @@ pub(crate) fn build_chat_body(
         &feed.room_memory,
         config.include_frame,
     );
-    let user_content = match frame {
-        Some(frame) => serde_json::json!([
-            { "type": "text", "text": &feed.text },
-            {
-                "type": "image_url",
-                "image_url": {
-                    "url": format!("data:image/jpeg;base64,{}", frame.image_base64),
-                }
-            }
-        ]),
-        None => serde_json::json!(&feed.text),
-    };
+    let user_content = user_content(&feed.text, frame);
     let mut body = serde_json::json!({
         "model": &config.model,
         "messages": [
@@ -867,6 +881,32 @@ async fn request_chat_content(
         content: content.to_string(),
         usage,
     })
+}
+
+async fn capture_optional_frame(
+    app: &tauri::AppHandle,
+    state: &crate::AppState,
+    room_id: u64,
+    enabled: bool,
+) -> Option<crate::ai::tools::live::CapturedFrame> {
+    if !enabled {
+        return None;
+    }
+    match crate::ai::tools::live::capture_current_frame(
+        app,
+        state,
+        Some(room_id),
+        FRAME_CAPTURE_MAX_WIDTH,
+        true,
+    )
+    .await
+    {
+        Ok(frame) => Some(frame),
+        Err(error) => {
+            log::warn!("[ai] 抓帧失败，改为仅发送文本: {error}");
+            None
+        }
+    }
 }
 
 async fn request_summary(
@@ -1244,26 +1284,7 @@ pub async fn tick(app: &tauri::AppHandle) {
         return;
     }
 
-    // 可选附带当前直播画面帧；抓帧失败不阻断解读，退回仅文本
-    let frame = if config.include_frame {
-        match crate::ai::tools::live::capture_current_frame(
-            app,
-            state,
-            Some(room_id),
-            FRAME_CAPTURE_MAX_WIDTH,
-            true,
-        )
-        .await
-        {
-            Ok(frame) => Some(frame),
-            Err(error) => {
-                log::warn!("[ai] 内置解读抓帧失败，改为仅发送文本: {error}");
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let frame = capture_optional_frame(app, state, room_id, config.include_frame).await;
 
     if !session_is_current(state, room_id, session_id.as_deref(), false) {
         return;

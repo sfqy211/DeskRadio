@@ -203,6 +203,18 @@ pub async fn ai_insights_clear(state: State<'_, AppState>, room_id: u64) -> Resu
     Ok(())
 }
 
+/// 弹幕窗口主动提问，直接返回回答，独立于自动解读调度。
+#[tauri::command]
+pub async fn ai_ask(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    room_id: u64,
+    question: String,
+    history: Vec<crate::ai::internal::question::Turn>,
+) -> Result<String, String> {
+    crate::ai::internal::question::ask(&app, state.inner(), room_id, &question, &history).await
+}
+
 /// 内置解读配置（含 API Key；仅本地界面读取）
 #[tauri::command]
 pub async fn ai_internal_config_get(

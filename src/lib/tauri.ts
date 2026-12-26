@@ -5,6 +5,7 @@ import type {
   AiInsight,
   AiMemoryEntry,
   AiPermissionMode,
+  AiQuestionTurn,
   InternalAiConfig,
   InternalAiStatus,
   InternalAiTestResult,
@@ -340,6 +341,8 @@ export const tauriCommands = {
       invoke<boolean>("ai_memory_delete", { scope, roomId: roomId ?? null }),
     insightsList: (roomId: number) => invoke<AiInsight[]>("ai_insights_list", { roomId }),
     insightsClear: (roomId: number) => invoke<void>("ai_insights_clear", { roomId }),
+    ask: (roomId: number, question: string, history: AiQuestionTurn[]) =>
+      invoke<string>("ai_ask", { roomId, question, history }),
     internalConfigGet: () => invoke<InternalAiConfig>("ai_internal_config_get"),
     internalDefaultPrompt: () => invoke<string>("ai_internal_default_prompt"),
     internalConfigSet: (config: InternalAiConfig) =>
