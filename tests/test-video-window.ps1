@@ -774,6 +774,18 @@ assert(!has('随声音出现的弹幕') && !has('随声音出现的字幕'), '�
 playhead=2.05;
 await settle(); await settle();
 assert(has('随声音出现的弹幕') && has('随声音出现的字幕'), '音频到达句首时同时显示弹幕和定稿');
+const emitCue = (text, startMs, endMs, audioTsMs = endMs) => videoTest.emit('stt-transcript', {
+  epoch:44, audioTsMs, startMs, endMs, fromStreamStart:true, isFinal:true, text
+});
+await emitCue('我们正在查询', 2100, 3800, 4800);
+await emitCue('数据库里的记录', 3840, 5160);
+playhead=3.7; await settle();
+assert(has('我们正在查询') && !has('数据库里的记录'), '长句的下一段要等到对应音频');
+playhead=3.9; await settle();
+assert(has('我们正在查询数据库里的记录'), '相邻短语同屏显示，保留长句上下文');
+playhead=5.9;
+await emitCue('到了', 5220, 5650); await settle();
+assert(has('到了') && !has('数据库里的记录'), '晚到的短句可以上屏，停顿收尾后另起一句');
 paused=true;
 await incoming('退出同步后释放');
 await settle(); await settle();
@@ -783,7 +795,7 @@ for (const prop of ['currentTime','paused','buffered']) delete livePlayer[prop];
 await settle(); await settle();
 assert(has('退出同步后释放'), '低延迟模式立即释放待显示弹幕');
 videoTest.settingsStore.getState().patchSettings({stt:beforeCaption}); await settle();
-assert(!has('随声音出现的字幕'), '关闭字幕后移除文字层');
+assert(!has('到了'), '关闭字幕后移除文字层');
 const settings = videoTest.settingsStore.getState().settings;
 videoTest.settingsStore.getState().patchSettings({appearance:{...settings.appearance,danmakuWindow:{...settings.appearance.danmakuWindow,functionBar:'compact'}}}); await settle();
 assert(document.querySelector('button[title="更多功能"]'), '直播功能栏收纳模式继续可用');
@@ -818,6 +830,44 @@ videoTest.setAnonymous(true); await settle();
 assert(document.querySelector('textarea[aria-label="发送直播弹幕"]').disabled, '直播匿名模式禁发');
 button('退出直播间').click(); await settle();
 assert(videoTest.calls.some(({command}) => command === 'disconnect_danmaku_stream') && videoTest.calls.some(({command,args}) => command === 'exit_room' && args.roomId === 1002), '退出仍走直播断连与恢复主窗流程');
+'@
+    Invoke-Browser open "$fixtureUrl`?surface=settings"
+    Invoke-Browser set viewport 960 680
+    Invoke-Browser wait '.settings-nav-item'
+    Assert-Page @'
+const action = (label) => [...document.querySelectorAll('button')].find(el => el.textContent.trim() === label);
+const switchTo = async (name) => {
+  const row = [...document.querySelectorAll('button')].find(el => el.textContent.includes(name));
+  assert(row, '缺少可选模式 ' + name);
+  row.click();
+  await settle();
+};
+await settle();
+action('音频').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); await settle();
+action('管理模型').click(); await settle();
+assert(['综合模式','中文增强模式','低占用模式'].every(name => document.body.textContent.includes(name)), '三种模式均可用');
+assert(!document.body.textContent.includes('legacy-other') && !action('配置热词'), '隐藏其他本地模型和非中文增强模式的热词入口');
+await switchTo('中文增强模式');
+action('配置热词').click(); await settle();
+const edit = async (value) => {
+  const input = document.querySelector('textarea[aria-label="自定义热词"]');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+};
+await edit('铃鹿,不支持');
+assert(action('保存热词').disabled && document.querySelector('[role="alert"]').textContent.includes('不支持'), '按词表校验');
+await edit('铃鹿卷卷，铃鹿卷卷 上舰\n卷卷');
+action('保存热词').click(); await settle();
+const saved = videoTest.calls.filter(c => c.command === 'update_settings').at(-1).args.settings.stt;
+assert(saved.modelId === 'x-asr' && saved.xAsrHotwords.join('/') === '铃鹿卷卷/卷卷', '热词去重并过滤内置词');
+await switchTo('低占用模式');
+assert(!action('配置热词'), '低占用模式没有热词入口');
+await switchTo('中文增强模式');
+action('配置热词').click(); await settle();
+assert(document.querySelector('textarea').value === '铃鹿卷卷\n卷卷', '切回后保留自定义热词');
+await edit('');
+action('保存热词').click(); await settle();
+assert(!videoTest.settingsStore.getState().settings.stt.xAsrHotwords.length, '可清空自定义热词');
 '@
     Invoke-Browser open "$fixtureUrl`?surface=main"
     Invoke-Browser set viewport 960 680

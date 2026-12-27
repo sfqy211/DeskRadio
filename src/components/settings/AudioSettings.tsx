@@ -1,6 +1,7 @@
 import { useTranslation as useDesktopTranslation, i18n as desktopI18n } from "@/i18n";
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
+import type { SttCatalogEntry } from "@/types/bilibili";
 import { tauriCommands } from "@/lib/tauri";
 import { useAudioOutputDevices } from "@/hooks/useAudioOutputDevices";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -126,6 +127,7 @@ function AudioOutputSettings({ settings, patchSettings }: SettingsPanelProps) {
 
 /** 拉取模型目录与已安装模型清单（主页面与二级管理页共用） */
 function useSttModels(available: boolean) {
+  const [catalog, setCatalog] = useState<SttCatalogEntry[]>([]);
   const [modelDir, setModelDir] = useState<string | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -137,8 +139,13 @@ function useSttModels(available: boolean) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    Promise.all([tauriCommands.stt.getModelDir(), tauriCommands.stt.listModels()])
-      .then(([dir, ids]) => { if (!cancelled) { setModelDir(dir); setModels(ids); } })
+    Promise.all([tauriCommands.stt.getModelDir(), tauriCommands.stt.listModels(), tauriCommands.stt.listAvailableModels()])
+      .then(([dir, ids, entries]) => {
+        if (cancelled) return;
+        setModelDir(dir);
+        setModels(ids);
+        setCatalog(entries);
+      })
       .catch((reason) => { if (!cancelled) setError(desktopI18n.t("desktop:audioSettings.modelsFailed", { value: String(reason) })); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
@@ -147,6 +154,7 @@ function useSttModels(available: boolean) {
   return {
     modelDir,
     models,
+    catalog,
     loading,
     error,
     setError,
@@ -166,12 +174,14 @@ function SpeechSettings({ settings, patchSettings, sttModels, onOpenModelPage }:
   const { models, loading } = sttModels;
   const modelFound = models.includes(settings.stt.modelId);
 
-  // 当前模型的完整名称：主页面不再用下拉框（190px 控制列放不下长模型名），
-  // 完整名称放在左侧说明区 break-all 展示，切换入口进二级管理页
+  const current = sttModels.catalog.find((entry) => entry.id === settings.stt.modelId);
+  const name = current
+    ? `${translate(`speechModels.${current.mode}`)} · ${current.description}`
+    : settings.stt.modelId;
   const currentModelLabel = loading
     ? translate("audioSettings.loadingModels")
     : settings.stt.modelId
-      ? modelFound ? settings.stt.modelId : translate("audioSettings.missingModel", { model: settings.stt.modelId })
+      ? modelFound ? name : translate("audioSettings.missingModel", { model: name })
       : translate("audioSettings.noModels");
 
   return (

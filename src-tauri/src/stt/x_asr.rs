@@ -46,21 +46,76 @@ pub fn prepare_vocab(dir: &Path) -> Result<(), String> {
     result.map_err(|e| e.to_string())
 }
 
-/// X-ASR 的汉字 token 带 ▁ 前缀。按字分隔后交给 BPE，跳过词表不支持的名字。
-fn hotwords(tokens: &str, anchor: &str) -> String {
-    let supported: HashSet<char> = tokens
+pub struct LiveHotwords {
+    pub anchor: String,
+    pub custom: Vec<String>,
+}
+
+const BUILTIN: &[&str] = &[
+    "直播间",
+    "弹幕",
+    "上舰",
+    "舰长",
+    "醒目留言",
+    "连麦",
+    "新衣回",
+    "歌回",
+    "无畏契约",
+    "和平精英",
+    "王者荣耀",
+];
+
+#[derive(serde::Serialize)]
+pub struct HotwordInfo {
+    characters: HashSet<char>,
+    builtin: Vec<&'static str>,
+}
+
+fn is_han(c: char) -> bool {
+    ('\u{4e00}'..='\u{9fff}').contains(&c)
+}
+
+// X-ASR 的单字 token 带 ▁ 前缀。只允许可以实际编入热词图的汉字。
+fn vocabulary(tokens: &str) -> HotwordInfo {
+    let characters: HashSet<char> = tokens
         .lines()
         .filter_map(|line| line.strip_prefix('▁')?.split_once(' '))
         .filter_map(|(piece, _)| piece.chars().next().filter(|c| c.len_utf8() == piece.len()))
+        .filter(|&c| is_han(c))
         .collect();
-    let names = anchor.split(|c: char| !('\u{4e00}'..='\u{9fff}').contains(&c));
-    let terms = "直播间 弹幕 上舰 舰长 醒目留言 连麦 新衣回 歌回 无畏契约 和平精英 王者荣耀";
+    let builtin = BUILTIN
+        .iter()
+        .copied()
+        .filter(|word| word.chars().all(|c| characters.contains(&c)))
+        .collect();
+    HotwordInfo {
+        characters,
+        builtin,
+    }
+}
+
+pub fn hotword_info(dir: &Path) -> Result<HotwordInfo, String> {
+    if !dir.join("bpe.vocab").is_file() {
+        prepare_vocab(dir)?;
+    }
+    let tokens = std::fs::read_to_string(dir.join("tokens.txt")).map_err(|e| e.to_string())?;
+    let info = vocabulary(&tokens);
+    if info.characters.is_empty() {
+        return Err("X-ASR 中文词表为空".into());
+    }
+    Ok(info)
+}
+
+fn hotwords(info: &HotwordInfo, live: &LiveHotwords) -> String {
+    let names = live.anchor.split(|c: char| !is_han(c));
     let mut seen = HashSet::new();
-    terms
-        .split_whitespace()
+    info.builtin
+        .iter()
+        .copied()
         .chain(names)
+        .chain(live.custom.iter().map(|word| word.trim()))
         .filter(|word| (2..=10).contains(&word.chars().count()))
-        .filter(|word| word.chars().all(|c| supported.contains(&c)) && seen.insert(*word))
+        .filter(|word| word.chars().all(|c| info.characters.contains(&c)) && seen.insert(*word))
         .map(|word| {
             word.chars()
                 .map(|c| c.to_string())
@@ -71,21 +126,18 @@ fn hotwords(tokens: &str, anchor: &str) -> String {
         .join("\n")
 }
 
-pub fn configure_live(config: &mut OnlineRecognizerConfig, dir: &Path, anchor: &str) {
+pub fn configure_live(config: &mut OnlineRecognizerConfig, dir: &Path, live: &LiveHotwords) {
     config.model_config.num_threads = 1;
     config.rule2_min_trailing_silence = 0.8;
     let vocab = dir.join("bpe.vocab");
-    if !vocab.is_file() {
-        // 手动安装的模型可能仅有 bpe.model，目录只读时仍可使用普通识别。
-        if let Err(error) = prepare_vocab(dir) {
+    let info = match hotword_info(dir) {
+        Ok(info) => info,
+        Err(error) => {
             log::warn!("[stt] X-ASR 热词词表不可用: {error}");
             return;
         }
-    }
-    let Ok(tokens) = std::fs::read_to_string(dir.join("tokens.txt")) else {
-        return;
     };
-    let words = hotwords(&tokens, anchor);
+    let words = hotwords(&info, live);
     if words.is_empty() {
         return;
     }
@@ -104,8 +156,25 @@ mod tests {
     #[test]
     fn hotwords_filter_unsupported_chars_and_ignore_name_suffixes() {
         let tokens = "▁上 1\n▁舰 2\n▁阿 3\n▁梓 4\n▁弹 5\n▁幕 6";
-        assert_eq!(hotwords(tokens, "阿梓_Azi_阿梓"), "弹 幕\n上 舰\n阿 梓");
-        assert_eq!(hotwords(tokens, "阿某"), "弹 幕\n上 舰");
-        assert_eq!(hotwords("", "阿梓"), "");
+        let info = vocabulary(tokens);
+        let mut live = LiveHotwords {
+            anchor: "阿梓_Azi_阿梓".into(),
+            custom: vec![
+                "上舰".into(),
+                "阿梓".into(),
+                "阿某".into(),
+                "阿".into(),
+                "弹 幕".into(),
+            ],
+        };
+        assert_eq!(hotwords(&info, &live), "弹 幕\n上 舰\n阿 梓");
+        live.anchor.clear();
+        live.custom = vec![
+            " 梓梓 ".into(),
+            "梓梓".into(),
+            "梓梓梓梓梓梓梓梓梓梓梓".into(),
+        ];
+        assert_eq!(hotwords(&info, &live), "弹 幕\n上 舰\n梓 梓");
+        assert_eq!(hotwords(&vocabulary(""), &live), "");
     }
 }

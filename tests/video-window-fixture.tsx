@@ -74,7 +74,16 @@ mockIPC(async (command, args: any) => {
       return new Promise((_resolve, reject) => {
         failAudio = () => reject(new Error("旧房间音频连接超时"));
       });
-    case "list_stt_models": return [];
+    case "list_stt_models": return surface === "settings"
+      ? [defaultSettings.stt.modelId, "x-asr", "small-ctc", "legacy-other"] : [];
+    case "list_available_stt_models": return [
+      { id: defaultSettings.stt.modelId, mode: "general", description: "FunASR Nano", sizeBytes: 187695104 },
+      { id: "x-asr", mode: "chinese", description: "X-ASR 480ms", sizeBytes: 133895136 },
+      { id: "small-ctc", mode: "lite", description: "Zipformer Small CTC", sizeBytes: 21284637 },
+    ];
+    case "get_stt_model_dir": return "models/stt";
+    case "get_stt_model_download_status": return null;
+    case "get_x_asr_hotword_info": return { characters: [..."上舰铃鹿卷"], builtin: ["上舰"] };
     case "get_emoticons":
       if (emoteGate) await emoteGate;
       return [{pkgId: args.roomId, pkgType: 2, pkgName: "包-" + args.roomId + "-" + args.accountId, emoticons: []}];
@@ -161,10 +170,10 @@ if (surface === "settings") {
   root.render(
     <QueryClientProvider client={queryClient}><MemoryRouter initialEntries={["/settings"]}>
       <TitleBar />
-      <div className="flex h-[calc(100vh-40px)]">
+      <div className="app-scope workspace-shell flex h-[calc(100vh-40px)]">
         <AppSidebar />
         <Routes>
-          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/settings" element={<main className="workspace-page min-w-0 flex-1"><SettingsPage /></main>} />
           <Route path="/rooms" element={<RoomPage />} />
           <Route path="/rooms/add" element={<RoomAddPage />} />
           <Route path="/listen" element={<ListenHomePage />} />

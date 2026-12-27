@@ -581,6 +581,7 @@ pub fn run() {
             commands::stt::switch_stt_model,
             commands::stt::get_stt_model_dir,
             commands::stt::list_stt_models,
+            commands::stt::get_x_asr_hotword_info,
             commands::stt::open_stt_model_dir,
             commands::stt::set_stt_model_dir,
             commands::stt_download::list_available_stt_models,

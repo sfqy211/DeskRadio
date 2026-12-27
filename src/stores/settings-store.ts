@@ -130,6 +130,7 @@ export const defaultSettings: Settings = {
   stt: {
     enabled: false,
     modelId: "sherpa-onnx-sense-voice-funasr-nano-int8-2025-12-17",
+    xAsrHotwords: [],
     syncDelayMs: 0,
     customModelDir: null
   },

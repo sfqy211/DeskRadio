@@ -116,6 +116,16 @@ pub fn list_stt_models(app: tauri::AppHandle, state: State<'_, AppState>) -> Res
     Ok(models)
 }
 
+/// 配置页与识别器共用已安装 X-ASR 的中文词表。
+#[tauri::command]
+pub fn get_x_asr_hotword_info(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::stt::x_asr::HotwordInfo, String> {
+    let dir = get_model_dir(&app, &state, crate::stt::x_asr::MODEL_ID)?;
+    crate::stt::x_asr::hotword_info(std::path::Path::new(&dir))
+}
+
 /// Open the STT model directory in the system file explorer.
 #[tauri::command]
 pub async fn open_stt_model_dir(
@@ -182,7 +192,7 @@ async fn start_selected_pipeline(
         }
     }
 
-    SttManager::start(model_dir, app.clone(), state.stream_proxy.clone()).await
+    SttManager::start(model_dir, settings.stt.x_asr_hotwords, app.clone(), state.stream_proxy.clone()).await
 }
 
 /// 停止 STT 管线（幂等）。`stop_stt` 命令与 AI 工具共用一条路径。
@@ -219,6 +229,9 @@ pub async fn switch_stt_model(
 ) -> Result<(), String> {
     get_model_dir(&app, &state, &model_id)?;
     let mut settings = settings_store::load_settings(&state)?;
+    if settings.stt.model_id != model_id {
+        super::stt_download::catalog_entry(&model_id)?;
+    }
     settings.stt.model_id = model_id;
     settings_store::save_settings(&state, &settings)?;
     restart_running_pipeline(&app, &state).await

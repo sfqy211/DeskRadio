@@ -296,6 +296,7 @@ export const tauriCommands = {
     openModelDir: () => invoke<void>("open_stt_model_dir"),
     /** 设置自定义模型目录（null = 恢复默认目录）；STT 管线运行中会被停止 */
     setModelDir: (dir: string | null) => invoke<void>("set_stt_model_dir", { dir }),
+    getXAsrHotwordInfo: () => invoke<{ characters: string[]; builtin: string[] }>("get_x_asr_hotword_info"),
     listAvailableModels: () => invoke<SttCatalogEntry[]>("list_available_stt_models"),
     getDownloadStatus: () => invoke<string | null>("get_stt_model_download_status"),
     startModelDownload: (modelId: string) => invoke<void>("start_stt_model_download", { modelId }),

@@ -50,6 +50,7 @@ impl SttManager {
     /// Start the STT pipeline with the given model directory.
     pub async fn start(
         model_dir: String,
+        custom_hotwords: Vec<String>,
         app_handle: AppHandle,
         stream_proxy: Arc<StreamProxyServer>,
     ) -> Result<Self, String> {
@@ -70,7 +71,7 @@ impl SttManager {
         let resources = app_handle.path().resource_dir().map_err(|e| e.to_string())?;
         let pipeline = pipeline::SttPipeline::start(
             &model_dir,
-            anchor,
+            x_asr::LiveHotwords { anchor, custom: custom_hotwords },
             resources.join("resources/ced"),
             transcript_tx,
         )?;

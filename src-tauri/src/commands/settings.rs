@@ -42,12 +42,13 @@ pub async fn update_settings(
     state: State<'_, AppState>,
     settings: Settings,
 ) -> Result<(), String> {
-    // Check if STT model changed while pipeline is running
-    let old_settings = settings_store::load_settings(&state).ok();
-    let model_changed = old_settings
-        .as_ref()
-        .map(|s| s.stt.model_id != settings.stt.model_id)
-        .unwrap_or(false);
+    let previous = settings_store::load_settings(&state)?.stt;
+    let model_changed = previous.model_id != settings.stt.model_id;
+    if model_changed {
+        super::stt_download::catalog_entry(&settings.stt.model_id)?;
+    }
+    let hotwords_changed = settings.stt.model_id == crate::stt::x_asr::MODEL_ID
+        && previous.x_asr_hotwords != settings.stt.x_asr_hotwords;
 
     settings_store::save_settings(&state, &settings)?;
 
@@ -70,7 +71,7 @@ pub async fn update_settings(
     // 快捷键绑定可能随设置变更：全量重注册（幂等）
     crate::shortcuts::apply_shortcuts(&app);
 
-    if model_changed {
+    if model_changed || hotwords_changed {
         super::stt::restart_running_pipeline(&app, &state).await?;
     }
 

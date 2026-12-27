@@ -493,6 +493,7 @@ export interface BlockedUser {
 export interface SttSetting {
   enabled: boolean;
   modelId: string;
+  xAsrHotwords: string[];
   syncDelayMs: number;
   /** 自定义模型目录（null/空 = 默认 {app_data_dir}/models/stt） */
   customModelDir: string | null;
@@ -521,6 +522,7 @@ export interface SttCatalogEntry {
   filename: string;
   /** asset 大小（字节） */
   sizeBytes: number;
+  mode: "general" | "chinese" | "lite";
   description: string;
   /** streaming（增量解码）| offline（先切句再识别），均按句显示。 */
   group: "streaming" | "offline";

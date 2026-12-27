@@ -7,6 +7,7 @@ import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { tauriCommands } from "@/lib/tauri";
 import { useSettingsStore } from "@/stores/settings-store";
 import type { SttCatalogEntry, SttModelDownloadEvent } from "@/types/bilibili";
+import { XAsrHotwordsPage } from "./XAsrHotwordsPage";
 import { SettingsGroup, type SettingsPanelProps } from "./SettingsControls";
 import type { SttModelsState } from "./AudioSettings";
 
@@ -26,31 +27,18 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/**
- * 「识别模型管理」二级页面：精选目录（友好名称 + 大小 + 说明）与已安装模型合并展示，
- * 点击已安装的模型即切换使用；未安装的可直接下载（进度内联），无需再开弹窗。
- * 手动放入目录的模型（不在精选目录中）列在「其他本地模型」。
- */
 export function SttModelManagerPage({ settings, patchSettings, sttModels, onBack }: SettingsPanelProps & {
   sttModels: SttModelsState;
   onBack: () => void;
 }) {
   const { t: translate } = useDesktopTranslation("desktop");
   const available = useSettingsStore((state) => state.sttAvailable);
-  const { models, loading, error, setError, refresh } = sttModels;
-  const [catalog, setCatalog] = useState<SttCatalogEntry[]>([]);
+  const { catalog, models, loading, error, setError, refresh } = sttModels;
   const [jobs, setJobs] = useState<Record<string, JobState>>({});
-  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [editingHotwords, setEditingHotwords] = useState(false);
 
-  // 拉取精选目录 + 恢复进行中的下载任务（进度由事件补齐）
   useEffect(() => {
     let cancelled = false;
-    setCatalogLoading(true);
-    tauriCommands.stt
-      .listAvailableModels()
-      .then((entries) => { if (!cancelled) setCatalog(entries); })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setCatalogLoading(false); });
     tauriCommands.stt
       .getDownloadStatus()
       .then((id) => {
@@ -129,45 +117,17 @@ export function SttModelManagerPage({ settings, patchSettings, sttModels, onBack
   const currentId = settings.stt.modelId;
   const selectModel = (modelId: string) => {
     patchSettings({ stt: { ...settings.stt, modelId } });
-    void useSettingsStore.getState().saveSettings();
+    void useSettingsStore.getState().saveSettings().catch((reason) => setError(String(reason)));
   };
 
   const busy = Object.values(jobs).some(
     (job) => job.status === "downloading" || job.status === "decompressing"
   );
 
-  // 精选目录分组 + 手动安装的本地模型（不在目录中的）
-  const catalogIds = new Set(catalog.map((entry) => entry.id));
-  const manualModels = models.filter((id) => !catalogIds.has(id));
-  const currentNotListed =
-    currentId && !models.includes(currentId) && !catalogIds.has(currentId);
-  if (currentNotListed) manualModels.unshift(currentId);
-
-  const renderGroup = (title: string, entries: { entry: SttCatalogEntry; installed: boolean }[]) => {
-    if (entries.length === 0) return null;
-    return (
-      <div key={title}>
-        <p className="mb-1.5 mt-3 text-xs font-medium text-ink-muted">{title}</p>
-        <div className="space-y-2">
-          {entries.map(({ entry, installed }) => (
-            <ManagerModelRow
-              key={entry.id}
-              id={entry.id}
-              name={entry.description}
-              sizeBytes={entry.sizeBytes}
-              installed={installed}
-              isCurrent={entry.id === currentId}
-              job={jobs[entry.id]}
-              busy={busy}
-              onSelect={selectModel}
-              onStart={start}
-              onCancel={cancel}
-            />
-          ))}
-        </div>
-      </div>
-    );
-  };
+  const current = catalog.find((entry) => entry.id === currentId);
+  if (editingHotwords && current?.mode === "chinese" && models.includes(currentId)) {
+    return <XAsrHotwordsPage settings={settings} patchSettings={patchSettings} onBack={() => setEditingHotwords(false)} />;
+  }
 
   return (
     <div className="space-y-6">
@@ -178,48 +138,31 @@ export function SttModelManagerPage({ settings, patchSettings, sttModels, onBack
         <h3 className="text-[13px] font-semibold text-ink">{translate("speechModels.title")}</h3>
       </div>
 
-      <SettingsGroup
-        title={translate("speechModels.list")}
-        description={translate("speechModels.listHint")}
-      >
-        {loading || catalogLoading ? (
+      <SettingsGroup title={translate("speechModels.list")}>
+        {loading ? (
           <p className="py-3 text-xs text-ink-muted" role="status">{translate("speechModels.loading")}</p>
         ) : (
-          <>
-            {renderGroup(translate("speechModels.streaming"),
-              catalog.filter((e) => e.group === "streaming")
-                .map((entry) => ({ entry, installed: models.includes(entry.id) })))}
-            {renderGroup(translate("speechModels.offline"),
-              catalog.filter((e) => e.group === "offline")
-                .map((entry) => ({ entry, installed: models.includes(entry.id) })))}
-            {manualModels.length > 0 && (
-              <div>
-                <p className="mb-1.5 mt-3 text-xs font-medium text-ink-muted">{translate("speechModels.other")}</p>
-                <div className="space-y-2">
-                  {manualModels.map((id) => (
-                    <ManagerModelRow
-                      key={id}
-                      id={id}
-                      name={null}
-                      sizeBytes={null}
-                      installed={models.includes(id)}
-                      isCurrent={id === currentId}
-                      job={jobs[id]}
-                      busy={busy}
-                      onSelect={selectModel}
-                      onStart={start}
-                      onCancel={cancel}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-            {catalog.length === 0 && models.length === 0 && (
-              <p className="py-3 text-xs text-ink-muted">
-                {translate("speechModels.empty")}
+          <div className="space-y-2 pt-3">
+            {!current && currentId && catalog.length > 0 && (
+              <p className="break-all text-xs leading-relaxed text-ink-muted" role="status">
+                {translate(models.includes(currentId) ? "speechModels.legacy" : "audioSettings.missingModel", { model: currentId })}
               </p>
             )}
-          </>
+            {catalog.map((entry) => (
+              <ManagerModelRow
+                key={entry.id}
+                entry={entry}
+                installed={models.includes(entry.id)}
+                isCurrent={entry.id === currentId}
+                job={jobs[entry.id]}
+                busy={busy}
+                onSelect={selectModel}
+                onStart={start}
+                onCancel={cancel}
+                onHotwords={() => setEditingHotwords(true)}
+              />
+            ))}
+          </div>
         )}
         {error && <p className="pt-2 text-xs text-rose-600 dark:text-rose-300" role="alert">{error}</p>}
       </SettingsGroup>
@@ -276,11 +219,8 @@ export function SttModelManagerPage({ settings, patchSettings, sttModels, onBack
   );
 }
 
-/** 模型行：友好名称/大小/完整 id + 切换（点击行）/下载进度状态机 */
 function ManagerModelRow({
-  id,
-  name,
-  sizeBytes,
+  entry,
   installed,
   isCurrent,
   job,
@@ -288,11 +228,9 @@ function ManagerModelRow({
   onSelect,
   onStart,
   onCancel,
+  onHotwords,
 }: {
-  id: string;
-  /** 精选目录里的友好名称；本地手动安装的模型为 null（直接展示 id） */
-  name: string | null;
-  sizeBytes: number | null;
+  entry: SttCatalogEntry;
   installed: boolean;
   isCurrent: boolean;
   job?: JobState;
@@ -300,33 +238,30 @@ function ManagerModelRow({
   onSelect: (id: string) => void;
   onStart: (id: string) => void;
   onCancel: (id: string) => void;
+  onHotwords: () => void;
 }) {
+  const { id, mode, description, sizeBytes } = entry;
   const { t: translate } = useDesktopTranslation("desktop");
   const isJobBusy = job?.status === "downloading" || job?.status === "decompressing";
   const percent = job && job.total > 0 ? Math.round((job.downloaded / job.total) * 100) : 0;
-  const missing = isCurrent && !installed;
-
+  const selected = isCurrent && installed;
   const inner = (
     <>
-      <div className="min-w-0 flex-1">
-        <p className="flex items-baseline justify-between gap-2">
-          <span className={`text-sm font-medium ${isCurrent ? "text-brand" : "text-ink"}`}>
-            {name ?? id}
+      <div className="min-w-0 flex-1 basis-48">
+        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span className={`text-sm font-medium ${selected ? "text-brand" : "text-ink"}`}>
+            {translate(`speechModels.${mode}`)}
           </span>
-          <span className="shrink-0 text-xs tabular-nums text-ink-muted">
-            {sizeBytes != null ? formatSize(sizeBytes) : ""}
-          </span>
+          <span className="text-xs text-ink-muted">{description} · {formatSize(sizeBytes)}</span>
         </p>
-        {name && <span className="mt-1 block break-all text-xs text-ink-muted">{id}</span>}
+        <span className="mt-1 block text-xs leading-relaxed text-ink-muted">
+          {translate(`speechModels.${mode}Hint`)}
+        </span>
       </div>
-      {isCurrent && (installed || !name) ? (
-        <span
-          className={`inline-flex shrink-0 items-center gap-1 text-xs ${
-            missing ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"
-          }`}
-        >
+      {selected ? (
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-brand">
           <CheckCircle2 className="h-3.5 w-3.5" />
-          {missing ? translate("speechModels.missing") : translate("speechModels.current")}
+          {translate("speechModels.current")}
         </span>
       ) : installed ? (
         <span className="shrink-0 rounded px-2 py-1 text-xs text-ink-muted">{translate("speechModels.activate")}</span>
@@ -352,23 +287,30 @@ function ManagerModelRow({
   );
 
   const cardClass =
-    `flex w-full items-start justify-between gap-3 rounded-lg border p-3 text-left transition ${
-      isCurrent
+    `flex w-full flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-left transition ${
+      selected
         ? "border-brand/30 bg-brand/10"
         : "border-[var(--border-subtle)] hover:bg-black/5 dark:hover:bg-white/[0.04]"
     }`;
 
   return (
     <div>
-      {installed ? (
-        <button type="button" aria-pressed={isCurrent} className={cardClass} onClick={() => onSelect(id)}>
+      {installed && !selected ? (
+        <button type="button" className={cardClass} onClick={() => onSelect(id)}>
           {inner}
         </button>
       ) : (
-        <div className={cardClass}>{inner}</div>
+        <div className={cardClass} aria-current={selected || undefined}>
+          {inner}
+          {selected && mode === "chinese" && (
+            <button type="button" className="settings-action" onClick={onHotwords}>
+              {translate("speechModels.configure")}
+            </button>
+          )}
+        </div>
       )}
 
-      {job && (
+      {job && job.status !== "done" && (
         <div className="mt-2 px-3">
           {job.status === "downloading" && (
             <>
@@ -393,9 +335,6 @@ function ManagerModelRow({
             <p className="flex items-center gap-1 text-xs text-ink-muted">
               <Loader2 className="h-3 w-3 animate-spin" />{" " + translate("speechModels.extracting")}
             </p>
-          )}
-          {job.status === "done" && (
-            <p className="text-xs text-emerald-600 dark:text-emerald-400">{translate("speechModels.installed")}</p>
           )}
           {job.status === "cancelled" && (
             <p className="text-xs text-ink-muted">{translate("speechModels.canceled")}</p>

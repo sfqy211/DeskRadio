@@ -1,12 +1,8 @@
 //! STT 模型下载器：从 sherpa-onnx 官方 release（`asr-models` tag）下载精选
 //! 识别模型，经 gh-proxy 镜像加速（失败自动回退直连），解压放置到模型目录。
 //!
-//! 目录分两组：
-//! - 流式（streaming）：增量解码，端点定稿；含 2025 zipformer 中文全家福、
-//!   多语种、流式 Paraformer（唯一含粤语）。类型 transducer/paraformer/ctc。
-//! - 离线（offline）：VAD 切句后整句识别；
-//!   含 SenseVoice、FunASR-Nano（2025-12）与 FireRedASR2 / Qwen3-ASR（2026）。
-//!   离线模型下载时自动附带 Silero VAD（`_vad/silero_vad_v5.onnx`）。
+//! 综合模式使用 FunASR Nano，自动附带 Silero VAD。中文增强与低占用模式
+//! 分别使用流式 X-ASR 和 Zipformer Small CTC。
 //!
 //! 解压成功后写入 `model.meta.json`（模型类型标记），识别管线据此选择
 //! 加载分支与引擎模式。
@@ -47,6 +43,7 @@ pub struct SttCatalogEntry {
     pub filename: &'static str,
     /// asset 大小（字节，取自官方 release 元数据）
     pub size_bytes: u64,
+    pub mode: &'static str,
     pub description: &'static str,
     /// streaming | offline（前端分组展示）
     pub group: &'static str,
@@ -56,112 +53,41 @@ pub struct SttCatalogEntry {
 
 const CATALOG: &[SttCatalogEntry] = &[
     SttCatalogEntry {
-        id: crate::stt::x_asr::MODEL_ID,
-        filename: "sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2",
-        size_bytes: 133_895_136,
-        description: "X-ASR 480ms · 中英流式，带标点和中文直播热词",
-        group: "streaming",
-        kind: "transducer",
-    },
-    // ── 流式组（2025 zipformer 中文系列为主）──────────────────────────
-    SttCatalogEntry {
-        id: "sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30",
-        filename: "sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30.tar.bz2",
-        size_bytes: 132_672_143,
-        description: "流式 · 中文 2025 标准版",
-        group: "streaming",
-        kind: "transducer",
-    },
-    SttCatalogEntry {
-        id: "sherpa-onnx-streaming-zipformer-zh-xlarge-int8-2025-06-30",
-        filename: "sherpa-onnx-streaming-zipformer-zh-xlarge-int8-2025-06-30.tar.bz2",
-        size_bytes: 597_847_101,
-        description: "流式 · 中文 2025 加大杯（同代精度最高）",
-        group: "streaming",
-        kind: "transducer",
-    },
-    SttCatalogEntry {
-        id: "sherpa-onnx-streaming-zipformer-ctc-zh-int8-2025-06-30",
-        filename: "sherpa-onnx-streaming-zipformer-ctc-zh-int8-2025-06-30.tar.bz2",
-        size_bytes: 128_013_864,
-        description: "流式 · 中文 2025 CTC 版",
-        group: "streaming",
-        kind: "ctc",
-    },
-    SttCatalogEntry {
-        id: "sherpa-onnx-streaming-zipformer-ctc-zh-xlarge-int8-2025-06-30",
-        filename: "sherpa-onnx-streaming-zipformer-ctc-zh-xlarge-int8-2025-06-30.tar.bz2",
-        size_bytes: 590_187_481,
-        description: "流式 · 中文 2025 CTC 加大杯",
-        group: "streaming",
-        kind: "ctc",
-    },
-    SttCatalogEntry {
-        id: "sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01",
-        filename: "sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2",
-        size_bytes: 21_284_637,
-        description: "流式 · 中文 2025 CTC 超轻量（低配设备）",
-        group: "streaming",
-        kind: "ctc",
-    },
-    SttCatalogEntry {
-        id: "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10",
-        filename: "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10.tar.bz2",
-        size_bytes: 259_051_665,
-        description: "流式 · Zipformer 8 语（中英日、印尼语、泰越俄阿）",
-        group: "streaming",
-        kind: "transducer",
-    },
-    SttCatalogEntry {
-        id: "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06",
-        filename: "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06.tar.bz2",
-        size_bytes: 57_255_881,
-        description: "流式 · 英文 2025",
-        group: "streaming",
-        kind: "transducer",
-    },
-    SttCatalogEntry {
-        id: "sherpa-onnx-streaming-paraformer-trilingual-zh-cantonese-en",
-        filename: "sherpa-onnx-streaming-paraformer-trilingual-zh-cantonese-en.tar.bz2",
-        size_bytes: 1_047_671_211,
-        description: "流式 · 中英粤三语（唯一含粤语的流式模型）",
-        group: "streaming",
-        kind: "paraformer",
-    },
-    // ── 离线组（VAD 切句后整句识别）──────────
-    SttCatalogEntry {
         id: crate::models::settings::FUNASR_NANO_ID,
         filename: "sherpa-onnx-sense-voice-funasr-nano-int8-2025-12-17.tar.bz2",
         size_bytes: 187_695_104,
-        description: "离线 · FunASR Nano（中英日，推荐用于歌回）",
+        mode: "general",
+        description: "FunASR Nano",
         group: "offline",
         kind: "sensevoice",
     },
     SttCatalogEntry {
-        id: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
-        filename: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
-        size_bytes: 165_789_286,
-        description: "离线 · SenseVoice 2025（中英日韩粤）",
-        group: "offline",
-        kind: "sensevoice",
+        id: crate::stt::x_asr::MODEL_ID,
+        filename: "sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2",
+        size_bytes: 133_895_136,
+        mode: "chinese",
+        description: "X-ASR 480ms",
+        group: "streaming",
+        kind: "transducer",
     },
     SttCatalogEntry {
-        id: "sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26",
-        filename: "sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26.tar.bz2",
-        size_bytes: 838_476_930,
-        description: "离线 · FireRedASR2 2026-02（中英，精度第一梯队）",
-        group: "offline",
-        kind: "firered",
-    },
-    SttCatalogEntry {
-        id: "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
-        filename: "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2",
-        size_bytes: 878_602_240,
-        description: "离线 · Qwen3-ASR 2026-03（最新最准，较吃 CPU）",
-        group: "offline",
-        kind: "qwen3",
+        id: crate::models::settings::STT_LITE_ID,
+        filename: "sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2",
+        size_bytes: 21_284_637,
+        mode: "lite",
+        description: "Zipformer Small CTC",
+        group: "streaming",
+        kind: "ctc",
     },
 ];
+
+/// 旧设置可以继续使用原模型。切换和新下载共用这份清单。
+pub(super) fn catalog_entry(model_id: &str) -> Result<&'static SttCatalogEntry, String> {
+    CATALOG
+        .iter()
+        .find(|entry| entry.id == model_id)
+        .ok_or_else(|| format!("未知模型: {model_id}"))
+}
 
 /// 正在进行的下载任务（单并发：槽位 Some = 有任务在跑）
 pub struct DownloadJob {
@@ -237,11 +163,7 @@ pub async fn start_stt_model_download(
     state: State<'_, AppState>,
     model_id: String,
 ) -> Result<(), String> {
-    let entry = CATALOG
-        .iter()
-        .find(|e| e.id == model_id)
-        .ok_or_else(|| format!("未知模型: {model_id}"))?
-        .clone();
+    let entry = catalog_entry(&model_id)?.clone();
 
     let mut slot = state.stt_download_job.lock().await;
     if let Some(job) = slot.as_ref() {

@@ -471,6 +471,7 @@ impl Default for ShortcutsSetting {
     }
 }
 
+pub const STT_LITE_ID: &str = "sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01";
 pub const FUNASR_NANO_ID: &str = "sherpa-onnx-sense-voice-funasr-nano-int8-2025-12-17";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -479,6 +480,9 @@ pub struct SttSetting {
     pub enabled: bool,
     /// 已安装的识别模型子目录名。
     pub model_id: String,
+    /// 各直播间共用的 X-ASR 自定义中文热词。
+    #[serde(default)]
+    pub x_asr_hotwords: Vec<String>,
     /// Sync delay in ms (-2000 ~ +2000)
     pub sync_delay_ms: i32,
     /// 自定义模型目录（None/空 = 默认 {app_data_dir}/models/stt）
@@ -491,6 +495,7 @@ impl Default for SttSetting {
         Self {
             enabled: false,
             model_id: FUNASR_NANO_ID.to_string(),
+            x_asr_hotwords: Vec::new(),
             sync_delay_ms: 0,
             custom_model_dir: None,
         }
@@ -717,6 +722,19 @@ impl Default for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_stt_settings_keep_the_current_model_without_custom_hotwords() {
+        let mut value = serde_json::json!({
+            "enabled": true, "modelId": "old-model", "syncDelayMs": 100
+        });
+        let old: SttSetting = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(old.model_id, "old-model");
+        assert!(old.x_asr_hotwords.is_empty());
+        value["xAsrHotwords"] = serde_json::json!(["铃鹿卷卷"]);
+        let new: SttSetting = serde_json::from_value(value).unwrap();
+        assert_eq!(new.x_asr_hotwords, ["铃鹿卷卷"]);
+    }
 
     #[test]
     fn old_price_colors_with_legacy_gift_key_still_load() {

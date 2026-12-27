@@ -5,6 +5,7 @@ import type { SttTranscript } from "@/types/bilibili";
 // 预缓冲期间字幕可以领先数句，音频播放进度是唯一的显示时钟。
 const FADE_OUT_MS = 700;
 const MAX_PENDING = 32;
+const LATE_GRACE_MS = 600;
 
 /** 整句首次上屏后才开始计时，较长的字幕需要更多阅读时间。 */
 function readingTimeMs(text: string) {
@@ -18,8 +19,10 @@ function readingTimeMs(text: string) {
 interface Cue {
   text: string;
   startMs: number;
+  speechEndMs: number;
   endMs: number;
   timed: boolean;
+  continues: boolean;
 }
 
 export function useSttTranscript(syncDelayMs: number, player: RefObject<HTMLAudioElement | null>) {
@@ -48,6 +51,15 @@ export function useSttTranscript(syncDelayMs: number, player: RefObject<HTMLAudi
         if (pending[0].timed && (!audio || audio.paused)) break;
         const cue = pending.shift()!;
         if (cue.endMs <= position) continue;
+        // 连续讲话分段定稿时，等下一段开始播放再把相邻短语同屏显示。
+        const previous = activeRef.current;
+        if (previous?.continues && cue.timed
+          && cue.startMs >= previous.speechEndMs && cue.startMs - previous.speechEndMs <= 180
+          && previous.text.length + cue.text.length <= 24
+          && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(previous.text)
+          && /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(cue.text)) {
+          cue.text = previous.text + cue.text;
+        }
         activeRef.current = cue;
         setCurrentText(cue.text);
         setIsSpeaking(true);
@@ -84,10 +96,16 @@ export function useSttTranscript(syncDelayMs: number, player: RefObject<HTMLAudi
         originRef.current = payload.fromStreamStart ? 0 : edge - payload.audioTsMs;
       }
       const startMs = originRef.current + (payload.startMs ?? payload.audioTsMs);
-      const endMs = timed && payload.endMs != null
-        ? Math.max(startMs + 1000, originRef.current + payload.endMs + 150)
+      const speechEndMs = originRef.current + (payload.endMs ?? payload.audioTsMs);
+      // 允许稍晚定稿的快句至少展示一秒。过期积压仍由播放时钟淘汰。
+      const position = now - syncDelayRef.current;
+      const late = timed && position > startMs && position <= speechEndMs + LATE_GRACE_MS;
+      const endMs = timed
+        ? Math.max((late ? position : startMs) + 1000, speechEndMs + 150)
         : startMs + readingTimeMs(payload.text);
-      pendingRef.current.push({ text: payload.text, startMs, endMs, timed });
+      // 长句定稿保留了切点后的音频，实际停顿收尾时则提交到当前音频末尾。
+      const continues = timed && payload.endMs != null && payload.endMs < payload.audioTsMs;
+      pendingRef.current.push({ text: payload.text, startMs, speechEndMs, endMs, timed, continues });
       if (pendingRef.current.length > MAX_PENDING) pendingRef.current.shift();
       startRaf();
     },

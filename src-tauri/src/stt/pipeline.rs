@@ -20,7 +20,11 @@ use symphonia::core::units::{Duration, Timestamp};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+mod nano;
+
+use self::nano::NanoSpeech;
 use super::singing::{caption, SingingDetector};
+use super::x_asr::LiveHotwords;
 use crate::stt::flv_demux::FlvDemuxer;
 use crate::stt::SttTranscript;
 
@@ -159,7 +163,12 @@ fn find_model_files(model_dir: &Path) -> Result<ModelFiles, String> {
 /// 解析模型目录：kind + 文件齐备性校验。
 fn resolve_model(model_dir: &Path) -> Result<(ModelKind, ModelFiles), String> {
     let mut files = find_model_files(model_dir)?;
+    // 手动安装的超轻量包也使用 model.int8.onnx，按目录名区分 SenseVoice。
     let kind = ModelKind::from_meta(model_dir)
+        .or_else(|| {
+            (model_dir.file_name()?.to_str()? == crate::models::settings::STT_LITE_ID)
+                .then_some(ModelKind::Ctc)
+        })
         .or_else(|| ModelKind::from_files(&files))
         .ok_or_else(|| "无法识别模型类型（缺少 joiner/encoder 等特征文件）".to_string())?;
     // tokens.txt 除 Qwen3（可用 tokenizer 顶替）外均为必需
@@ -484,6 +493,7 @@ enum Engine {
         recognizer: OfflineRecognizer,
         vad: VoiceActivityDetector,
         speech_since_ms: Option<i64>,
+        nano: Option<NanoSpeech>,
         vad_origin_ms: i64,
         unvoiced: Vec<f32>,
     },
@@ -570,19 +580,22 @@ struct PipelineState {
 }
 
 impl PipelineState {
-    fn new(model_dir: &Path, anchor: &str, detector_dir: &Path) -> Result<Self, String> {
+    fn new(model_dir: &Path, hotwords: &LiveHotwords, detector_dir: &Path) -> Result<Self, String> {
         let (kind, files) = resolve_model(model_dir)?;
 
         let engine = if kind.is_offline() {
+            let nano = model_dir.file_name().and_then(|s| s.to_str())
+                == Some(crate::models::settings::FUNASR_NANO_ID);
             Engine::Offline {
                 recognizer: Self::create_offline(kind, &files)?,
-                vad: Self::create_vad(model_dir)?,
+                vad: Self::create_vad(model_dir, nano)?,
                 speech_since_ms: None,
+                nano: nano.then(NanoSpeech::default),
                 vad_origin_ms: 0,
                 unvoiced: Vec::new(),
             }
         } else {
-            let recognizer = Self::create_online(kind, &files, Some((model_dir, anchor)))?;
+            let recognizer = Self::create_online(kind, &files, Some((model_dir, hotwords)))?;
             let stream = recognizer.create_stream();
             Engine::Streaming { recognizer, stream, audio: Vec::new() }
         };
@@ -608,7 +621,7 @@ impl PipelineState {
     fn create_online(
         kind: ModelKind,
         files: &ModelFiles,
-        live: Option<(&Path, &str)>,
+        live: Option<(&Path, &LiveHotwords)>,
     ) -> Result<OnlineRecognizer, String> {
         let mut config = OnlineRecognizerConfig::default();
         match kind {
@@ -622,6 +635,7 @@ impl PipelineState {
                 config.model_config.paraformer.decoder = files.decoder.clone();
             }
             ModelKind::Ctc => {
+                config.model_config.num_threads = 1;
                 config.model_config.zipformer2_ctc.model =
                     files.encoder.clone().or(files.model_onnx.clone());
             }
@@ -634,9 +648,9 @@ impl PipelineState {
         config.rule1_min_trailing_silence = 2.4;
         config.rule2_min_trailing_silence = 1.2;
         config.rule3_min_utterance_length = 20.0;
-        if let Some((dir, anchor)) = live {
+        if let Some((dir, hotwords)) = live {
             if kind == ModelKind::Transducer && super::x_asr::is_model_dir(dir) {
-                super::x_asr::configure_live(&mut config, dir, anchor);
+                super::x_asr::configure_live(&mut config, dir, hotwords);
             }
             config.rule3_min_utterance_length = LIVE_SEGMENT_SECONDS;
         }
@@ -670,8 +684,13 @@ impl PipelineState {
     }
 
     /// Silero VAD（离线模式切句依赖），模型位于模型目录上级的 `_vad/`。
-    fn create_vad(model_dir: &Path) -> Result<VoiceActivityDetector, String> {
-        create_vad_with(model_dir, LIVE_SEGMENT_SECONDS, 0.4)
+    fn create_vad(model_dir: &Path, nano: bool) -> Result<VoiceActivityDetector, String> {
+        if nano {
+            // Nano 用滑动窗口处理长句，VAD 只负责检测讲话起止，保留轻声和短促发言。
+            create_vad_with(model_dir, 15.0, 0.35, 0.35, 0.12)
+        } else {
+            create_vad_with(model_dir, LIVE_SEGMENT_SECONDS, 0.4, 0.5, 0.25)
+        }
     }
 
     /// 喂入一段 16kHz 重采样音频并推进识别，返回待 emit 的文本事件。
@@ -700,9 +719,13 @@ impl PipelineState {
                 recognizer,
                 vad,
                 speech_since_ms,
+                nano,
                 vad_origin_ms,
                 unvoiced,
             } => {
+                if let Some(speech) = nano {
+                    return speech.ingest(recognizer, vad, self.detector.as_mut(), resampled, end_ms);
+                }
                 vad.accept_waveform(resampled);
                 if vad.detected() || !vad.is_empty() {
                     unvoiced.clear();
@@ -754,7 +777,10 @@ impl PipelineState {
                 audio.clear();
                 *stream = recognizer.create_stream();
             }
-            Engine::Offline { vad, unvoiced, speech_since_ms, vad_origin_ms, .. } => {
+            Engine::Offline { vad, unvoiced, speech_since_ms, vad_origin_ms, nano, .. } => {
+                if let Some(speech) = nano {
+                    *speech = NanoSpeech::default();
+                }
                 vad.reset();
                 *vad_origin_ms = 0;
                 *speech_since_ms = None;
@@ -773,8 +799,11 @@ impl PipelineState {
                 }
                 streaming_result(recognizer, stream, end_ms, audio, self.detector.as_mut())
             }
-            Engine::Offline { recognizer, vad, vad_origin_ms, .. } => {
+            Engine::Offline { recognizer, vad, vad_origin_ms, nano, .. } => {
                 vad.flush();
+                if let Some(speech) = nano {
+                    return speech.flush(recognizer, vad, self.detector.as_mut(), end_ms);
+                }
                 drain_speech(recognizer, vad, *vad_origin_ms, self.detector.as_mut())
             }
         }
@@ -877,7 +906,7 @@ impl<'a> BatchStreamingSession<'a> {
 
 /// 视频批量识别的 VAD：切句上限比直播短，让每行更接近字幕长度。
 pub(crate) fn create_batch_vad(model_dir: &Path) -> Result<VoiceActivityDetector, String> {
-    create_vad_with(model_dir, 7.0, 0.35)
+    create_vad_with(model_dir, 7.0, 0.35, 0.5, 0.25)
 }
 
 /// 创建 Silero VAD（模型位于模型目录上级的 `_vad/`）。
@@ -885,6 +914,8 @@ fn create_vad_with(
     model_dir: &Path,
     max_speech_duration: f32,
     min_silence_duration: f32,
+    threshold: f32,
+    min_speech_duration: f32,
 ) -> Result<VoiceActivityDetector, String> {
     let vad_path = model_dir
         .parent()
@@ -900,9 +931,9 @@ fn create_vad_with(
     let config = VadModelConfig {
         silero_vad: SileroVadModelConfig {
             model: Some(vad_path.to_string_lossy().to_string()),
-            threshold: 0.5,
+            threshold,
             min_silence_duration,
-            min_speech_duration: 0.25,
+            min_speech_duration,
             window_size: 512,
             max_speech_duration,
         },
@@ -925,7 +956,7 @@ impl SttPipeline {
     /// Start the STT pipeline.
     pub fn start(
         model_dir: &str,
-        anchor: String,
+        hotwords: LiveHotwords,
         detector_dir: std::path::PathBuf,
         transcript_tx: mpsc::Sender<SttTranscript>,
     ) -> Result<Self, String> {
@@ -935,7 +966,7 @@ impl SttPipeline {
         let model_dir = model_dir.to_string();
 
         let handle = tokio::task::spawn_blocking(move || {
-            run_pipeline(&model_dir, &anchor, &detector_dir, bytes_rx, transcript_tx, cancel_clone);
+            run_pipeline(&model_dir, &hotwords, &detector_dir, bytes_rx, transcript_tx, cancel_clone);
         });
 
         Ok(Self {
@@ -968,13 +999,13 @@ static PIPELINE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// Main blocking loop: recv bytes → demux → decode → resample → recognize → emit.
 fn run_pipeline(
     model_dir: &str,
-    anchor: &str,
+    hotwords: &LiveHotwords,
     detector_dir: &Path,
     mut bytes_rx: mpsc::Receiver<PipelineMessage>,
     transcript_tx: mpsc::Sender<SttTranscript>,
     cancel: Arc<AtomicBool>,
 ) {
-    let mut state = match PipelineState::new(Path::new(model_dir), anchor, detector_dir) {
+    let mut state = match PipelineState::new(Path::new(model_dir), hotwords, detector_dir) {
         Ok(s) => s,
         Err(e) => {
             log::error!("STT pipeline initialization failed: {e}");
