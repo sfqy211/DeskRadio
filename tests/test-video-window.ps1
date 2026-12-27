@@ -546,11 +546,26 @@ assert([message,editor].every(e=>getComputedStyle(e).color==='rgb(255, 255, 255)
 const settledAt = samples();
 await settle(); await settle(); await settle();
 assert(samples() - settledAt <= 3, '停稳后恢复低频取色，采样次数 ' + (samples()-settledAt));
+// 跨屏后布局仍为原来的 CSS 尺寸，ResizeObserver 不一定会触发。
+const glassClips = () => videoTest.calls.filter(c => c.command === 'set_danmaku_glass_clip');
+const syncBefore = glassClips().length;
+const scaledSize = {width:575, height:800};
+await videoTest.emit('tauri://scale-change', {scaleFactor:1.25, size:scaledSize});
+await settle();
+assert(glassClips().length > syncBefore && glassClips().at(-1).args.progress === 1, '缩放改变时用完整窗口重新裁剪');
+const scaledCount = glassClips().length;
+await videoTest.emit('tauri://resize', scaledSize);
+await settle();
+assert(glassClips().length > scaledCount && glassClips().at(-1).args.progress === 1, '原生窗口尺寸晚于缩放变化时仍会再次同步');
 await videoTest.emit('danmaku-stealth', {label:'danmaku', enabled:true, visible:false});
 await settle();
 assert(!liveWindow.hasAttribute('data-glass'), '隐身时移除原生玻璃');
 const pausedAt = samples();
+const hiddenClips = glassClips().length;
+await videoTest.emit('tauri://scale-change', {scaleFactor:1, size:{width:460,height:640}});
+await videoTest.emit('tauri://resize', {width:460,height:640});
 await settle(); await settle();
+assert(glassClips().length === hiddenClips, '隐藏后跨屏不会恢复裁剪');
 assert(samples() === pausedAt && !videoTest.calls.filter(c=>c.command==='set_danmaku_glass').at(-1).args.enabled, '隐身时停止采样并清除系统模糊');
 await videoTest.emit('danmaku-stealth', {label:'danmaku', enabled:false, visible:true});
 await settle(); await settle();

@@ -42,10 +42,25 @@ export function useDockSurface(visible: boolean, compact: boolean, phase: DockPh
         return false;
       }
       element.setAttribute("data-glass", "");
-      const resize = new ResizeObserver(() => { void clip(element, progress.current); });
+      // 跨屏时 CSS 宽高可能完全不变，只有原生窗口的物理尺寸发生变化。
+      // 缩放通知可能早于系统调整窗口大小，合并同帧通知后按最新位置和动画进度裁剪。
+      let frame = 0;
+      const syncClip = () => {
+        if (disposed || frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (!disposed && element.isConnected) void clip(element, progress.current);
+        });
+      };
+      const resized = appWindow.onResized(syncClip).catch(() => undefined);
+      const scaled = appWindow.onScaleChanged(syncClip).catch(() => undefined);
+      const resize = new ResizeObserver(syncClip);
       resize.observe(element);
       cleanup = () => {
         resize.disconnect();
+        cancelAnimationFrame(frame);
+        void resized.then(off => off?.());
+        void scaled.then(off => off?.());
         element.removeAttribute("data-glass");
       };
       return true;
