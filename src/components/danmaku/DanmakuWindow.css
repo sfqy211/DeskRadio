@@ -140,12 +140,55 @@
 .danmaku-window-volume:focus-within .danmaku-window-volume-popup {
   display: block;
 }
-.danmaku-window-volume-popup input {
-  width: 12px;
+/* 音量滑块：Radix 竖排滑块（@radix-ui/react-slider）。不能用原生
+   <input type="range"> + writing-mode 竖排：WebKitGTK 下命中仍按横向算，
+   视觉上竖着但点/拖不动。 */
+.danmaku-volume-slider {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 16px;
   height: 80px;
-  accent-color: rgb(var(--brand-rgb));
-  writing-mode: vertical-lr;
-  direction: rtl;
+  touch-action: none;
+  user-select: none;
+}
+.danmaku-volume-slider:focus-visible {
+  outline: none;
+}
+.danmaku-volume-track {
+  position: relative;
+  flex-grow: 1;
+  width: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  overflow: hidden;
+}
+.danmaku-volume-range {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgb(var(--brand-rgb));
+}
+.danmaku-volume-thumb {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--app-surface);
+  background: rgb(var(--brand-rgb));
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+.danmaku-volume-thumb:hover {
+  transform: scale(1.15);
+}
+.danmaku-volume-thumb:focus-visible {
+  outline: 2px solid rgb(var(--brand-rgb) / 0.5);
+  outline-offset: 1px;
 }
 .danmaku-window-status {
   position: relative;

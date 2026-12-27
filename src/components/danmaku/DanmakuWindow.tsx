@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import * as SliderPrimitive from "@radix-ui/react-slider";
 import { tauriCommands } from "@/lib/tauri";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useZoom } from "@/hooks/useZoom";
@@ -242,16 +243,24 @@ function DanmakuAudioControls({ audio }: { audio: DanmakuWindowAudio }) {
         <div
           className={`danmaku-window-volume-popup${volumeOpen ? " is-open" : ""}`}
         >
-          <input
-            type="range"
+          {/* 不用 <input type="range"> + writing-mode 竖排：WebKitGTK（Linux）下
+              竖排 range 仍按横向命中，点/拖视觉上的滑块位置改不了值。Radix 竖排
+              滑块自己按 pointer 坐标算值，各平台一致。 */}
+          <SliderPrimitive.Root
             aria-label={t("volume")}
+            className="danmaku-volume-slider"
+            orientation="vertical"
             min={0}
             max={100}
-            value={audio.muted ? 0 : Math.round(audio.volume)}
-            onChange={(event) =>
-              audio.onVolumeChange(event.target.valueAsNumber)
-            }
-          />
+            step={1}
+            value={[audio.muted ? 0 : Math.round(audio.volume)]}
+            onValueChange={([value]) => audio.onVolumeChange(value)}
+          >
+            <SliderPrimitive.Track className="danmaku-volume-track">
+              <SliderPrimitive.Range className="danmaku-volume-range" />
+            </SliderPrimitive.Track>
+            <SliderPrimitive.Thumb className="danmaku-volume-thumb" />
+          </SliderPrimitive.Root>
         </div>
       </div>
       {audio.tabs}
