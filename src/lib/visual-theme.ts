@@ -106,7 +106,9 @@ function toRgba(hex: string, alpha: number) {
 export function applyVisualTheme(settings: Settings, background: BackgroundTheme | null = null) {
   const dark = applyTheme(background?.mode ?? settings.appearance.theme, !!background);
   const root = document.documentElement;
-  root.toggleAttribute("data-adaptive", !!background);
+  // 首次取色直接落到目标配色，后续切换才从上一帧过渡。
+  if (background) root.dataset.adaptive = root.hasAttribute("data-adaptive") ? "ready" : "initial";
+  else root.removeAttribute("data-adaptive");
   const visual = settings.visual;
   const light = resolveVisualProfile(settings, "light"), darkProfile = resolveVisualProfile(settings, "dark");
   const profile = dark ? darkProfile : light;

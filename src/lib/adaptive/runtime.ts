@@ -79,7 +79,8 @@ export function startBackgroundRuntime({ sample, onTheme, onSceneChange }: Backg
       }
     }
     unchanged = frame ? 0 : unchanged + 1;
-    return unchanged >= 6 ? 500 : frame?.largeChange ? 120 : 200;
+    // 原生玻璃会立即显示新的桌面，静止时也不能让旧字色停留半秒。
+    return unchanged >= 6 ? 150 : frame?.largeChange ? 80 : 120;
   }
 
   async function tick() {
@@ -105,7 +106,7 @@ export function startBackgroundRuntime({ sample, onTheme, onSceneChange }: Backg
         // 移动时按采样开始时间限速，慢帧不排队。停稳后再取一次最终位置。
         if (id !== generation) delay = 0;
         else if (failures >= 5) delay = 1600;
-        else if (started < movingUntil) delay = Math.max(0, 1000 / 30 - (performance.now() - started));
+        else if (started < movingUntil) delay = Math.max(0, 1000 / 60 - (performance.now() - started));
         timer = window.setTimeout(tick, delay);
       }
     }
@@ -118,6 +119,8 @@ export function startBackgroundRuntime({ sample, onTheme, onSceneChange }: Backg
     const moving = now < movingUntil;
     movingUntil = now + 100;
     if (moving) return;
+    // 起步时未返回的静止采样属于旧位置，丢弃它并立即取新位置。
+    generation++;
     window.clearTimeout(refresh);
     window.clearTimeout(timer);
     unchanged = failures = 0;

@@ -172,6 +172,36 @@ textarea,
   background-color: rgb(var(--brand-rgb) / calc(var(--bg-a) * 0.14));
 }
 
+/* 只在窗口上插值，弹幕、输入框和图标继承同一帧的颜色。 */
+@property --glass-ink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #101010;
+}
+@property --glass-edge {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: rgb(255 255 255 / 42%);
+}
+@property --glass-accent {
+  syntax: "<number>+";
+  inherits: true;
+  initial-value: 225 29 72;
+}
+
+/* 原生玻璃随桌面即时变化。负延迟让取色后的首帧就有变化，不再多显示一帧旧色。 */
+[data-adaptive="ready"][data-reduced-motion="false"] .danmaku-window[data-glass] {
+  --glass-fade: 120ms cubic-bezier(.2, .45, .35, 1) -10ms;
+  transition: --glass-ink var(--glass-fade), --glass-edge var(--glass-fade),
+    --glass-accent var(--glass-fade), background-color var(--glass-fade), box-shadow var(--glass-fade);
+}
+[data-adaptive="ready"][data-reduced-motion="false"] .danmaku-window[data-glass] > :is(.danmaku-bg-bar, .danmaku-bg-panel, .video-window-footer) {
+  transition: background-color var(--glass-fade), border-top-color var(--glass-fade), box-shadow var(--glass-fade);
+}
+[data-adaptive="ready"][data-reduced-motion="false"] [data-glass] .danmaku-contribution-rank {
+  transition: color var(--glass-fade), background-color var(--glass-fade);
+}
+
 /* 背景完全由系统合成。透明度滑块调节叠在玻璃上的底色和工具栏。 */
 .danmaku-window[data-glass] {
   background: color-mix(in srgb, var(--app-page) calc(var(--bg-a) * 14%), transparent);
@@ -187,17 +217,21 @@ textarea,
 
 /* 玻璃上的普通文字共用一种字色。用四向短阴影勾边，避免细字被描边吃掉。 */
 .danmaku-window[data-glass] {
-  --ink: rgb(16 16 16);
+  --glass-ink: rgb(16 16 16);
+  --glass-edge: rgb(255 255 255 / 42%);
+  --glass-accent: var(--brand-rgb-light);
+  --brand-rgb: var(--glass-accent);
+  --ink: var(--glass-ink);
   --ink-muted: var(--ink);
-  --ink-edge: rgb(255 255 255 / 42%);
-  --reading-shadow: -.55px 0 1px var(--ink-edge), .55px 0 1px var(--ink-edge),
-    0 -.55px 1px var(--ink-edge), 0 .55px 1px var(--ink-edge);
+  --reading-shadow: -.55px 0 1px var(--glass-edge), .55px 0 1px var(--glass-edge),
+    0 -.55px 1px var(--glass-edge), 0 .55px 1px var(--glass-edge);
   color: var(--ink);
   text-shadow: var(--reading-shadow);
 }
 .dark .danmaku-window[data-glass] {
-  --ink: rgb(255 255 255);
-  --ink-edge: rgb(0 0 0 / 44%);
+  --glass-ink: rgb(255 255 255);
+  --glass-edge: rgb(0 0 0 / 44%);
+  --glass-accent: var(--brand-rgb-dark);
 }
 .danmaku-window[data-glass] :is(.danmaku-message:not(.danmaku-message-bubble), .video-timeline-line) {
   --dm-text: var(--ink);
@@ -221,6 +255,9 @@ textarea,
    鼠标悬停的反馈、窗口隐身淡出和吸附动画各自保留。 */
 [data-glass] button.transition:not(:hover) {
   transition-property: opacity, transform, box-shadow;
+}
+[data-glass] button.transition:hover {
+  transition-property: background-color, opacity, transform, box-shadow;
 }
 /* 输入区沿用底栏的系统玻璃，仅用轻微明暗差和内描边标示编辑范围。
    直播窗的边框包住发送按钮，视频窗保留原有的输入框宽度和独立按钮。 */

@@ -316,6 +316,43 @@ assert(rowInk.length > 4 && rowInk.every(c => c === 'rgb(255, 255, 255)'), '上�
 assert(videoTest.calls.some(c => c.command === 'set_danmaku_glass' && c.args.enabled && c.args.refresh), '大幅换景后刷新 Windows 毛玻璃');
 assert(videoTest.calls.some(({command,args}) => command === 'update_settings' && args.settings.appearance.autoThemeFromBackground), '背景跟随设置持久化');
 '@
+    Assert-Page @'
+// 暂停在过渡中间检查同一帧，避免对浏览器刷新率和机器负载作假设。
+const main = document.querySelector('main[data-glass]');
+const {settings, patchSettings, setBackgroundThemeOverride: setTheme} = videoTest.settingsStore.getState();
+const motion = value => patchSettings({appearance: {...settings.appearance, motion: value}});
+const light = {mode: 'light', color: [255,255,255]}, dark = {mode: 'dark', color: [12,15,23]};
+const ink = () => getComputedStyle(main).color;
+const group = () => [main, main.querySelector('header'), main.querySelector('.video-seek-fill')].map(el => getComputedStyle(el).backgroundColor);
+const transitions = () => main.getAnimations({subtree:true}).filter(a => a.transitionProperty);
+motion('enabled');
+for (const target of [light, dark]) {
+  const from = ink(), before = group();
+  setTheme(target);
+  const first = ink();
+  const animations = transitions();
+  const fade = animations.find(a => a.transitionProperty === '--glass-ink');
+  assert(fade && first !== from, '取色后首帧立即开始换色');
+  const timing = fade.effect.getTiming();
+  assert(timing.duration <= 160 && animations.some(a => a.effect.target === main && a.transitionProperty === 'background-color' &&
+    ['duration','delay','easing'].every(k => a.effect.getTiming()[k] === timing[k])), '玻璃覆色与字色共用短过渡');
+  animations.forEach(a => { a.pause(); a.currentTime = timing.duration / 3; });
+  const middle = ink(), during = group();
+  const input = main.querySelector('input.danmaku-compose-field');
+  const text = [input, main.querySelector('.danmaku-window-titlebar > span'), main.querySelector('.danmaku-window-icon:not(.is-active) svg'), main.querySelector('.video-timeline-line')];
+  assert(text.every(el => getComputedStyle(el).color === middle) && getComputedStyle(input).caretColor === middle &&
+    getComputedStyle(input,'::placeholder').color === middle, '过渡中标题、图标、字幕、输入框、光标和占位符同色');
+  animations.forEach(a => a.finish());
+  const after = group();
+  assert(ink() === (target === light ? 'rgb(16, 16, 16)' : 'rgb(255, 255, 255)') && middle !== first && middle !== ink(), '深浅双向平滑到达目标字色');
+  assert(during.every((c,i) => c !== before[i] && c !== after[i]), '玻璃底色、标题栏和进度条均有中间色');
+}
+motion('reduced');
+setTheme(light);
+assert(ink() === 'rgb(16, 16, 16)' && !transitions().some(a => a.transitionProperty.startsWith('--glass-')), '减少动态效果时直接切换');
+setTheme(dark);
+motion(settings.appearance.motion);
+'@
     Invoke-Browser click 'button[aria-label="主题"]'
     Invoke-Browser find role option click --name '跟随系统' --exact
     Invoke-Browser set media light
