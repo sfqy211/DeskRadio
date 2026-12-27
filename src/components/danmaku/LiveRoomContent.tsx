@@ -1,8 +1,8 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Gift, MessageSquare } from "lucide-react";
 import { useTranslation } from "@/i18n";
-import { compactCount, computeGiftTotal, formatGiftTotal } from "@/lib/danmaku-stats";
+import { compactCount, formatGiftTotal } from "@/lib/danmaku-stats";
 import { useDanmakuStore } from "@/stores/danmaku-store";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useWindowDock } from "@/hooks/useWindowDock";
@@ -16,8 +16,7 @@ const appWindow = getCurrentWindow();
 export const WIDE_LAYOUT_QUERY = "(min-width: 520px)";
 export type LiveRoomTab = "danmaku" | "gift" | "ai";
 
-/** 窄窗内容页签（弹幕 / 礼物 / AI）：放在音频栏中间，与音频控制、状态栏合并成一行。
- *  弹幕/礼物用图标承载数量与营收，减少顶栏独立状态项。 */
+/** 窄窗内容页签（弹幕 / 礼物 / AI）：放在音频栏中间，与音频控制、状态栏合并成一行。 */
 export function LiveRoomTabs({
   activeTab,
   onChange,
@@ -28,8 +27,7 @@ export function LiveRoomTabs({
   const { t } = useTranslation("danmaku");
   const { t: translate } = useTranslation("desktop");
   const danmakuCount = useDanmakuStore((state) => state.danmakuCount);
-  const giftMessages = useDanmakuStore((state) => state.giftMessages);
-  const giftTotal = useMemo(() => computeGiftTotal(giftMessages), [giftMessages]);
+  const giftTotal = useDanmakuStore((state) => state.giftTotal);
   const danmakuValue = compactCount(danmakuCount);
   const giftValue = formatGiftTotal(giftTotal);
 
@@ -49,12 +47,7 @@ export function LiveRoomTabs({
       key: "gift",
       label: translate("liveWindow.gifts"),
       value: giftValue,
-      content: (
-        <>
-          <Gift className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
-          {giftValue ? <span className="tabular-nums">{giftValue}</span> : null}
-        </>
-      ),
+      content: <Gift className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />,
     },
     {
       key: "ai",

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { eventCategory, isBlockable, isSuperChat } from "@danmaku-kit/ui";
+import { messageRevenueMilli } from "@/lib/danmaku-stats";
 import type { DanmakuMessage } from "@/types/danmaku";
 import type { BlockedUser } from "@/types/bilibili";
 
@@ -69,7 +70,7 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
   const newDanmaku: DanmakuMessage[] = [];
   const newGift: DanmakuMessage[] = [];
   const newActivity: DanmakuMessage[] = [];
-  let { danmakuCount, superChatCount, guardCount } = state;
+  let { danmakuCount, superChatCount, guardCount, giftRevenueMilli } = state;
   let { droppedDanmaku, droppedGift, droppedActivity } = state;
   let liveMarkerTs = state.liveMarkerTs;
   const cap = state.messageLimit > 0 ? state.messageLimit : Number.POSITIVE_INFINITY;
@@ -101,6 +102,7 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
     }
     if (category === "gift") {
       newGift.push(message);
+      giftRevenueMilli += messageRevenueMilli(message);
       if (isSuperChat(message.type)) superChatCount += 1;
       if (message.type === "guard") guardCount += 1;
       // 简化 SC 双重显示：礼物栏完整卡片之外，弹幕栏追加简化行
@@ -143,6 +145,8 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
     danmakuCount,
     superChatCount,
     guardCount,
+    giftRevenueMilli,
+    giftTotal: giftRevenueMilli / 1000,
     droppedDanmaku,
     droppedGift,
     droppedActivity,
@@ -165,6 +169,10 @@ interface DanmakuState {
   danmakuCount: number;
   superChatCount: number;
   guardCount: number;
+  /** 本场累计实付营收（毫元，1000 = ¥1，内部精确累加，不受列表裁剪影响） */
+  giftRevenueMilli: number;
+  /** 本场累计实付营收（人民币元，涵盖金瓜子礼物、SC、大航海、红包等） */
+  giftTotal: number;
   /** 累计从弹幕列表头部裁掉的条数（滑窗裁剪发生时 UI 需重置虚拟器测量） */
   droppedDanmaku: number;
   /** 累计从礼物列表头部裁掉的条数 */
@@ -216,6 +224,8 @@ export const useDanmakuStore = create<DanmakuState>((set) => ({
   danmakuCount: 0,
   superChatCount: 0,
   guardCount: 0,
+  giftRevenueMilli: 0,
+  giftTotal: 0,
   droppedDanmaku: 0,
   droppedGift: 0,
   droppedActivity: 0,
@@ -290,6 +300,8 @@ export const useDanmakuStore = create<DanmakuState>((set) => ({
       danmakuCount: 0,
       superChatCount: 0,
       guardCount: 0,
+      giftRevenueMilli: 0,
+      giftTotal: 0,
       droppedDanmaku: 0,
       droppedGift: 0,
       droppedActivity: 0,
