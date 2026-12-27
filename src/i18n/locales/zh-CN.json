@@ -413,6 +413,9 @@
       "aiLoading": "正在加载解读…",
       "aiClear": "清空",
       "aiUpdated": "{{time}} 更新",
+      "aiHistory": "查看更新历史（{{count}}）",
+      "aiHistoryTitle": "这条总结的更新历史",
+      "aiHistoryClose": "返回当前总结",
       "aiSourceInternal": "内置",
       "aiSourceMcp": "MCP"
     },

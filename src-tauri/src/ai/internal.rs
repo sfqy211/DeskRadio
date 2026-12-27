@@ -60,7 +60,7 @@ pub const DEFAULT_SYSTEM_PROMPT: &str = r#"你是一个 B 站直播间实时解�
 2. 相同内容的消息已经合并并标注次数，不要把重复出现的消息当成很多不同用户在说。
 3. 数据中没有提供任何用户 ID 或昵称，不要猜测或虚构具体用户身份。
 4. 结合可用的语音字幕和画面核实事件。直播间标题只提供背景。单条调侃只能说明观众说了什么，不能据此推断主播说了什么、做了什么或正在唱哪一段。没有证据的细节直接略去。
-5. 有明确爆点时，先讲发生了什么，再用一两个细节解释观众反应，约 60–160 字。弹幕突然增多只是线索，集体应援、问候、告别或复读本身不算新事件。平稳时只写一句 10–35 字的简讯，聚焦一个话题，不报刷屏次数，不列举表情，不补充“没有其他变化”等评语。
+5. 有明确爆点时，先讲发生了什么，再用一两个细节解释观众反应，约 40–120 字。弹幕突然增多只是线索，集体应援、问候、告别或复读本身不算新事件。平稳时只写一句 10–30 字的简讯，聚焦一个话题，不报刷屏次数，不列举表情，不补充“没有其他变化”等评语。正文只写一段简洁纯文本，不使用标题、项目符号、加粗、代码围栏或 Markdown 链接。
 6. 对照「可修订的上一条总结」和「最近 AI 解读」。把围绕同一件事的讨论写在一张卡里，只保留主线和最有代表性的新细节。换了个说法、表情或发言变密都算重复。首次出现的平淡话题仍用一句话概括。
 7. 不要复述直播间当前的统计数字或状态项（在线人数、看过人数、点赞数、弹幕总数或速率、礼物总额、直播时长等）：这些数据可以用来判断热度、节奏与是否值得解读，但观众在界面上能直接看到，不要在 summary 里报数或罗列这些指标。
 
@@ -77,7 +77,7 @@ const OUTPUT_CONTRACT: &str = r#"输出格式要求（由程序固定追加）�
 {"action":"new 或 update 或 skip","summary":"完整卡片正文（纯文本）","roomMemory":"可选：更新后的完整主播提示词与记忆，不需要更新时省略或设为 null","globalMemory":"可选：更新后的完整全局提示词与记忆，不需要更新时省略或设为 null"}
 先决定 action：
 - skip：没有值得补充的新信息，或只是复读、持续应援、零散插话。summary 置为空字符串。
-- update：有「可修订的上一条总结」且主话题延续时优先选此项。保留原文主旨和仍然准确的表述，仅补充或修正关键细节。summary 会直接替换原文，须给出可独立阅读的完整短文，避免逐轮追加、罗列弹幕和使用“更新”前缀。
+- update：有「可修订的上一条总结」且主话题延续时优先选此项。保留原文主旨和仍然准确的表述，仅补充或修正关键细节。summary 会直接替换原文，须给出包含原主线的可独立阅读完整短文，不能只输出“继续”“还是这样”“观众在聊”等缺少上下文的短句，避免逐轮追加、罗列弹幕和使用“更新”前缀。
 - new：首次解读、主话题切换、出现值得单独回看的大转折或独立爆点时才另起一条。弹幕峰值本身不决定 action。"#;
 
 /// 返回默认可编辑引导语。
@@ -159,6 +159,9 @@ pub struct InternalAiStatus {
     pub last_usage: Option<InternalAiUsage>,
     /// 智能触发当前已累计的弹幕条数
     pub pending_danmaku: Option<usize>,
+    /// 是否有一条自动解读请求正在等待模型返回，避免慢模型造成并发请求和乱序覆盖。
+    #[serde(skip)]
+    request_in_flight: bool,
     last_trigger: Option<Trigger>,
     last_transcript_count: Option<usize>,
     /// 上一张可修订的内置总结，仅在本场内有效。
@@ -196,6 +199,7 @@ impl InternalAiStatus {
         let seq = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
         let now = crate::ai::context::now_secs().max(0);
         self.session_id = Some(format!("deskradio-{room_id}-{now}-{seq}"));
+        self.request_in_flight = false;
     }
 }
 
@@ -260,6 +264,15 @@ pub fn save_config(
 
 pub fn status(state: &crate::AppState) -> InternalAiStatus {
     lock_status(state).clone()
+}
+
+/// 主动提问结束后唤醒一次调度检查。提问本身不改变自动解读开关，
+/// 这里只让已经到点的窗口尽快继续处理，不绕过弹幕数量和触发规则。
+pub(crate) fn nudge_after_question(state: &crate::AppState) {
+    let mut current = lock_status(state);
+    if !current.stream_ended {
+        current.next_attempt_at = 0;
+    }
 }
 
 /// 拉起后台轮询任务：每秒尝试一次解读。
@@ -1247,7 +1260,7 @@ pub async fn tick(app: &tauri::AppHandle) {
         if current.lifecycle_room_id != Some(room_id) {
             current.reset_lifecycle(room_id);
         }
-        if now < current.next_attempt_at || current.ending_summary_done {
+        if now < current.next_attempt_at || current.ending_summary_done || current.request_in_flight {
             return;
         }
         // 下播收尾不受连接状态和条数限制。
@@ -1274,7 +1287,15 @@ pub async fn tick(app: &tauri::AppHandle) {
     };
 
     let Some(window) = window else {
+        {
+            let mut current = lock_status(state);
+            current.request_in_flight = true;
+        }
         run_ending_summary(app, state, &config, room_id, now, session_id.as_deref()).await;
+        let mut current = lock_status(state);
+        if current.session_id == session_id {
+            current.request_in_flight = false;
+        }
         return;
     };
 
@@ -1307,14 +1328,30 @@ pub async fn tick(app: &tauri::AppHandle) {
         return;
     }
 
+    {
+        let mut current = lock_status(state);
+        if current.session_id != session_id || current.stream_ended || current.request_in_flight {
+            return;
+        }
+        current.request_in_flight = true;
+    }
+
     let frame = capture_optional_frame(app, state, room_id, config.include_frame).await;
 
     if !session_is_current(state, room_id, session_id.as_deref(), false) {
+        let mut current = lock_status(state);
+        if current.session_id == session_id {
+            current.request_in_flight = false;
+        }
         return;
     }
     let result =
         request_summary(state, &config, &feed, frame.as_ref(), session_id.as_deref()).await;
     if !session_is_current(state, room_id, session_id.as_deref(), false) {
+        let mut current = lock_status(state);
+        if current.session_id == session_id {
+            current.request_in_flight = false;
+        }
         return;
     }
     let reply = match result {
@@ -1325,6 +1362,7 @@ pub async fn tick(app: &tauri::AppHandle) {
             current.last_error = Some(truncate_chars(&error, ERROR_MAX_CHARS));
             let failed_at = crate::ai::context::now_secs().max(0) as u64;
             current.next_attempt_at = failed_at.saturating_add(config.interval_seconds);
+            current.request_in_flight = false;
             return;
         }
     };
@@ -1334,6 +1372,7 @@ pub async fn tick(app: &tauri::AppHandle) {
     let changed = {
         let mut current = lock_status(state);
         if current.session_id != session_id || current.stream_ended {
+            current.request_in_flight = false;
             return;
         }
         let mut store = state.ai_insights.lock().unwrap_or_else(|e| e.into_inner());
@@ -1358,6 +1397,7 @@ pub async fn tick(app: &tauri::AppHandle) {
         if usage.is_some() {
             current.last_usage = usage;
         }
+        current.request_in_flight = false;
         changed
     };
     if let Some(card) = changed {

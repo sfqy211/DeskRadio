@@ -33,8 +33,14 @@ export interface AiInsight {
   updatedAt?: number; // 最近一次原位修订的 Unix 秒
   kind: string;      // "summary" | "note" | "alert"
   text: string;
+  history?: AiInsightRevision[];
   source: "internal" | "mcp" | string;
   model?: string;
+}
+
+export interface AiInsightRevision {
+  text: string;
+  updatedAt: number;
 }
 
 export interface AiQuestionTurn {

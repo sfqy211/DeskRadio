@@ -418,6 +418,9 @@
       "aiLoading": "Loading insights…",
       "aiClear": "Clear",
       "aiUpdated": "Updated {{time}}",
+      "aiHistory": "View update history ({{count}})",
+      "aiHistoryTitle": "Update history for this summary",
+      "aiHistoryClose": "Back to current summary",
       "aiSourceInternal": "Built-in",
       "aiSourceMcp": "MCP"
     },

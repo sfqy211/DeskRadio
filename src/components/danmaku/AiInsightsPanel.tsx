@@ -31,12 +31,14 @@ export function AiInsightsPanel({
   const [insights, setInsights] = useState<AiInsight[]>([]);
   const questions = useAiQuestionStore((state) => state.questions);
   const [loading, setLoading] = useState(true);
+  const [historyCard, setHistoryCard] = useState<AiInsight | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const historyRequest = useRef(0);
 
   // 切换房间时清空并重新拉取；mock IPC 对未注册命令返回 undefined，需防御性归一化
   useEffect(() => {
     setInsights([]);
+    setHistoryCard(null);
     setLoading(true);
     return () => {
       historyRequest.current++;
@@ -65,7 +67,6 @@ export function AiInsightsPanel({
     setInsights((prev) => {
       const index = prev.findIndex((item) => item.id === insight.id);
       if (index < 0) {
-        if (insight.updatedAt && !loading) return prev;
         return [insight, ...prev].slice(0, MAX_INSIGHTS);
       }
       if (!insight.updatedAt || insight.updatedAt < (prev[index].updatedAt ?? 0)) return prev;
@@ -97,6 +98,50 @@ export function AiInsightsPanel({
     });
     setInsights([]);
   };
+
+  if (historyCard) {
+    return (
+      <div
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        onMouseDown={onBlankMouseDown}
+      >
+        <div
+          data-interactive=""
+          className="flex shrink-0 items-center justify-between gap-2 px-2.5 py-2"
+          onMouseDown={onBlankMouseDown}
+        >
+          <span className="min-w-0 truncate text-xs font-medium text-ink">
+            {t("liveWindow.aiHistoryTitle")}
+          </span>
+          <button
+            type="button"
+            className="shrink-0 text-xs text-ink-muted hover:text-brand"
+            onClick={() => setHistoryCard(null)}
+          >
+            {t("liveWindow.aiHistoryClose")}
+          </button>
+        </div>
+        <div
+          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2"
+          onMouseDown={onBlankMouseDown}
+        >
+          {[...historyCard.history!].reverse().map((revision, index) => (
+            <div
+              key={`${revision.updatedAt}-${index}`}
+              className="flex-none overflow-hidden rounded-md border border-subtle bg-black/[0.04] px-2.5 py-2 dark:bg-white/[0.05]"
+            >
+              <div className="mb-1.5 text-[11px] leading-4 text-ink-muted">
+                {formatInsightTime(revision.updatedAt)}
+              </div>
+              <p className="m-0 whitespace-pre-wrap break-words text-xs leading-5 text-ink">
+                {revision.text}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -177,6 +222,15 @@ export function AiInsightsPanel({
                 <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-ink">
                   {insight.text}
                 </p>
+                {insight.history?.length ? (
+                  <button
+                    type="button"
+                    className="mt-1 text-[11px] text-ink-muted hover:text-brand"
+                    onClick={() => setHistoryCard(insight)}
+                  >
+                    {t("liveWindow.aiHistory", { count: insight.history.length })}
+                  </button>
+                ) : null}
               </div>
             ))}
           </div>
