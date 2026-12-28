@@ -52,18 +52,39 @@ pub fn upower_room_pkg_id(room_id: u64, slot: u64) -> u64 {
 
 /// 判断一个表情包是否为充电表情包
 pub fn is_upower_package(pkg: &EmoticonPackage) -> bool {
-    pkg.pkg_type == Some(UPOWER_PKG_TYPE)
-        || pkg.emoticons.iter().any(|item| {
-            item.emoticon_unique
-                .as_deref()
-                .is_some_and(is_upower_unique)
-        })
+    if pkg.emoticons.is_empty() {
+        return pkg.pkg_type == Some(UPOWER_PKG_TYPE);
+    }
+    pkg.emoticons.iter().any(|item| {
+        item.emoticon_unique
+            .as_deref()
+            .is_some_and(is_upower_unique)
+    })
 }
 
 fn is_upower_unique(unique: &str) -> bool {
-    unique
+    let trimmed = unique.trim();
+    let Some(rest) = trimmed
         .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("upower_"))
+        .filter(|prefix| prefix.eq_ignore_ascii_case("upower_"))
+        .and_then(|_| trimmed.get(7..))
+    else {
+        return false;
+    };
+    let Some(bracketed) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+        return false;
+    };
+    let Some(after_tag) = bracketed
+        .get(..7)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("UPOWER_"))
+        .and_then(|_| bracketed.get(7..))
+    else {
+        return false;
+    };
+    let Some((digits, name)) = after_tag.split_once('_') else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) && !name.is_empty()
 }
 
 /// 拉取房间完整表情包列表（PC 端基础包 + 移动端充电/独有包 + 充电权益兜底）。
@@ -564,8 +585,19 @@ pub fn merge_mobile_packages(
         if is_upower_package(&pkg) {
             normalize_single_upower_package(&mut pkg, room_id, upower_slot);
             upower_slot += 1;
-        } else if existing_pkg_ids.contains(&pkg.pkg_id) {
-            continue;
+        } else {
+            if existing_pkg_ids.contains(&pkg.pkg_id) {
+                continue;
+            }
+            pkg.emoticons.retain(|emote| {
+                emote
+                    .emoticon_unique
+                    .as_deref()
+                    .is_none_or(|unique| !existing_uniques.contains(unique))
+            });
+            if pkg.emoticons.is_empty() {
+                continue;
+            }
         }
 
         existing_pkg_ids.insert(pkg.pkg_id);
@@ -791,5 +823,122 @@ mod tests {
         );
         assert_eq!(clean_upower_display_label("比心"), "比心");
         assert_eq!(clean_upower_display_label("[doge]"), "[doge]");
+    }
+
+    #[test]
+    fn distinguishes_regular_garb_from_genuine_upower_packages() {
+        let make_emote = |unique: &str, name: &str, pkg_id: u64| Emoticon {
+            emoji: Some(name.to_string()),
+            descript: Some(name.to_string()),
+            url: "https://i0.hdslb.com/bfs/garb/test.png".to_string(),
+            perm: Some(1),
+            emoticon_unique: Some(unique.to_string()),
+            emoticon_id: Some(1),
+            pkg_id: Some(pkg_id),
+            height: Some(162),
+            width: Some(162),
+            is_dynamic: Some(0),
+            unlock_show_text: None,
+            emoticon_options: None,
+        };
+
+        let garb_type_5 = EmoticonPackage {
+            pkg_id: 4002,
+            pkg_name: "装扮表情".to_string(),
+            pkg_type: Some(5),
+            current_cover: None,
+            emoticons: vec![
+                make_emote("upower_[doge_金箍]", "金箍", 4002),
+                make_emote("upower_[笑哭]", "笑哭", 4002),
+            ],
+        };
+        let garb_type_4 = EmoticonPackage {
+            pkg_id: 5813,
+            pkg_name: "装扮表情".to_string(),
+            pkg_type: Some(4),
+            current_cover: None,
+            emoticons: vec![make_emote("upower_[岁己收藏集表情包_好耶]", "好耶", 5813)],
+        };
+        let genuine_upower = EmoticonPackage {
+            pkg_id: 999,
+            pkg_name: "充电表情".to_string(),
+            pkg_type: Some(4),
+            current_cover: None,
+            emoticons: vec![make_emote("upower_[UPOWER_1298779265_品]", "品", 999)],
+        };
+
+        assert!(!is_upower_package(&garb_type_5));
+        assert!(!is_upower_package(&garb_type_4));
+        assert!(is_upower_package(&genuine_upower));
+
+        let normalized = normalize_upower_packages(
+            vec![garb_type_5.clone(), garb_type_4.clone(), genuine_upower],
+            1713546334,
+        );
+        assert_eq!(normalized[0].pkg_id, 4002);
+        assert_eq!(normalized[0].pkg_type, Some(5));
+        assert_eq!(normalized[1].pkg_id, 5813);
+        assert_eq!(normalized[1].pkg_type, Some(4));
+        assert_eq!(normalized[2].pkg_id, upower_room_pkg_id(1713546334, 0));
+        assert_eq!(normalized[2].pkg_type, Some(4));
+
+        // 移动端合并时，普通装扮表情保留原始 pkg_id 与 pkg_type，不占用充电槽位
+        let merged = merge_mobile_packages(
+            vec![],
+            vec![garb_type_5, garb_type_4],
+            1713546334,
+        );
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].pkg_id, 4002);
+        assert_eq!(merged[0].pkg_type, Some(5));
+        assert_eq!(merged[1].pkg_id, 5813);
+        assert_eq!(merged[1].pkg_type, Some(4));
+        assert!(!merged.iter().any(is_upower_package));
+    }
+
+    #[test]
+    fn mobile_non_upower_merge_filters_overlapping_uniques() {
+        let make_emote = |unique: &str, pkg_id: u64| Emoticon {
+            emoji: Some(unique.to_string()),
+            descript: Some(unique.to_string()),
+            url: "https://i0.hdslb.com/a.png".to_string(),
+            perm: Some(1),
+            emoticon_unique: Some(unique.to_string()),
+            emoticon_id: Some(1),
+            pkg_id: Some(pkg_id),
+            height: Some(162),
+            width: Some(162),
+            is_dynamic: Some(0),
+            unlock_show_text: None,
+            emoticon_options: None,
+        };
+
+        let base = vec![EmoticonPackage {
+            pkg_id: 4002,
+            pkg_name: "装扮表情".to_string(),
+            pkg_type: Some(5),
+            current_cover: None,
+            emoticons: vec![make_emote("upower_[doge_金箍]", 4002)],
+        }];
+        let mobile = vec![EmoticonPackage {
+            pkg_id: 5000,
+            pkg_name: "装扮表情".to_string(),
+            pkg_type: Some(5),
+            current_cover: None,
+            emoticons: vec![
+                make_emote("upower_[doge_金箍]", 5000),
+                make_emote("upower_[笑哭]", 5000),
+            ],
+        }];
+
+        let merged = merge_mobile_packages(base, mobile, 1713546334);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].emoticons.len(), 1);
+        assert_eq!(merged[1].pkg_id, 5000);
+        assert_eq!(merged[1].emoticons.len(), 1);
+        assert_eq!(
+            merged[1].emoticons[0].emoticon_unique.as_deref(),
+            Some("upower_[笑哭]")
+        );
     }
 }

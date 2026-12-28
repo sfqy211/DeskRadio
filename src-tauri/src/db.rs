@@ -140,8 +140,8 @@ fn initialize_database(connection: &Connection) -> Result<(), String> {
     // 值由开播状态轮询在观察到新场次时回填，B 站接口对未开播房间不提供该信息。
     let _ = connection.execute_batch("ALTER TABLE rooms ADD COLUMN last_live_start INTEGER");
 
-    // 迁移: 新增充电表情支持后，清理旧版房间-表情包映射缓存一次，使存量房间自动重新拉取
-    // 含充电表情的完整列表（保留 favorite_emoticons 与 image_cache 不受影响）。
+    // 迁移: 修正充电表情识别条件后，清理旧版房间映射、表情包与表情缓存一次，
+    // 消除误映射为合成 pkg_id 的装扮表情脏数据（保留 favorite_emoticons 与 image_cache 不受影响）。
     let cache_ver: Option<String> = connection
         .query_row(
             "SELECT value FROM app_metadata WHERE key = 'emoticonCacheVersion'",
@@ -149,10 +149,11 @@ fn initialize_database(connection: &Connection) -> Result<(), String> {
             |row| row.get(0),
         )
         .ok();
-    if cache_ver.as_deref() != Some("2") {
+    if cache_ver.as_deref() != Some("3") {
         let _ = connection.execute_batch(
             "DELETE FROM room_emoticon_packages; \
-             INSERT INTO app_metadata (key, value) VALUES ('emoticonCacheVersion', '2') \
+             DELETE FROM emoticon_packages; \
+             INSERT INTO app_metadata (key, value) VALUES ('emoticonCacheVersion', '3') \
              ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
         );
     }
@@ -174,4 +175,54 @@ where
         .ok_or_else(|| "SQLite 数据库尚未初始化".to_string())?;
 
     handler(connection)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_emoticon_cache_v2_to_v3_preserving_favorites_and_images() {
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        initialize_database(&conn).expect("initial schema setup");
+
+        conn.execute_batch(
+            r#"
+            INSERT INTO app_metadata (key, value) VALUES ('emoticonCacheVersion', '2')
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+            INSERT INTO emoticon_packages (pkg_id, pkg_name, pkg_type, current_cover, updated_at)
+                VALUES (900171354633400, '装扮表情', 4, NULL, 100);
+            INSERT INTO room_emoticon_packages (room_id, account_id, pkg_id)
+                VALUES (1713546334, '182587768', 900171354633400);
+            INSERT INTO emoticons (emoticon_unique, pkg_id, emoji, descript, url, perm, emoticon_id, height, width, is_dynamic, unlock_show_text, emoticon_options, updated_at)
+                VALUES ('upower_[doge_金箍]', 900171354633400, '金箍', '金箍', 'https://i0.hdslb.com/a.png', 1, 1, 162, 162, 0, NULL, NULL, 100);
+            INSERT INTO favorite_emoticons (account_id, emoticon_unique, url, descript, emoji, pkg_id, sort_order, created_at)
+                VALUES ('182587768', 'official_331', 'https://i0.hdslb.com/fav.png', '啊', '啊', 1, 0, 100);
+            INSERT INTO image_cache (url, data_url, updated_at)
+                VALUES ('https://i0.hdslb.com/fav.png', 'data:image/png;base64,AA==', 100);
+            "#,
+        )
+        .expect("seed v2 cache");
+
+        initialize_database(&conn).expect("run migration to v3");
+
+        let ver: String = conn
+            .query_row(
+                "SELECT value FROM app_metadata WHERE key = 'emoticonCacheVersion'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("query cache version");
+        assert_eq!(ver, "3");
+
+        let count = |table: &str| -> i64 {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+                .expect("count rows")
+        };
+        assert_eq!(count("room_emoticon_packages"), 0);
+        assert_eq!(count("emoticon_packages"), 0);
+        assert_eq!(count("emoticons"), 0);
+        assert_eq!(count("favorite_emoticons"), 1);
+        assert_eq!(count("image_cache"), 1);
+    }
 }
