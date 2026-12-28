@@ -60,7 +60,7 @@ export function DanmakuInput({
   onCancel?: () => void;
   editorRef?: Ref<HTMLInputElement | HTMLTextAreaElement>;
   autoResize?: boolean;
-  /** 本次房间会话内成功发送过的文字（旧→新），供上下方向键回溯。 */
+  /** 本次房间会话内成功发送过的文字（旧→新），供 Alt+↑ / Alt+↓ 回溯。 */
   history?: readonly string[];
   disabled?: boolean;
   placeholder?: string;
@@ -236,12 +236,6 @@ export function DanmakuInput({
     if (history.length === 0) return false;
     if (historyIndex.current === -1) {
       if (direction > 0) return false;
-      // 多行输入时只拦截首行上的上方向键，行内移动光标保持原生行为
-      if (multiline && element instanceof HTMLTextAreaElement) {
-        const start = element.selectionStart ?? 0;
-        const end = element.selectionEnd ?? 0;
-        if (start !== end || element.value.slice(0, start).includes("\n")) return false;
-      }
       historyDraft.current = element.value;
       historyIndex.current = history.length - 1;
       applyHistoryValue(element, history[historyIndex.current]);
@@ -277,9 +271,9 @@ export function DanmakuInput({
     }
     if (
       (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      event.altKey &&
       !event.ctrlKey &&
       !event.metaKey &&
-      !event.altKey &&
       !event.shiftKey
     ) {
       if (navigateHistory(event.currentTarget, event.key === "ArrowUp" ? -1 : 1)) {

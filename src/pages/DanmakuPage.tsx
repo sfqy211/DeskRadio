@@ -80,7 +80,7 @@ export function DanmakuPage() {
     return Number.isFinite(parsed) ? parsed : null;
   }, [roomIdParam]);
   const [message, setMessage] = useState("");
-  // 当前房间会话内成功发送的文字，供输入栏上下方向键回溯；退出房间（窗口销毁）自然清空
+  // 当前房间会话内成功发送的文字，供输入栏 Alt+↑ / Alt+↓ 回溯；退出房间（窗口销毁）自然清空
   const [sendHistory, setSendHistory] = useState<{ roomId: number | null; items: string[] }>({
     roomId,
     items: [],
