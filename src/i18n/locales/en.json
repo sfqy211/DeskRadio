@@ -380,7 +380,7 @@
       "guardCount_other": "{{count, number}} members",
       "guardCount_one": "{{count, number}} member",
       "statusBar": "Status info",
-      "statusBarHint": "Danmaku count and gift revenue follow the content tabs. Choose which stats show separately in the top-right; the rest go into the status popover.",
+      "statusBarHint": "Danmaku count follows the content tabs. Choose which stats show separately in the top-right; the rest go into the status popover.",
       "statusDanmakuCount": "Danmaku",
       "statusGiftTotal": "Revenue",
       "statusSuperChatCount": "Super Chats",

@@ -375,7 +375,7 @@
       "sendEmoteFailed": "发送表情弹幕失败",
       "guardCount_other": "{{count, number}}舰",
       "statusBar": "状态信息",
-      "statusBarHint": "弹幕数与礼物营收随内容页签显示；此处选择哪些状态项单独显示在右上角，未选中的收进状态弹窗。",
+      "statusBarHint": "弹幕数随内容页签显示；此处选择哪些状态项单独显示在右上角，未选中的收进状态弹窗。",
       "statusDanmakuCount": "弹幕数",
       "statusGiftTotal": "营收总数",
       "statusSuperChatCount": "醒目留言",
