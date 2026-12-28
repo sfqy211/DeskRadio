@@ -14,19 +14,27 @@ import { setDanmakuPlayback } from "@/stores/danmaku-store";
 import { useSettingsStore } from "@/stores/settings-store";
 
 /**
- * 全局音量联动：与听视频共用 settings.audio.defaultVolume，调节后防抖写回
- * 设置（跨窗口广播 + 持久化）。写回前同值短路，联动回声不会成环。
+ * 全局音量联动：与听视频共用 settings.audio.defaultVolume。
+ * 调节时立即更新内存 store 并跨窗口广播（避免切房/退房读到旧值），
+ * 仅对磁盘持久化做 250ms 防抖；写回前同值短路，联动回声不会成环。
  */
 let volumeCommitTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleGlobalVolumeCommit(volume100: number) {
+function updateGlobalVolume(volume100: number) {
+  const { settings, patchSettings } = useSettingsStore.getState();
+  if (settings.audio.defaultVolume === volume100) return;
+  patchSettings({ audio: { ...settings.audio, defaultVolume: volume100 } });
   if (volumeCommitTimer) clearTimeout(volumeCommitTimer);
   volumeCommitTimer = setTimeout(() => {
     volumeCommitTimer = null;
-    const { settings, patchSettings, saveSettings } = useSettingsStore.getState();
-    if (settings.audio.defaultVolume === volume100) return;
-    patchSettings({ audio: { ...settings.audio, defaultVolume: volume100 } });
-    void saveSettings();
-  }, 400);
+    void useSettingsStore.getState().saveSettings();
+  }, 250);
+}
+
+function flushPendingAudioSave() {
+  if (!volumeCommitTimer) return;
+  clearTimeout(volumeCommitTimer);
+  volumeCommitTimer = null;
+  void useSettingsStore.getState().saveSettings();
 }
 
 interface AudioPlayerState {
@@ -88,7 +96,7 @@ function waitForCaptionBuffer(
   });
 }
 
-export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
+export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8, defaultMuted = false) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playerRef = useRef<Mpegts.Player | null>(null);
   const releasePlayback = useRef<(() => void) | null>(null);
@@ -103,7 +111,7 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
   const destroyedRef = useRef(false);
   // 切房、停止和重复播放都会使前一次异步请求和播放器事件失效。
   const generation = useRef(0);
-  const mutedRef = useRef(false);
+  const mutedRef = useRef(defaultMuted);
   /** 本会话是否成功播放过：区分"初始连接失败"（停止并报错）与"会话中断流"（无限退避重连） */
   const hasPlayedRef = useRef(false);
   const stallRef = useRef<{ time: number; at: number }>({ time: 0, at: Date.now() });
@@ -115,17 +123,29 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
     volume: defaultVolume,
     error: null,
   });
-  const [isMuted, setMuted] = useState(false);
+  const [isMuted, setMutedState] = useState(defaultMuted);
 
-  // 静音走 audio.muted 瞬态开关：不改音量数值、不写回全局音量设置，解除即回原值
-  const toggleMute = useCallback(() => {
-    const next = !mutedRef.current;
+  const setMuted = useCallback((next: boolean) => {
+    const { settings, patchSettings, saveSettings } = useSettingsStore.getState();
+    if (mutedRef.current === next && settings.audio.muted === next) return;
     mutedRef.current = next;
     if (audioRef.current) {
       audioRef.current.muted = next;
     }
-    setMuted(next);
+    setMutedState(next);
+    if (settings.audio.muted !== next) {
+      if (volumeCommitTimer) {
+        clearTimeout(volumeCommitTimer);
+        volumeCommitTimer = null;
+      }
+      patchSettings({ audio: { ...settings.audio, muted: next } });
+      void saveSettings();
+    }
   }, []);
+
+  const toggleMute = useCallback(() => {
+    setMuted(!mutedRef.current);
+  }, [setMuted]);
 
   // 设置变化时同步音量
   useEffect(() => {
@@ -135,6 +155,27 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
     }
     setState((prev) => ({ ...prev, volume: defaultVolume }));
   }, [defaultVolume]);
+
+  // 设置变化时同步静音状态
+  useEffect(() => {
+    mutedRef.current = defaultMuted;
+    if (audioRef.current) {
+      audioRef.current.muted = defaultMuted;
+    }
+    setMutedState(defaultMuted);
+  }, [defaultMuted]);
+
+  // 退房/窗口卸载时冲刷防抖中的音量保存，避免丢弃最后一次调节
+  useEffect(() => {
+    const handleFlush = () => flushPendingAudioSave();
+    window.addEventListener("pagehide", handleFlush);
+    window.addEventListener("beforeunload", handleFlush);
+    return () => {
+      window.removeEventListener("pagehide", handleFlush);
+      window.removeEventListener("beforeunload", handleFlush);
+      flushPendingAudioSave();
+    };
+  }, []);
 
   // 音频输出设备：手动切换时把当前 <audio> 切到目标设备；
   // 目标设备不可用时 helper 会回退系统默认
@@ -486,7 +527,7 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
       audioRef.current.volume = clamped;
     }
     setState((prev) => ({ ...prev, volume: clamped }));
-    scheduleGlobalVolumeCommit(Math.round(clamped * 100));
+    updateGlobalVolume(Math.round(clamped * 100));
   }, []);
 
   return {
@@ -501,6 +542,7 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8) {
     play,
     stop,
     setVolume,
+    setMuted,
     toggleMute,
   };
 }

@@ -25,8 +25,9 @@ export function useLivePlayback(roomId: number | null) {
     play: audioPlay,
     stop: audioStop,
     setVolume: audioSetVolume,
+    setMuted: audioSetMuted,
     toggleMute: audioToggleMute,
-  } = useAudioPlayer(roomId, audioSettings.defaultVolume / 100);
+  } = useAudioPlayer(roomId, audioSettings.defaultVolume / 100, audioSettings.muted);
   // 全局快捷键的音频动作：播放器状态在 webview 内，由 Rust 经事件转发到这里执行
   // playAudio/stopAudio 是 AI/MCP 的确定性控制（与 toggleAudio 的翻转语义区分开）
   useTauriEvent<string>("global-shortcut-action", (action) => {
@@ -72,11 +73,19 @@ export function useLivePlayback(roomId: number | null) {
       playLabel: t("playAudio"), pauseLabel: t("stopAudio"),
       onTogglePlay: () => { void (audioPlaying || bufferingCaptions ? audioStop() : audioPlay()); },
       onToggleMute: () => {
-        if (audioMuted) audioToggleMute();
-        else if (audioVolume === 0) audioSetVolume(audioSettings.defaultVolume / 100);
-        else audioToggleMute();
+        if (audioMuted) {
+          audioSetMuted(false);
+          if (audioVolume === 0) audioSetVolume(0.8);
+        } else if (audioVolume === 0) {
+          audioSetVolume(0.8);
+        } else {
+          audioSetMuted(true);
+        }
       },
-      onVolumeChange: (volume: number) => { if (audioMuted) audioToggleMute(); audioSetVolume(volume / 100); },
+      onVolumeChange: (volume: number) => {
+        audioSetVolume(volume / 100);
+        if (volume > 0 && audioMuted) audioSetMuted(false);
+      },
     },
   };
 }

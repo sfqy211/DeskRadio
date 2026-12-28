@@ -362,6 +362,9 @@ pub struct NotificationSetting {
 pub struct AudioSetting {
     /// 默认音量百分比 (0~100)
     pub default_volume: u32,
+    /// 直播音频静音状态
+    #[serde(default)]
+    pub muted: bool,
     /// 进入直播间时自动播放音频
     pub auto_play: bool,
     /// 音频输出设备（WebView2 的 deviceId）；空字符串 = 跟随系统默认设备
@@ -381,6 +384,7 @@ impl Default for AudioSetting {
     fn default() -> Self {
         Self {
             default_volume: 80,
+            muted: false,
             auto_play: false,
             output_device_id: String::new(),
             output_device_lost_action: default_output_device_lost_action(),
@@ -761,5 +765,26 @@ mod tests {
         for key in ["scTier1", "scTier6", "guardGovernor", "guardAdmiral", "guardCaptain"] {
             assert!(json.get(key).is_some(), "{key} 缺失");
         }
+    }
+
+    #[test]
+    fn audio_setting_muted_defaults_false_and_round_trips() {
+        let legacy = serde_json::json!({
+            "defaultVolume": 65,
+            "autoPlay": true
+        });
+        let parsed: AudioSetting = serde_json::from_value(legacy).unwrap();
+        assert_eq!(parsed.default_volume, 65);
+        assert!(parsed.auto_play);
+        assert!(!parsed.muted);
+
+        let muted_setting = AudioSetting {
+            muted: true,
+            ..parsed
+        };
+        let serialized = serde_json::to_value(&muted_setting).unwrap();
+        assert_eq!(serialized.get("muted"), Some(&serde_json::json!(true)));
+        let round_tripped: AudioSetting = serde_json::from_value(serialized).unwrap();
+        assert!(round_tripped.muted);
     }
 }

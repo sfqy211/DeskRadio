@@ -117,6 +117,7 @@ export const defaultSettings: Settings = {
   },
   audio: {
     defaultVolume: 80,
+    muted: false,
     autoPlay: false,
     outputDeviceId: "",
     outputDeviceLostAction: "continue"

@@ -471,6 +471,7 @@ export interface VisualSetting {
 
 export interface AudioSetting {
   defaultVolume: number;
+  muted: boolean;
   autoPlay: boolean;
   /** 音频输出设备（WebView2 deviceId）；空字符串 = 跟随系统默认设备 */
   outputDeviceId: string;
