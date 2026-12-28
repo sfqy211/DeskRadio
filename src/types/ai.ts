@@ -96,6 +96,13 @@ export interface InternalAiTestResult {
   latencyMs: number;
 }
 
+/** 已保存的内置 AI 配置是否可用（弹幕页 AI 面板用） */
+export interface InternalAiAvailability {
+  available: boolean;
+  enabled: boolean;
+  model: string;
+}
+
 /** 确认弹窗收到的事件载荷 */
 export interface AiConfirmRequest {
   id: string;

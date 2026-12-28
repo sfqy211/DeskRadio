@@ -6,6 +6,7 @@ import type {
   AiMemoryEntry,
   AiPermissionMode,
   AiQuestionTurn,
+  InternalAiAvailability,
   InternalAiConfig,
   InternalAiStatus,
   InternalAiTestResult,
@@ -355,6 +356,9 @@ export const tauriCommands = {
       invoke<InternalAiConfig>("ai_internal_config_set", { config }),
     internalConfigTest: (config: InternalAiConfig) =>
       invoke<InternalAiTestResult>("ai_internal_test", { config }),
+    internalAvailability: () => invoke<InternalAiAvailability>("ai_internal_availability"),
+    internalModels: (config: InternalAiConfig) =>
+      invoke<string[]>("ai_internal_models", { config }),
     internalStatus: () => invoke<InternalAiStatus>("ai_internal_status"),
   },
   brand: {

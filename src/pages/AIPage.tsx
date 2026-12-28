@@ -6,6 +6,8 @@ import {
   Check,
   Clock,
   Copy,
+  FlaskConical,
+  Loader2,
   RefreshCw,
   RotateCcw,
   Settings2,
@@ -143,6 +145,9 @@ export function AIPage() {
   const [internalSaved, setInternalSaved] = useState(false);
   const [internalTesting, setInternalTesting] = useState(false);
   const [internalTestResult, setInternalTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [internalModels, setInternalModels] = useState<string[] | null>(null);
+  const [internalModelsLoading, setInternalModelsLoading] = useState(false);
+  const [internalModelsError, setInternalModelsError] = useState<string | null>(null);
   const [mcpDialogOpen, setMcpDialogOpen] = useState(false);
   const [permissionDialogOpen, setPermissionDialogOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -203,6 +208,33 @@ export function AIPage() {
     if ("baseUrl" in patch || "apiKey" in patch || "model" in patch) {
       setInternalTestResult(null);
     }
+    if ("baseUrl" in patch || "apiKey" in patch) {
+      setInternalModels(null);
+      setInternalModelsError(null);
+    }
+  };
+
+  const fetchInternalModels = async () => {
+    if (!internalDraft || internalModelsLoading) return;
+    if (!internalDraft.baseUrl.trim()) {
+      setInternalModelsError(translate("mcp.internalModelsNeedUrl"));
+      return;
+    }
+    setInternalModelsLoading(true);
+    setInternalModels(null);
+    setInternalModelsError(null);
+    try {
+      const list = await tauriCommands.ai.internalModels(internalDraft);
+      const models = Array.isArray(list) ? list : [];
+      setInternalModels(models);
+      if (models.length === 0) {
+        setInternalModelsError(translate("mcp.internalModelsEmpty"));
+      }
+    } catch (reason) {
+      setInternalModelsError(translate("mcp.internalModelsFailed", { error: String(reason) }));
+    } finally {
+      setInternalModelsLoading(false);
+    }
   };
 
   const testInternal = async () => {
@@ -218,6 +250,7 @@ export function AIPage() {
       setInternalTestResult({
         ok: true,
         message: translate("mcp.internalTestSuccess", {
+          model: result.model,
           latency: result.latencyMs,
           reply: result.reply,
         }),
@@ -563,6 +596,91 @@ export function AIPage() {
                     />
                   </label>
                 </div>
+                <div className="rounded-md border border-subtle bg-black/[0.02] p-3 dark:bg-white/[0.03]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-ink">{translate("mcp.internalTestTitle")}</p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
+                        {translate("mcp.internalTestHint")}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={internalModelsLoading || internalBusy}
+                        onClick={() => void fetchInternalModels()}
+                        className="settings-action shrink-0"
+                        title={translate("mcp.internalModelsHint")}
+                      >
+                        {internalModelsLoading ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        {internalModelsLoading
+                          ? translate("mcp.internalModelsLoading")
+                          : translate("mcp.internalModelsFetch")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={internalTesting || internalBusy}
+                        onClick={() => void testInternal()}
+                        className="settings-action shrink-0"
+                      >
+                        {internalTesting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <FlaskConical className="h-3.5 w-3.5" />
+                        )}
+                        {internalTesting ? translate("mcp.internalTesting") : translate("mcp.internalTest")}
+                      </button>
+                    </div>
+                  </div>
+                  {internalModels && internalModels.length > 0 && (
+                    <div className="mt-2">
+                      <div className="settings-select-wrap" style={{ width: "100%" }}>
+                        <Select
+                          value={internalModels.includes(internalDraft.model) ? internalDraft.model : ""}
+                          onValueChange={(value) => updateInternal({ model: value })}
+                        >
+                          <SelectTrigger
+                            aria-label={translate("mcp.internalModelsPick")}
+                            className="settings-select-trigger"
+                          >
+                            {internalDraft.model || translate("mcp.internalModelsPick")}
+                          </SelectTrigger>
+                          <SelectContent>
+                            {internalModels.map((model) => (
+                              <SelectItem key={model} value={model}>
+                                {model}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <p className="mt-1 text-[11px] text-ink-muted">
+                        {translate("mcp.internalModelsPickHint", { count: internalModels.length })}
+                      </p>
+                    </div>
+                  )}
+                  {internalModelsError && (
+                    <p className="mt-2 break-words rounded-md bg-rose-50 px-2.5 py-2 text-[11px] leading-relaxed text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+                      {internalModelsError}
+                    </p>
+                  )}
+                  {internalTestResult && (
+                    <p
+                      role="status"
+                      className={`mt-2 break-words rounded-md px-2.5 py-2 text-[11px] leading-relaxed ${
+                        internalTestResult.ok
+                          ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
+                          : "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300"
+                      }`}
+                    >
+                      {internalTestResult.message}
+                    </p>
+                  )}
+                </div>
                 <div>
                   <span className="block text-xs font-medium text-ink">{translate("mcp.inputContent")}</span>
                   <div className="mt-1.5 flex flex-wrap gap-2">
@@ -806,28 +924,8 @@ export function AIPage() {
                       })}
                     </span>
                   )}
-                  {internalTestResult && (
-                    <span
-                      role="status"
-                      className={
-                        internalTestResult.ok
-                          ? "break-words text-emerald-600 dark:text-emerald-400"
-                          : "break-words text-rose-600 dark:text-rose-400"
-                      }
-                    >
-                      {internalTestResult.message}
-                    </span>
-                  )}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={internalTesting || internalBusy}
-                    onClick={() => void testInternal()}
-                    className="workspace-button"
-                  >
-                    {internalTesting ? translate("mcp.internalTesting") : translate("mcp.internalTest")}
-                  </button>
                   <button
                     type="button"
                     disabled={internalBusy || internalTesting || Boolean(invalidTrigger)}

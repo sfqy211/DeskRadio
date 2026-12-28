@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { CircleAlert, Sparkles } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { formatDate } from "@/i18n/format";
+import { useAiAvailability } from "@/hooks/useAiAvailability";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { tauriCommands } from "@/lib/tauri";
 import { useAiQuestionStore } from "@/stores/ai-question-store";
@@ -32,6 +33,7 @@ export function AiInsightsPanel({
   const questions = useAiQuestionStore((state) => state.questions);
   const [loading, setLoading] = useState(true);
   const [historyCard, setHistoryCard] = useState<AiInsight | null>(null);
+  const availability = useAiAvailability();
   const listRef = useRef<HTMLDivElement | null>(null);
   const historyRequest = useRef(0);
 
@@ -143,17 +145,32 @@ export function AiInsightsPanel({
     );
   }
 
+  const aiUnavailable = availability?.available === false;
+
   return (
     <div
       className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       onMouseDown={onBlankMouseDown}
     >
+      {aiUnavailable && (
+        <div
+          role="alert"
+          className="mx-2.5 mt-2 flex shrink-0 items-start gap-2 rounded-md border border-amber-500/25 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300"
+        >
+          <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{t("liveWindow.aiUnavailable")}</span>
+        </div>
+      )}
       {cards.length === 0 ? (
         <div className="pointer-events-none flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-5 text-center">
           <Sparkles className="h-6 w-6 text-ink-muted opacity-60" />
           <p className="text-xs text-ink-muted">{t("liveWindow.aiTitle")}</p>
           <p className="text-[11px] leading-relaxed text-ink-muted opacity-70">
-            {loading ? t("liveWindow.aiLoading") : t("liveWindow.aiEmptyHint")}
+            {loading
+              ? t("liveWindow.aiLoading")
+              : aiUnavailable
+                ? t("liveWindow.aiUnavailableHint")
+                : t("liveWindow.aiEmptyHint")}
           </p>
         </div>
       ) : (

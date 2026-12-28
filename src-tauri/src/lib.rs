@@ -651,6 +651,8 @@ pub fn run() {
             ai::commands::ai_internal_status,
             ai::commands::ai_internal_default_prompt,
             ai::commands::ai_internal_test,
+            ai::commands::ai_internal_availability,
+            ai::commands::ai_internal_models,
             tray::quit_app_cmd,
             tray::main_window_events_ready
         ])

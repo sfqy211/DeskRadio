@@ -226,10 +226,14 @@ pub async fn ai_internal_config_get(
 /// 保存内置解读配置，返回规整后的配置
 #[tauri::command]
 pub async fn ai_internal_config_set(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     config: crate::ai::internal::InternalAiConfig,
 ) -> Result<crate::ai::internal::InternalAiConfig, String> {
-    crate::ai::internal::save_config(state.inner(), config)
+    let saved = crate::ai::internal::save_config(state.inner(), config)?;
+    use tauri::Emitter;
+    let _ = app.emit("ai-internal-availability", &crate::ai::internal::availability(&saved));
+    Ok(saved)
 }
 
 /// 内置解读运行状态
@@ -253,4 +257,22 @@ pub async fn ai_internal_test(
     config: crate::ai::internal::InternalAiConfig,
 ) -> Result<crate::ai::internal::InternalAiTestResult, String> {
     crate::ai::internal::test_config(state.inner(), config).await
+}
+
+/// 当前已保存配置的内置 AI 是否可用（弹幕页 AI 面板用）
+#[tauri::command]
+pub async fn ai_internal_availability(
+    state: State<'_, AppState>,
+) -> Result<crate::ai::internal::InternalAiAvailability, String> {
+    let config = crate::ai::internal::load_config(state.inner());
+    Ok(crate::ai::internal::availability(&config))
+}
+
+/// 用当前表单配置拉取模型列表（不保存配置）
+#[tauri::command]
+pub async fn ai_internal_models(
+    state: State<'_, AppState>,
+    config: crate::ai::internal::InternalAiConfig,
+) -> Result<Vec<String>, String> {
+    crate::ai::internal::fetch_models(state.inner(), config).await
 }

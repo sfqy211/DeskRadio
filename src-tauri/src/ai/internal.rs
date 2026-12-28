@@ -45,6 +45,18 @@ const PROMPT_CACHE_KEY_MAX_CHARS: usize = 64;
 const TEST_RESULT_REPLY_MAX_CHARS: usize = 120;
 const TEST_SYSTEM_PROMPT: &str = "你是内置解读的连接测试助手，只回复 OK，不要输出其他内容。";
 const TEST_USER_PROMPT: &str = "连接测试";
+const MODELS_TIMEOUT_SECONDS: u64 = 15;
+const NON_CHAT_ENDPOINT_TYPES: &[&str] = &["image-generation", "openai-video", "embeddings", "jina-rerank"];
+const NON_CHAT_MODEL_TYPES: &[&str] = &[
+    "image",
+    "image-generation",
+    "embedding",
+    "embeddings",
+    "rerank",
+    "video",
+    "audio",
+    "moderation",
+];
 /// 生成场次会话 ID（用于 OpenCode 会话亲和 / OpenAI prompt_cache_key），只递增不碰撞
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -212,6 +224,15 @@ pub struct InternalAiTestResult {
     pub latency_ms: u64,
 }
 
+/// 内置 AI 是否可用（对应前端 `InternalAiAvailability`）
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InternalAiAvailability {
+    pub available: bool,
+    pub enabled: bool,
+    pub model: String,
+}
+
 /// 规范化配置：去空白、校验输入模式、限制周期范围。
 pub fn normalize_config(mut config: InternalAiConfig) -> InternalAiConfig {
     config.base_url = config.base_url.trim().to_string();
@@ -286,7 +307,12 @@ pub fn spawn_runner(app: tauri::AppHandle) {
 }
 
 pub(crate) fn chat_completions_url(base_url: &str) -> String {
-    format!("{}/chat/completions", base_url.trim().trim_end_matches('/'))
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/chat/completions") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/chat/completions")
+    }
 }
 
 fn normalize_thinking_level(raw: &str) -> String {
@@ -983,12 +1009,17 @@ async fn test_config_with_client(
     if config.base_url.is_empty() || config.model.is_empty() {
         return Err(MISSING_CONFIG_ERROR.to_string());
     }
-    // 连接测试保持最小请求：不启用思考、不发送缓存字段
+    // 连接测试保持最小请求：不启用思考，不发 OpenAI/OpenRouter 的缓存字段。
+    // 但 OpenCode 系接口把 x-opencode-session 当路由必需头（缺少会直接 400），
+    // 所以测试请求也要带上一个临时会话 ID，否则实际可用的模型会被误判失败。
     config.thinking_level = DEFAULT_THINKING_LEVEL.to_string();
-    config.prompt_cache = false;
+    config.prompt_cache = is_opencode_target(&config.base_url, &config.model);
+    let session_id = config
+        .prompt_cache
+        .then(|| format!("deskradio-test-{}", SESSION_COUNTER.fetch_add(1, Ordering::Relaxed)));
     let started = std::time::Instant::now();
     let body = build_test_chat_body(&config);
-    let reply = request_chat_content(client, &config, &body, None).await?;
+    let reply = request_chat_content(client, &config, &body, session_id.as_deref()).await?;
     Ok(InternalAiTestResult {
         model: config.model.clone(),
         reply: truncate_chars(reply.content.trim(), TEST_RESULT_REPLY_MAX_CHARS),
@@ -1002,6 +1033,192 @@ pub async fn test_config(
     config: InternalAiConfig,
 ) -> Result<InternalAiTestResult, String> {
     test_config_with_client(&state.proxy_client, config).await
+}
+
+/// 当前已保存配置是否可以直接调用模型（弹幕页 AI 面板据此显示不可用提示）。
+pub fn availability(config: &InternalAiConfig) -> InternalAiAvailability {
+    let config = normalize_config(config.clone());
+    let available = !config.base_url.is_empty() && !config.model.is_empty();
+    InternalAiAvailability {
+        available,
+        enabled: config.enabled,
+        model: config.model,
+    }
+}
+
+/// 构造模型列表端点候选：base 已带版本段时拼 `/models`，否则优先 `/v1/models`；
+/// 兼容 Anthropic 子路径与 `/chat/completions` 全路径。保持顺序去重。
+fn build_models_url_candidates(base_url: &str) -> Vec<String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut candidates = Vec::new();
+
+    let base = trimmed
+        .strip_suffix("/chat/completions")
+        .unwrap_or(trimmed);
+
+    let last_segment = base.rsplit('/').next().unwrap_or("");
+    let is_version = last_segment
+        .strip_prefix('v')
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+    if is_version {
+        candidates.push(format!("{base}/models"));
+        if !base.ends_with("/v1") {
+            candidates.push(format!("{base}/v1/models"));
+        }
+    } else {
+        candidates.push(format!("{base}/v1/models"));
+        candidates.push(format!("{base}/models"));
+    }
+
+    if let Some(root) = strip_compat_suffix(base) {
+        let root = root.trim_end_matches('/');
+        if !root.is_empty() && root.contains("://") {
+            candidates.push(format!("{root}/v1/models"));
+            candidates.push(format!("{root}/models"));
+        }
+    }
+
+    let mut unique = Vec::with_capacity(candidates.len());
+    for url in candidates {
+        if !unique.contains(&url) {
+            unique.push(url);
+        }
+    }
+    unique
+}
+
+fn strip_compat_suffix(base_url: &str) -> Option<&str> {
+    const SUFFIXES: &[&str] = &[
+        "/api/claudecode",
+        "/api/anthropic",
+        "/apps/anthropic",
+        "/api/coding",
+        "/claudecode",
+        "/anthropic",
+        "/step_plan",
+        "/coding",
+        "/claude",
+    ];
+    SUFFIXES.iter().find_map(|suffix| base_url.strip_suffix(*suffix))
+}
+
+fn is_non_chat_model_entry(entry: &serde_json::Value) -> bool {
+    if let Some(types) = entry.get("supported_endpoint_types").and_then(|value| value.as_array()) {
+        if let Some(first) = types.first().and_then(|value| value.as_str()) {
+            if NON_CHAT_ENDPOINT_TYPES.contains(&first) {
+                return true;
+            }
+        }
+    }
+    if let Some(kind) = entry.get("type").and_then(|value| value.as_str()) {
+        let kind = kind.trim().to_ascii_lowercase();
+        if NON_CHAT_MODEL_TYPES.contains(&kind.as_str()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn parse_model_ids(payload: &serde_json::Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut push = |id: Option<&str>| {
+        if let Some(id) = id.map(str::trim).filter(|id| !id.is_empty()) {
+            let id = id.strip_prefix("models/").unwrap_or(id);
+            if !ids.iter().any(|existing| existing == id) {
+                ids.push(id.to_string());
+            }
+        }
+    };
+    if let Some(data) = payload.get("data").and_then(|value| value.as_array()) {
+        for entry in data {
+            if is_non_chat_model_entry(entry) {
+                continue;
+            }
+            push(entry.get("id").and_then(|value| value.as_str()));
+        }
+    }
+    if let Some(models) = payload.get("models").and_then(|value| value.as_array()) {
+        for entry in models {
+            if let Some(id) = entry
+                .get("slug")
+                .and_then(|value| value.as_str())
+                .or_else(|| entry.get("id").and_then(|value| value.as_str()))
+                .or_else(|| entry.get("name").and_then(|value| value.as_str()))
+            {
+                push(Some(id));
+            }
+        }
+    }
+    ids.sort();
+    ids
+}
+
+async fn fetch_models_with_client(
+    client: &reqwest::Client,
+    config: &InternalAiConfig,
+) -> Result<Vec<String>, String> {
+    let config = normalize_config(config.clone());
+    if config.base_url.is_empty() {
+        return Err(MISSING_CONFIG_ERROR.to_string());
+    }
+    let candidates = build_models_url_candidates(&config.base_url);
+    if candidates.is_empty() {
+        return Err(MISSING_CONFIG_ERROR.to_string());
+    }
+    let mut last_error: Option<String> = None;
+    let mut last_status: Option<reqwest::StatusCode> = None;
+    for url in &candidates {
+        let mut request = client
+            .get(url)
+            .timeout(Duration::from_secs(MODELS_TIMEOUT_SECONDS));
+        let api_key = config.api_key.trim();
+        if !api_key.is_empty() {
+            request = request.bearer_auth(api_key);
+        }
+        if is_opencode_target(&config.base_url, &config.model) {
+            request = request.header("x-opencode-session", "deskradio-models");
+        }
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(error) => return Err(format!("请求模型列表失败: {error}")),
+        };
+        let status = response.status();
+        if status.is_success() {
+            let payload: serde_json::Value = response
+                .json()
+                .await
+                .map_err(|error| format!("解析模型列表失败: {error}"))?;
+            return Ok(parse_model_ids(&payload));
+        }
+        let body = response.text().await.unwrap_or_default();
+        let snippet = truncate_chars(body.trim(), RESPONSE_BODY_MAX_CHARS);
+        last_status = Some(status);
+        last_error = Some(if snippet.is_empty() {
+            format!("HTTP {status}")
+        } else {
+            format!("HTTP {status}: {snippet}")
+        });
+        if status != reqwest::StatusCode::NOT_FOUND
+            && status != reqwest::StatusCode::METHOD_NOT_ALLOWED
+        {
+            break;
+        }
+    }
+    Err(match last_error {
+        Some(error) if last_status.is_some() => format!("拉取模型列表失败: {error}"),
+        _ => "拉取模型列表失败".to_string(),
+    })
+}
+
+/// 用当前表单配置拉取模型列表（不保存配置）。
+pub async fn fetch_models(
+    state: &crate::AppState,
+    config: InternalAiConfig,
+) -> Result<Vec<String>, String> {
+    fetch_models_with_client(&state.proxy_client, &config).await
 }
 
 fn apply_memory_update(
@@ -1740,6 +1957,14 @@ mod tests {
             chat_completions_url("http://127.0.0.1:8080/v1///"),
             "http://127.0.0.1:8080/v1/chat/completions"
         );
+        assert_eq!(
+            chat_completions_url("https://api.openai.com/v1/chat/completions"),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_completions_url("https://api.openai.com/v1/chat/completions/"),
+            "https://api.openai.com/v1/chat/completions"
+        );
     }
 
     #[test]
@@ -2201,6 +2426,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_config_with_client_sends_opencode_session_header_only_for_opencode_targets() {
+        use std::io::{Read, Write};
+
+        fn capture() -> (std::net::SocketAddr, std::thread::JoinHandle<String>) {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock");
+            let addr = listener.local_addr().expect("addr");
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut raw = Vec::new();
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let read = stream.read(&mut buffer).expect("read");
+                    if read == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buffer[..read]);
+                    let text = String::from_utf8_lossy(&raw);
+                    if let Some(header_end) = text.find("\r\n\r\n") {
+                        let head = text[..header_end].to_ascii_lowercase();
+                        let content_length = head
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if raw.len() >= header_end + 4 + content_length {
+                            break;
+                        }
+                    }
+                }
+                let body = r#"{"choices":[{"message":{"content":"OK"}}]}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(response.as_bytes()).expect("write");
+                String::from_utf8_lossy(&raw).to_string()
+            });
+            (addr, server)
+        }
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("client");
+
+        let check = |addr, model: &str| {
+            let config = InternalAiConfig {
+                base_url: format!("http://{addr}/v1"),
+                model: model.to_string(),
+                ..InternalAiConfig::default()
+            };
+            (client.clone(), config)
+        };
+
+        let (addr, server) = capture();
+        let (client, config) = check(addr, "mock-test");
+        test_config_with_client(&client, config)
+            .await
+            .expect("generic endpoint should succeed");
+        let generic_request = server.join().expect("mock server").to_ascii_lowercase();
+        assert!(!generic_request.contains("x-opencode-session:"));
+        assert!(!generic_request.contains("prompt_cache_key"));
+
+        let (addr, server) = capture();
+        let (client, config) = check(addr, "opencode-go/deepseek-v4.1-flash");
+        test_config_with_client(&client, config)
+            .await
+            .expect("opencode endpoint should succeed");
+        let opencode_request = server.join().expect("mock server").to_ascii_lowercase();
+        assert!(opencode_request.contains("x-opencode-session: deskradio-test-"));
+        assert!(!opencode_request.contains("prompt_cache_key"));
+    }
+
+    #[tokio::test]
     async fn request_chat_content_sends_thinking_and_cache_header_and_parses_usage() {
         use std::io::{Read, Write};
 
@@ -2274,5 +2574,158 @@ mod tests {
         assert!(captured.contains("\"thinking\":{\"type\":\"enabled\"}"));
         assert!(captured.contains("\"reasoning_effort\":\"low\""));
         assert!(!captured.contains("prompt_cache_key"));
+    }
+
+    #[test]
+    fn build_models_url_candidates_covers_common_shapes() {
+        assert_eq!(
+            build_models_url_candidates("https://api.openai.com/v1"),
+            vec!["https://api.openai.com/v1/models".to_string()]
+        );
+        assert_eq!(
+            build_models_url_candidates("https://api.openai.com/v1/chat/completions"),
+            vec!["https://api.openai.com/v1/models".to_string()]
+        );
+        assert_eq!(
+            build_models_url_candidates("https://api.example.com"),
+            vec![
+                "https://api.example.com/v1/models".to_string(),
+                "https://api.example.com/models".to_string()
+            ]
+        );
+        assert_eq!(
+            build_models_url_candidates("https://open.bigmodel.cn/api/coding/paas/v4"),
+            vec![
+                "https://open.bigmodel.cn/api/coding/paas/v4/models".to_string(),
+                "https://open.bigmodel.cn/api/coding/paas/v4/v1/models".to_string(),
+            ]
+        );
+        assert_eq!(
+            build_models_url_candidates("https://api.example.com/api/anthropic"),
+            vec![
+                "https://api.example.com/api/anthropic/v1/models".to_string(),
+                "https://api.example.com/api/anthropic/models".to_string(),
+                "https://api.example.com/v1/models".to_string(),
+                "https://api.example.com/models".to_string(),
+            ]
+        );
+        assert!(build_models_url_candidates("   ").is_empty());
+    }
+
+    #[test]
+    fn parse_model_ids_reads_openai_and_catalog_shapes_and_filters_non_chat() {
+        let openai = serde_json::json!({
+            "object": "list",
+            "data": [
+                { "id": "gpt-4o", "object": "model" },
+                { "id": "text-embedding-3-small", "type": "embedding" },
+                { "id": "rerank-v1", "type": "rerank" },
+                { "id": "gpt-4o", "object": "model" },
+                { "id": "qwen-image", "supported_endpoint_types": ["image-generation", "openai"] }
+            ]
+        });
+        assert_eq!(parse_model_ids(&openai), vec!["gpt-4o".to_string()]);
+
+        let catalog = serde_json::json!({
+            "object": "list",
+            "data": [
+                { "id": "deepseek-v4.1-flash", "type": "chat" }
+            ],
+            "models": [
+                { "slug": "glm-5" },
+                { "id": "glm-4.5" },
+                { "name": "models/gemini-3-pro" }
+            ]
+        });
+        assert_eq!(
+            parse_model_ids(&catalog),
+            vec![
+                "deepseek-v4.1-flash".to_string(),
+                "gemini-3-pro".to_string(),
+                "glm-4.5".to_string(),
+                "glm-5".to_string(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_models_with_client_falls_back_after_404_and_sends_auth() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock");
+        let addr = listener.local_addr().expect("addr");
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for index in 0..2 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut raw = Vec::new();
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let read = stream.read(&mut buffer).expect("read");
+                    if read == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buffer[..read]);
+                    if raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&raw).to_string());
+                let (status, body) = if index == 0 {
+                    (
+                        "404 Not Found",
+                        r#"{"error":{"message":"not found"}}"#.to_string(),
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        r#"{"data":[{"id":"mock-chat","type":"chat"},{"id":"mock-embed","type":"embedding"}]}"#
+                            .to_string(),
+                    )
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(response.as_bytes()).expect("write");
+            }
+            requests
+        });
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("client");
+        let config = InternalAiConfig {
+            base_url: format!("http://{addr}"),
+            api_key: "local-key".to_string(),
+            model: "mock-chat".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let models = fetch_models_with_client(&client, &config)
+            .await
+            .expect("models");
+        assert_eq!(models, vec!["mock-chat".to_string()]);
+        let requests = server.join().expect("mock server");
+        assert!(requests[0].starts_with("GET /v1/models "));
+        assert!(requests[1].starts_with("GET /models "));
+        assert!(requests[0].to_ascii_lowercase().contains("authorization: bearer local-key"));
+    }
+
+    #[test]
+    fn availability_requires_base_url_and_model() {
+        let empty = InternalAiConfig::default();
+        assert!(!availability(&empty).available);
+        let configured = InternalAiConfig {
+            enabled: true,
+            base_url: "https://api.example.com/v1".to_string(),
+            model: "gpt-test".to_string(),
+            ..InternalAiConfig::default()
+        };
+        let state = availability(&configured);
+        assert!(state.available);
+        assert!(state.enabled);
+        assert_eq!(state.model, "gpt-test");
     }
 }
