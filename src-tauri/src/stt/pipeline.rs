@@ -502,6 +502,57 @@ enum Engine {
 // 无明显说话特征时，先检测有无歌声，再决定是否把这段音频送给同一个识别器。
 const SONG_WINDOW_SAMPLES: usize = TARGET_SAMPLE_RATE as usize * 3;
 
+/// Strip paired ASR control tags such as `<|nospeech|>`, `<|zh|>`, `<|BGM|>`,
+/// collapse runs of ASCII whitespace into a single space, and trim.
+pub(super) fn sanitize_asr_text(raw: &str) -> String {
+    let mut stripped = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while !rest.is_empty() {
+        if let Some(after_open) = rest.strip_prefix("<|") {
+            if let Some(close_idx) = after_open.find("|>") {
+                let inner = &after_open[..close_idx];
+                if !inner.contains("<|") && !inner.chars().any(char::is_whitespace) {
+                    rest = &after_open[close_idx + 2..];
+                    continue;
+                }
+            }
+            stripped.push('<');
+            rest = &rest[1..];
+        } else {
+            let mut chars = rest.chars();
+            if let Some(ch) = chars.next() {
+                stripped.push(ch);
+                rest = chars.as_str();
+            } else {
+                break;
+            }
+        }
+    }
+
+    let mut out = String::with_capacity(stripped.len());
+    let mut pending_space = false;
+    for ch in stripped.chars() {
+        if matches!(ch, ' ' | '\t' | '\r' | '\n') {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+        } else {
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push(ch);
+        }
+    }
+
+    let trimmed = out.trim();
+    if trimmed.len() == out.len() {
+        out
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 fn streaming_result(
     recognizer: &OnlineRecognizer,
     stream: &OnlineStream,
@@ -512,7 +563,8 @@ fn streaming_result(
     let Some(result) = recognizer.get_result(stream) else {
         return Vec::new();
     };
-    if result.text.trim().is_empty() {
+    let text = sanitize_asr_text(&result.text);
+    if text.is_empty() {
         return Vec::new();
     }
     // sherpa 的 token 时间相对当前段起点，端点通常还带有尾部静音。
@@ -524,8 +576,12 @@ fn streaming_result(
     let end = timestamps.last().map(|&t| timestamp_ms(t) + 300).unwrap_or(end_ms);
     let end_ms = end.clamp(start_ms, end_ms);
     let singing = detector.is_some_and(|detector| detector.detect(audio, end_ms));
+    let text = caption(&text, singing);
+    if text.is_empty() {
+        return Vec::new();
+    }
     vec![LiveLine {
-        text: caption(&result.text, singing),
+        text,
         start_ms,
         end_ms,
     }]
@@ -536,8 +592,8 @@ fn decode_offline(recognizer: &OfflineRecognizer, samples: &[f32]) -> Option<Str
     stream.accept_waveform(TARGET_SAMPLE_RATE as i32, samples);
     recognizer.decode(&stream);
     stream.get_result()
-        .map(|result| result.text)
-        .filter(|text| !text.trim().is_empty())
+        .map(|result| sanitize_asr_text(&result.text))
+        .filter(|text| !text.is_empty())
 }
 
 fn drain_speech(
@@ -559,11 +615,14 @@ fn drain_speech(
             let singing = detector.as_deref_mut().is_some_and(|detector| {
                 detector.detect(seg.samples(), end_ms)
             });
-            out.push(LiveLine {
-                text: caption(&text, singing),
-                start_ms: origin_ms + samples_ms(start),
-                end_ms,
-            });
+            let text = caption(&text, singing);
+            if !text.is_empty() {
+                out.push(LiveLine {
+                    text,
+                    start_ms: origin_ms + samples_ms(start),
+                    end_ms,
+                });
+            }
         }
         vad.pop();
     }
@@ -743,7 +802,10 @@ impl PipelineState {
                     let text = decode_offline(recognizer, unvoiced);
                     unvoiced.clear();
                     if let Some(text) = text {
-                        return vec![LiveLine { text: caption(&text, true), start_ms, end_ms }];
+                        let text = caption(&text, true);
+                        if !text.is_empty() {
+                            return vec![LiveLine { text, start_ms, end_ms }];
+                        }
                     }
                     return Vec::new();
                 }
@@ -852,7 +914,7 @@ impl BatchRecognizer {
             }
             Self::Offline(recognizer) => decode_offline(recognizer, samples),
         };
-        text.map(|text| text.trim().to_string())
+        text.map(|text| sanitize_asr_text(&text))
             .filter(|text| !text.is_empty())
     }
 }
@@ -885,7 +947,7 @@ impl<'a> BatchStreamingSession<'a> {
         let text = self
             .recognizer
             .get_result(&self.stream)
-            .map(|result| result.text.trim().to_string())
+            .map(|result| sanitize_asr_text(&result.text))
             .filter(|text| !text.is_empty());
         self.recognizer.reset(&self.stream);
         text
@@ -899,7 +961,7 @@ impl<'a> BatchStreamingSession<'a> {
         }
         self.recognizer
             .get_result(&self.stream)
-            .map(|result| result.text.trim().to_string())
+            .map(|result| sanitize_asr_text(&result.text))
             .filter(|text| !text.is_empty())
     }
 }
@@ -1018,13 +1080,13 @@ fn run_pipeline(
     let mut from_stream_start = false;
     let emit_lines = |lines: Vec<LiveLine>, samples: u64, epoch: u64, from_stream_start: bool| {
         for line in lines {
-            let text = line.text.trim();
+            let text = sanitize_asr_text(&line.text);
             if text.is_empty() {
                 continue;
             }
             let _ = transcript_tx.blocking_send(SttTranscript {
                 room_id: None,
-                text: text.to_owned(),
+                text,
                 is_final: true,
                 audio_ts_ms: samples_ms(samples),
                 start_ms: Some(line.start_ms),
@@ -1208,4 +1270,22 @@ fn run_pipeline(
         }
     }
     emit_lines(state.flush(samples_ms(audio_samples)), audio_samples, epoch, from_stream_start);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_asr_text;
+
+    #[test]
+    fn sanitize_asr_text_strips_control_tags_and_collapses_whitespace() {
+        assert_eq!(sanitize_asr_text("<|nospeech|>"), "");
+        assert_eq!(sanitize_asr_text("  <|nospeech|>  "), "");
+        assert_eq!(sanitize_asr_text("<|zh|><|NEUTRAL|><|Speech|>你好世界"), "你好世界");
+        assert_eq!(sanitize_asr_text("hello <|BGM|> world"), "hello world");
+        assert_eq!(sanitize_asr_text("a < b"), "a < b");
+        assert_eq!(sanitize_asr_text("foo\t\r\n<|Event_UNK|>\n  bar"), "foo bar");
+        assert_eq!(sanitize_asr_text("<| a b |>"), "<| a b |>");
+        assert_eq!(sanitize_asr_text("<|outer <|inner|>"), "<|outer");
+        assert_eq!(sanitize_asr_text("你好<|nospeech|>世界"), "你好世界");
+    }
 }

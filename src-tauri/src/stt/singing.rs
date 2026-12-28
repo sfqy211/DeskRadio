@@ -474,6 +474,7 @@ impl SingingTracker {
 
 /// 只在识别出口加一次音符，字幕窗、AI 和 MCP 读取相同的定稿。
 pub(super) fn caption(text: &str, singing: bool) -> String {
+    let text = super::pipeline::sanitize_asr_text(text);
     let text = text.trim_matches(|c: char| c.is_whitespace() || c == '♪');
     if singing && !text.is_empty() {
         format!("♪ {text} ♪")
@@ -561,6 +562,8 @@ mod tests {
         assert_eq!(caption("hello everyone", false), "hello everyone");
         assert_eq!(caption("♪ 明天见", false), "明天见");
         assert_eq!(caption("♪", true), "");
+        assert_eq!(caption("<|nospeech|>", true), "");
+        assert_eq!(caption("♪ <|nospeech|> ♪", true), "");
     }
 
     #[test]

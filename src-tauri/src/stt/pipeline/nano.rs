@@ -1,5 +1,5 @@
 //! FunASR Nano 直播切句。VAD 负责找停顿，ASR 保留切点两侧的原始音频。
-use super::{decode_offline, samples_ms, LiveLine, TARGET_SAMPLE_RATE};
+use super::{decode_offline, samples_ms, sanitize_asr_text, LiveLine, TARGET_SAMPLE_RATE};
 use crate::stt::singing::{caption, SingingDetector};
 use jieba_rs::Jieba;
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerResult, VoiceActivityDetector};
@@ -144,27 +144,34 @@ impl NanoSpeech {
                     if let Some(stamp) = first {
                         start_ms = start_ms.max(stamp - 100);
                     }
-                } else if !result.text.trim().is_empty() {
-                    // 部分模型导出版本没有 token 时间。只解码本次新区间，避免重复提交上下文。
-                    text = if done && self.committed == 0 {
-                        result.text
-                    } else {
-                        decode_offline(recognizer, &self.samples[self.committed..right])
-                            .unwrap_or_default()
-                    };
+                } else {
+                    let sanitized = sanitize_asr_text(&result.text);
+                    if !sanitized.is_empty() {
+                        // 部分模型导出版本没有 token 时间。只解码本次新区间，避免重复提交上下文。
+                        text = if done && self.committed == 0 {
+                            sanitized
+                        } else {
+                            decode_offline(recognizer, &self.samples[self.committed..right])
+                                .unwrap_or_default()
+                        };
+                    }
                 }
             }
         }
         let until_ms = base + samples_ms(right as u64);
         let mut lines = Vec::new();
-        if !text.trim().is_empty() {
+        let text = sanitize_asr_text(&text);
+        if !text.is_empty() {
             let singing =
                 detector.is_some_and(|d| d.detect(&self.samples[self.committed..right], until_ms));
-            lines.push(LiveLine {
-                text: caption(&text, singing),
-                start_ms: start_ms.min(until_ms - 1).max(0),
-                end_ms: until_ms,
-            });
+            let text = caption(&text, singing);
+            if !text.is_empty() {
+                lines.push(LiveLine {
+                    text,
+                    start_ms: start_ms.min(until_ms - 1).max(0),
+                    end_ms: until_ms,
+                });
+            }
         }
         if done {
             self.samples.clear();
@@ -191,6 +198,9 @@ impl NanoSpeech {
         let mut first = None;
         let mut last = None;
         for (token, &time) in tokens.iter().zip(times) {
+            if sanitize_asr_text(token).is_empty() {
+                continue;
+            }
             let offset = sample_index(time);
             if offset < self.committed || (!done && offset >= right) {
                 continue;
