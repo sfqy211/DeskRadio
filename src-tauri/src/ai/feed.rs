@@ -226,6 +226,8 @@ fn build_feed_since_with(
         }
     };
 
+    let singing = crate::ai::tools::live::singing_snapshot(state, Some(collected.room_id));
+
     // 房间静态信息优先用已保存记录；虚拟直播间回退到内置占位信息
     let mock_info = (collected.room_id == crate::bili::mock::MOCK_ROOM_ID
         && crate::bili::mock::is_enabled())
@@ -352,8 +354,11 @@ fn build_feed_since_with(
     if danmaku_aggregate.truncated {
         value["danmakuTruncated"] = json!(true);
     }
+    if singing.available {
+        value["singing"] = json!(singing);
+    }
     if include_transcript {
-        value["transcriptHint"] = json!("ASR 自动转写，时间为定稿时间，可能有延迟、误听或其他声源。首尾的 ♪ 表示检测到歌声，可能来自背景播放或连麦者，需核实演唱者。结合相邻句、同期弹幕、房间信息与画面纠错，存疑时避免断言。");
+        value["transcriptHint"] = json!("ASR 自动转写，时间为定稿时间，可能有延迟、误听或其他声源。首尾的 ♪ 表示检测到歌声，可能来自背景播放或连麦者，需核实演唱者。singing / [声学状态] 提供独立于转写文本的平滑声学状态，含 likelyBgm 与 relativeDb 以辅助区分背景播放与现场演唱。结合相邻句、同期弹幕、房间信息与画面纠错，存疑时避免断言。");
     }
 
     let mut text = build_feed_text(
@@ -374,6 +379,7 @@ fn build_feed_since_with(
         include_transcript,
         activity_entries,
         &recent_insights,
+        &singing,
     );
     if let Some(end) = peak_end {
         append_peak_context(&mut text, &collected.danmaku, &collected.transcripts, end);
@@ -727,6 +733,7 @@ fn build_feed_text(
     include_transcript: bool,
     activity_entries: usize,
     recent_insights: &[Value],
+    singing: &crate::stt::SingingSnapshot,
 ) -> String {
     let mut out = String::new();
     out.push_str("直播间片段（已匿名化，不含用户名/UID）\n");
@@ -758,6 +765,37 @@ fn build_feed_text(
         format_opt(like_count),
         danmaku_per_minute,
     ));
+
+    if singing.active {
+        use crate::stt::AudioActivityState;
+        let label = match singing.state {
+            AudioActivityState::Singing => "唱歌中",
+            AudioActivityState::Interlude => "歌曲间奏",
+            AudioActivityState::Music => "背景音乐",
+            AudioActivityState::Speaking => "说话中",
+            AudioActivityState::Silent => "静音",
+            AudioActivityState::Idle => "空闲",
+        };
+        let mut line = format!("[声学状态] {label}（已持续 {}s）", singing.state_duration_secs);
+        if let Some(db) = singing.relative_db {
+            line.push_str(&format!("，相对说话音量 {db:+.1}dB"));
+        }
+        if singing.likely_bgm {
+            line.push_str("，疑似背景播放/原唱");
+        }
+        if !singing.speech_baseline_ready
+            && matches!(
+                singing.state,
+                AudioActivityState::Singing
+                    | AudioActivityState::Interlude
+                    | AudioActivityState::Music
+            )
+        {
+            line.push_str("，说话响度基线校准中");
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
 
     out.push_str(&format!(
         "弹幕：原始 {} 条，合并后 {} 组{}\n",
@@ -991,9 +1029,11 @@ mod tests {
         let (lines, previous) = transcript_window(entries, 100, 110, true);
         assert_eq!(lines.len(), 1);
         let chat = aggregate_danmaku(&[danmaku("几点开播", "alice", 102)]);
+        let inactive_singing = crate::stt::SingingTracker::new().snapshot(Some(1), false, 110);
         let render = |enabled| build_feed_text(
             1, "主播", "直播", 100, 110, true, None, None, None, 0,
             &chat, &aggregate_gifts(&[]), &lines, previous.as_ref(), enabled, 0, &[],
+            &inactive_singing,
         );
         let text = render(true);
         assert!(text.contains("+2s ×1 几点开播"));

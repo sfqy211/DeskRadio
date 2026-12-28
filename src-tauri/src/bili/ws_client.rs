@@ -193,6 +193,9 @@ async fn run_connection(
             context.reset_for_room(room_id);
             context.connected = true;
         }
+        if let Ok(mut singing) = state.singing_state.lock() {
+            singing.reset_for_room(Some(room_id));
+        }
     }
     writer
         .send(Message::Binary(heartbeat_packet()?.into()))

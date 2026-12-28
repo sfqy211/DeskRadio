@@ -1,10 +1,14 @@
 //! 直播音频只经过一个本地识别器。定稿后将同一条字幕分发到弹幕窗、AI 上下文和 MCP。
 
+pub mod audio_hub;
 pub mod flv_demux;
 pub mod pipeline;
 mod singing;
 pub mod video_stt;
 pub(crate) mod x_asr;
+
+pub use audio_hub::AudioTeeHub;
+pub use singing::{AudioActivityState, SingingSnapshot, SingingTracker};
 
 use std::sync::Arc;
 
@@ -44,6 +48,7 @@ pub struct SttManager {
     /// Notify channel for instant cancellation of the transcript emit loop (#8)
     cancel_notify: Arc<Notify>,
     stream_proxy: Arc<StreamProxyServer>,
+    audio_hub: Option<Arc<tokio::sync::Mutex<Option<AudioTeeHub>>>>,
 }
 
 impl SttManager {
@@ -79,11 +84,27 @@ impl SttManager {
         // Get the bytes sender for the proxy to tee into
         let bytes_sender = pipeline.get_bytes_sender();
 
-        // Inject the bytes sender into the stream proxy
-        stream_proxy
-            .set_stt_sender(Some(bytes_sender))
-            .await
-            .map_err(|e| format!("注入 STT 发送器失败: {e}"))?;
+        // Attach to the shared audio tee hub when available so stopping STT
+        // never disconnects the standalone singing monitor.
+        let hub_slot = state.audio_hub.clone();
+        let fallback_sender = {
+            let hub_guard = hub_slot.lock().await;
+            if let Some(hub) = hub_guard.as_ref() {
+                hub.attach_stt(bytes_sender);
+                None
+            } else {
+                Some(bytes_sender)
+            }
+        };
+        let audio_hub = if let Some(bytes_sender) = fallback_sender {
+            stream_proxy
+                .set_stt_sender(Some(bytes_sender))
+                .await
+                .map_err(|e| format!("注入 STT 发送器失败: {e}"))?;
+            None
+        } else {
+            Some(hub_slot)
+        };
 
         // Spawn a tokio task to emit transcript events to the frontend.
         // Uses Notify for instant cancellation instead of 100ms polling (#8).
@@ -130,6 +151,7 @@ impl SttManager {
             transcript_handle: Some(transcript_handle),
             cancel_notify,
             stream_proxy,
+            audio_hub,
         })
     }
 
@@ -138,8 +160,17 @@ impl SttManager {
         // Instantly notify the emit loop to stop (#8)
         self.cancel_notify.notify_one();
 
-        // Clear the STT sender from the proxy
-        self.stream_proxy.set_stt_sender(None).await?;
+        // Detach from the shared hub when present so the singing monitor keeps
+        // receiving audio; otherwise clear the proxy sender directly.
+        if let Some(hub_slot) = self.audio_hub.as_ref() {
+            let hub_guard = hub_slot.lock().await;
+            if let Some(hub) = hub_guard.as_ref() {
+                hub.detach_stt();
+            }
+        } else {
+            // Clear the STT sender from the proxy
+            self.stream_proxy.set_stt_sender(None).await?;
+        }
 
         // Stop the pipeline (drops bytes_tx, unblocking the pipeline thread)
         if let Some(mut pipeline) = self.pipeline.take() {

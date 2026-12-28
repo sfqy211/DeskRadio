@@ -770,6 +770,10 @@ async fn close_danmaku_with_exit_target(
 }
 
 fn destroy_live_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let state = window.state::<AppState>();
+    if let Ok(mut singing) = state.singing_state.lock() {
+        singing.reset_for_room(None);
+    }
     window_state::save_now(window.app_handle(), DANMAKU_WINDOW_LABEL);
     window.destroy().map_err(|error| error.to_string())
 }

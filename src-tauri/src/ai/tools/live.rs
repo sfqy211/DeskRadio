@@ -15,6 +15,20 @@ const LIVE_FRAME_FRONTEND_TIMEOUT_MS: u64 = 12_000;
 /// 关键帧回退图片的大小上限
 const MAX_KEYFRAME_BYTES: usize = 8 * 1024 * 1024;
 
+/// 读取当前直播间的声学歌唱状态快照（不持有 `live_context` 锁）。
+pub(crate) fn singing_snapshot(
+    state: &AppState,
+    room_id: Option<u64>,
+) -> crate::stt::SingingSnapshot {
+    let audio_playing = state.stream_proxy.audio_client_count() > 0;
+    let now = now_secs();
+    state
+        .singing_state
+        .lock()
+        .map(|tracker| tracker.snapshot(room_id, audio_playing, now))
+        .unwrap_or_else(|_| crate::stt::SingingTracker::new().snapshot(room_id, false, now))
+}
+
 /// 一次取回直播间全貌：房间信息 + 实时指标 + 最近弹幕 + 礼物聚合。
 ///
 /// 这是最常用的工具——模型不必自己拼接多条事件流。默认返回最近 40 条弹幕
@@ -137,6 +151,9 @@ pub async fn get_context(
                 .collect(),
         );
     }
+
+    drop(context);
+    result["singing"] = serde_json::json!(singing_snapshot(state, Some(room_id)));
 
     Ok(result)
 }
@@ -306,7 +323,7 @@ pub async fn get_stats(
 
     let room_id = context.room_id.ok_or_else(ToolError::not_in_room)?;
 
-    Ok(serde_json::json!({
+    let mut payload = serde_json::json!({
         "roomId": room_id,
         "wsConnected": context.connected,
         "popularity": context.popularity,
@@ -316,7 +333,11 @@ pub async fn get_stats(
         "danmakuPerMinute": context.danmaku_per_minute(),
         "title": context.title,
         "serverTime": now_secs(),
-    }))
+    });
+    drop(context);
+    payload["singing"] = serde_json::json!(singing_snapshot(state, Some(room_id)));
+
+    Ok(payload)
 }
 
 /// 字幕条目的模型友好形状：与 TranscriptEntry 的 camelCase 序列化保持一致。
@@ -348,6 +369,7 @@ async fn stt_status_payload(state: &AppState) -> Result<serde_json::Value, ToolE
     let running = state.stt_manager.lock().await.is_some();
     let audio_clients = state.stream_proxy.audio_client_count();
     let listening = running && audio_clients > 0;
+    let singing = singing_snapshot(state, room_id);
 
     let mut payload = serde_json::json!({
         "roomId": room_id,
@@ -357,6 +379,7 @@ async fn stt_status_payload(state: &AppState) -> Result<serde_json::Value, ToolE
         "audioClients": audio_clients,
         "listening": listening,
         "bufferedTranscripts": buffered_transcripts,
+        "singing": singing,
     });
     if running && audio_clients == 0 {
         payload["hint"] = serde_json::json!(

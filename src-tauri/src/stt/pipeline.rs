@@ -210,7 +210,7 @@ fn resolve_model(model_dir: &Path) -> Result<(ModelKind, ModelFiles), String> {
 /// The decoder instance is reused across frames (the most expensive part),
 /// while a new format_reader is created per-frame since symphonia doesn't
 /// support appending data to an existing stream.
-struct AacDecoder {
+pub(super) struct AacDecoder {
     decoder: Box<dyn AudioDecoder>,
     track_id: u32,
     channels: usize,
@@ -223,7 +223,7 @@ impl AacDecoder {
     /// Bypasses symphonia's probe entirely — we already know the codec (AAC-LC),
     /// sample rate, and channel count from the FLV AudioSpecificConfig, so we
     /// construct `AudioCodecParameters` directly and instantiate the decoder.
-    fn new(sample_rate: u32, num_channels: u32) -> Result<Self, String> {
+    pub(super) fn new(sample_rate: u32, num_channels: u32) -> Result<Self, String> {
         let channels = Channels::Discrete(num_channels as u16);
 
         let mut audio_params = AudioCodecParameters::new();
@@ -268,7 +268,7 @@ impl AacDecoder {
     /// No probe or format reader — we iterate through the buffer looking for
     /// ADTS sync words (0xFFF), parse the 7-byte header to get frame length,
     /// extract the raw AAC payload, and feed it to the persistent decoder.
-    fn decode_frame(&mut self, adts_data: &[u8]) -> Result<Vec<f32>, String> {
+    pub(super) fn decode_frame(&mut self, adts_data: &[u8]) -> Result<Vec<f32>, String> {
         let mut all_samples: Vec<f32> = Vec::new();
         let mut pos = 0;
 
@@ -321,7 +321,7 @@ impl AacDecoder {
         Ok(all_samples)
     }
 
-    fn should_recreate(&self) -> bool {
+    pub(super) fn should_recreate(&self) -> bool {
         self.consecutive_decode_errors >= 3
     }
 

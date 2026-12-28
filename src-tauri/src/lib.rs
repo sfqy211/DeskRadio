@@ -67,6 +67,10 @@ pub struct AppState {
     pub proxy_client: reqwest::Client,
     pub stream_proxy: Arc<StreamProxyServer>,
     pub stt_manager: Arc<TokioMutex<Option<stt::SttManager>>>,
+    /// 独立 2s CED 声学活动状态（不依赖 STT 开关）
+    pub singing_state: Arc<StdMutex<stt::SingingTracker>>,
+    /// 共享音频分流中心（把 StreamProxy 音频分给 CED 检测器）
+    pub audio_hub: Arc<TokioMutex<Option<stt::AudioTeeHub>>>,
     /// 正在进行的 STT 模型下载任务（None = 空闲；单并发）
     pub stt_download_job: Arc<TokioMutex<Option<commands::stt_download::DownloadJob>>>,
     /// 视频语音转字幕的会话内缓存（`bvid:cid` -> 字幕轨道；重启即清空）
@@ -203,6 +207,8 @@ pub fn run() {
             proxy_client: proxy_client.clone(),
             stream_proxy: Arc::new(StreamProxyServer::new(proxy_client)),
             stt_manager: Arc::new(TokioMutex::new(None)),
+            singing_state: Arc::new(StdMutex::new(stt::SingingTracker::new())),
+            audio_hub: Arc::new(TokioMutex::new(None)),
             stt_download_job: commands::stt_download::initial_job_slot(),
             video_stt_cache: Arc::new(StdMutex::new(HashMap::new())),
             video_stt_job: Arc::new(TokioMutex::new(None)),
@@ -300,6 +306,31 @@ pub fn run() {
                     let queue = send_queue::SendQueue::new(proxy_client, wbi_cache, 1000);
                     *send_queue_slot.lock().await = Some(queue);
                     log::info!("发送队列已初始化");
+                });
+            }
+
+            // 独立 2s CED 声学活动检测：复用 StreamProxy 音频分流，不依赖 STT 是否开启
+            if let Ok(resources) = app.path().resource_dir() {
+                let state = app.state::<AppState>();
+                let stream_proxy = state.stream_proxy.clone();
+                let singing_state = state.singing_state.clone();
+                let audio_hub_slot = state.audio_hub.clone();
+                drop(state);
+                let room_app = app.handle().clone();
+                let room_id_fn = Arc::new(move || {
+                    let st = room_app.state::<AppState>();
+                    st.live_context.lock().ok().and_then(|c| c.room_id)
+                });
+                let detector_dir = resources.join("resources/ced");
+                tauri::async_runtime::spawn(async move {
+                    let hub = stt::AudioTeeHub::start(
+                        stream_proxy,
+                        detector_dir,
+                        singing_state,
+                        room_id_fn,
+                    )
+                    .await;
+                    *audio_hub_slot.lock().await = Some(hub);
                 });
             }
 

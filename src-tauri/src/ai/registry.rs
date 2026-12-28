@@ -185,7 +185,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             name: "live_get_context",
             title: "直播间全貌",
             description: "理解当前直播间的首选工具。一次返回：房间与主播名、实时标题、是否开播与已播时长、人气/在线/看过/点赞、每分钟弹幕数、\
-最近的弹幕条目、最近礼物与醒目留言、发言最多的观众、礼物汇总。\
+最近的弹幕条目、最近礼物与醒目留言、发言最多的观众、礼物汇总，以及结构化 singing（独立 2s CED 声学状态，含滞回与 likelyBgm/relativeDb 等背景播放与演唱区分线索）。\
 需要语音字幕时传 includeTranscript，或改用 live_query_transcript 做关键词检索。\
 用户问『现在直播间什么情况』『大家在聊什么』时先调它，不要自己拼多条事件。",
             risk: Risk::Read,
@@ -244,7 +244,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "live_get_stats",
             title: "直播指标",
-            description: "只取实时指标（人气、在线、看过、点赞、弹幕速率），不返回弹幕正文。高频轮询时用它省 token。",
+            description: "只取实时指标（人气、在线、看过、点赞、弹幕速率）与结构化 singing（独立 2s CED 声学状态，含滞回与 likelyBgm/relativeDb 线索），不返回弹幕正文。高频轮询时用它省 token。",
             risk: Risk::Read,
             input_schema: schema(json!({
                 "type": "object",
@@ -273,7 +273,7 @@ pub fn all_specs() -> Vec<ToolSpec> {
             name: "live_stt_status",
             title: "语音字幕状态",
             description: "查询语音字幕与音频状态：设置开关（enabled）、识别管线（running）、音频播放（audioClients>0）、\
-真正在产出字幕（listening = running 且音频在播）、已缓冲字幕条数。开字幕前先看它。",
+真正在产出字幕（listening = running 且音频在播）、已缓冲字幕条数，以及结构化 singing（独立 2s CED 声学状态，含滞回与 likelyBgm/relativeDb 线索）。开字幕前先看它。",
             risk: Risk::Read,
             input_schema: schema(json!({
                 "type": "object",
@@ -454,7 +454,7 @@ aggregate 合并相同表情计数。带表情的文字仍保留，并标 inline
         ToolSpec {
             name: "live_feed_get",
             title: "获取 AI 解读输入",
-            description: "取当前直播间最近一个时间窗的 AI 输入快照：相同弹幕已合并计数、纯表情合并、礼物/醒目留言/舰长汇总、不含任何用户身份（uid/用户名/头像移除）；同时返回全局/主播的提示词与记忆（memory，提示词与记忆是同一份，可基于稳定证据更新并修订过时内容）与最近解读。默认只看弹幕，includeTranscript=true 时附带语音字幕（需 STT 运行）。includeFrame=true 时同时抓取当前直播画面，作为 JPEG 图片随结果返回（MCP image content）；抓帧失败不阻断，回退为纯文本并在 frame 字段说明原因。拿到后生成解读并调用 live_insight_push 写回 AI 页。",
+            description: "取当前直播间最近一个时间窗的 AI 输入快照：相同弹幕已合并计数、纯表情合并、礼物/醒目留言/舰长汇总、不含任何用户身份（uid/用户名/头像移除）；同时返回全局/主播的提示词与记忆（memory，提示词与记忆是同一份，可基于稳定证据更新并修订过时内容）、最近解读，以及可用时的结构化 singing（独立 2s CED 声学状态，含滞回与 likelyBgm/relativeDb 等区分背景播放与现场演唱的线索）。默认只看弹幕，includeTranscript=true 时附带语音字幕（需 STT 运行）。includeFrame=true 时同时抓取当前直播画面，作为 JPEG 图片随结果返回（MCP image content）；抓帧失败不阻断，回退为纯文本并在 frame 字段说明原因。拿到后生成解读并调用 live_insight_push 写回 AI 页。",
             risk: Risk::Read,
             input_schema: schema(json!({
                 "type": "object",
