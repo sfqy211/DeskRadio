@@ -753,7 +753,7 @@ impl PipelineState {
     }
 
     /// 喂入一段 16kHz 重采样音频并推进识别，返回待 emit 的文本事件。
-    fn ingest(&mut self, resampled: &[f32], end_ms: i64) -> Vec<LiveLine> {
+    fn ingest(&mut self, resampled: &[f32], end_ms: i64, singing_mode: bool) -> Vec<LiveLine> {
         match &mut self.engine {
             Engine::Streaming { recognizer, stream, audio } => {
                 if self.detector.is_some() {
@@ -783,7 +783,14 @@ impl PipelineState {
                 unvoiced,
             } => {
                 if let Some(speech) = nano {
-                    return speech.ingest(recognizer, vad, self.detector.as_mut(), resampled, end_ms);
+                    return speech.ingest(
+                        recognizer,
+                        vad,
+                        self.detector.as_mut(),
+                        resampled,
+                        end_ms,
+                        singing_mode,
+                    );
                 }
                 vad.accept_waveform(resampled);
                 if vad.detected() || !vad.is_empty() {
@@ -1020,6 +1027,8 @@ impl SttPipeline {
         model_dir: &str,
         hotwords: LiveHotwords,
         detector_dir: std::path::PathBuf,
+        singing_state: Arc<std::sync::Mutex<super::singing::SingingTracker>>,
+        room_id: Option<u64>,
         transcript_tx: mpsc::Sender<SttTranscript>,
     ) -> Result<Self, String> {
         let (bytes_tx, bytes_rx) = mpsc::channel::<PipelineMessage>(128);
@@ -1028,7 +1037,16 @@ impl SttPipeline {
         let model_dir = model_dir.to_string();
 
         let handle = tokio::task::spawn_blocking(move || {
-            run_pipeline(&model_dir, &hotwords, &detector_dir, bytes_rx, transcript_tx, cancel_clone);
+            run_pipeline(
+                &model_dir,
+                &hotwords,
+                &detector_dir,
+                singing_state,
+                room_id,
+                bytes_rx,
+                transcript_tx,
+                cancel_clone,
+            );
         });
 
         Ok(Self {
@@ -1063,6 +1081,8 @@ fn run_pipeline(
     model_dir: &str,
     hotwords: &LiveHotwords,
     detector_dir: &Path,
+    singing_state: Arc<std::sync::Mutex<super::singing::SingingTracker>>,
+    room_id: Option<u64>,
     mut bytes_rx: mpsc::Receiver<PipelineMessage>,
     transcript_tx: mpsc::Sender<SttTranscript>,
     cancel: Arc<AtomicBool>,
@@ -1150,7 +1170,16 @@ fn run_pipeline(
             let leftover = state.resampler.resample(&[], true);
             if !leftover.is_empty() {
                 audio_samples += leftover.len() as u64;
-                emit_lines(state.ingest(&leftover, samples_ms(audio_samples)), audio_samples, epoch, from_stream_start);
+                let singing_mode = singing_state
+                    .lock()
+                    .ok()
+                    .is_some_and(|tracker| tracker.is_singing_for(room_id, chrono::Utc::now().timestamp()));
+                emit_lines(
+                    state.ingest(&leftover, samples_ms(audio_samples), singing_mode),
+                    audio_samples,
+                    epoch,
+                    from_stream_start,
+                );
             }
             if let Some(new_resampler) = LinearResampler::create(current_sample_rate as i32, 16000) {
                 state.resampler = new_resampler;
@@ -1218,7 +1247,16 @@ fn run_pipeline(
 
                             // Feed to the engine and advance the audio timeline
                             audio_samples += resampled.len() as u64;
-                            emit_lines(state.ingest(&resampled, samples_ms(audio_samples)), audio_samples, epoch, from_stream_start);
+                            let singing_mode = singing_state
+                                .lock()
+                                .ok()
+                                .is_some_and(|tracker| tracker.is_singing_for(room_id, chrono::Utc::now().timestamp()));
+                            emit_lines(
+                                state.ingest(&resampled, samples_ms(audio_samples), singing_mode),
+                                audio_samples,
+                                epoch,
+                                from_stream_start,
+                            );
                         }
                     }
                 }
@@ -1266,7 +1304,16 @@ fn run_pipeline(
         let resampled = state.resampler.resample(&f32_buffer, true);
         if !resampled.is_empty() {
             audio_samples += resampled.len() as u64;
-            emit_lines(state.ingest(&resampled, samples_ms(audio_samples)), audio_samples, epoch, from_stream_start);
+            let singing_mode = singing_state
+                .lock()
+                .ok()
+                .is_some_and(|tracker| tracker.is_singing_for(room_id, chrono::Utc::now().timestamp()));
+            emit_lines(
+                state.ingest(&resampled, samples_ms(audio_samples), singing_mode),
+                audio_samples,
+                epoch,
+                from_stream_start,
+            );
         }
     }
     emit_lines(state.flush(samples_ms(audio_samples)), audio_samples, epoch, from_stream_start);

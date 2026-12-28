@@ -78,6 +78,8 @@ impl SttManager {
             &model_dir,
             x_asr::LiveHotwords { anchor, custom: custom_hotwords },
             resources.join("resources/ced"),
+            state.singing_state.clone(),
+            room_id,
             transcript_tx,
         )?;
 

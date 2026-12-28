@@ -396,6 +396,17 @@ impl SingingTracker {
         self.updated_at_secs = Some(now_secs);
     }
 
+    pub(crate) fn is_singing_for(&self, expected_room_id: Option<u64>, now_secs: i64) -> bool {
+        expected_room_id == self.room_id
+            && self
+                .updated_at_secs
+                .is_some_and(|t| now_secs.saturating_sub(t) <= STALE_AFTER_SECS)
+            && matches!(
+                self.state,
+                AudioActivityState::Singing | AudioActivityState::Interlude
+            )
+    }
+
     pub fn snapshot(
         &self,
         expected_room_id: Option<u64>,
@@ -728,5 +739,36 @@ mod tests {
         assert!(!other.is_singing);
         assert_eq!(other.updated_at_secs, None);
         assert_eq!(other.last_singing_at_secs, None);
+    }
+
+    #[test]
+    fn is_singing_for_checks_room_freshness_and_activity_state() {
+        let room = Some(42);
+        let mut tracker = SingingTracker::new();
+        tracker.set_available(true);
+
+        // Singing -> true for matching room and fresh timestamp.
+        tracker.ingest_window(room, strong_singing_frame(0.04), 0, 100);
+        assert!(tracker.is_singing_for(room, 100));
+        assert!(tracker.is_singing_for(room, 112));
+        assert!(!tracker.is_singing_for(room, 113));
+        assert!(!tracker.is_singing_for(Some(99), 100));
+
+        // Interlude -> still true.
+        tracker.ingest_window(room, music_frame(0.04), 0, 102);
+        assert_eq!(tracker.state, AudioActivityState::Interlude);
+        assert!(tracker.is_singing_for(room, 102));
+
+        // Pure music (BGM) without active singing -> false.
+        let mut bgm = SingingTracker::new();
+        bgm.set_available(true);
+        bgm.ingest_window(room, music_frame(0.04), 0, 200);
+        assert!(!bgm.is_singing_for(room, 200));
+
+        // Speaking -> false.
+        let mut spk = SingingTracker::new();
+        spk.set_available(true);
+        spk.ingest_window(room, speech_frame(0.05), 0, 300);
+        assert!(!spk.is_singing_for(room, 300));
     }
 }
