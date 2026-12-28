@@ -548,11 +548,14 @@ export function DanmakuPage() {
             activePkgKey={emotes.activePkgKey}
             sending={sending}
             favoriteUniques={emotes.favoriteUniques}
+            hasCustomOrder={emotes.hasCustomOrder}
             onClose={() => setActivePanel(null)}
             onReload={emotes.reload}
             onSelectPackage={emotes.selectPackage}
             onSelectEmoticon={(emoticon) => void handleSendEmoticon(emoticon)}
             onToggleFavorite={(emoticon) => void emotes.toggleFavorite(emoticon)}
+            onReorderPackages={emotes.reorderPackages}
+            onResetPackageOrder={emotes.resetPackageOrder}
           />
         )}
 

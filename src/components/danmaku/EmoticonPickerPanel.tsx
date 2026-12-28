@@ -1,6 +1,16 @@
 import { useTranslation as useDesktopTranslation, i18n as desktopI18n } from "@/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Eye, EyeOff, RefreshCw, Settings2, Star } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  GripVertical,
+  RefreshCw,
+  RotateCcw,
+  Settings2,
+  Star,
+} from "lucide-react";
 import {
   PanelButton,
   PanelEmpty,
@@ -9,25 +19,12 @@ import {
 } from "@/components/ui/DanmakuPanel";
 import { FloatingPanel } from "@/components/danmaku/FloatingPanel";
 import { ProxiedImage } from "@/components/ui/ProxiedImage";
+import { isRoomSpecificPackage } from "@/lib/emoticon-order";
 import type { Emoticon, EmoticonPackage } from "@/types/bilibili";
 import { makePkgKey } from "@/types/bilibili";
 
 function getPackageLabel(pkg: EmoticonPackage): string {
   return pkg.pkgName || desktopI18n.t("desktop:emotes.unnamedPack", { value: pkg.pkgId });
-}
-
-function getPackageSortPriority(pkgType?: number): number {
-  switch (pkgType) {
-    case 0: case 1: return 0;  // 系统表情、emoji
-    case 2: case 3: return 1;  // 房间专属、UP主大表情
-    case 4: return 2;          // 充电表情
-    default: return 3;          // 装扮表情
-  }
-}
-
-/** 房间专属/UP主大表情/充电表情（pkg_type 2/3/4）需要按房间存储 */
-function isRoomSpecific(pkgType?: number): boolean {
-  return pkgType === 2 || pkgType === 3 || pkgType === 4;
 }
 
 function cleanUpowerLabel(raw: string): string {
@@ -96,10 +93,9 @@ function toggleHiddenPkg(
 
 function isPkgHidden(
   pkg: EmoticonPackage,
-  roomId: number,
   hidden: { global: Set<number>; room: Set<number> },
 ): boolean {
-  if (isRoomSpecific(pkg.pkgType)) {
+  if (isRoomSpecificPackage(pkg.pkgType)) {
     return hidden.room.has(pkg.pkgId);
   }
   return hidden.global.has(pkg.pkgId);
@@ -114,11 +110,14 @@ export function EmoticonPickerPanel({
   activePkgKey,
   sending,
   favoriteUniques,
+  hasCustomOrder = false,
   onClose,
   onReload,
   onSelectPackage,
   onSelectEmoticon,
   onToggleFavorite,
+  onReorderPackages,
+  onResetPackageOrder,
 }: {
   roomId: number;
   accountId?: string | null;
@@ -128,11 +127,14 @@ export function EmoticonPickerPanel({
   activePkgKey: string | null;
   sending: boolean;
   favoriteUniques?: Set<string>;
+  hasCustomOrder?: boolean;
   onClose: () => void;
   onReload: () => void;
   onSelectPackage: (pkgKey: string) => void;
   onSelectEmoticon: (emoticon: Emoticon) => void;
   onToggleFavorite?: (emoticon: Emoticon) => void;
+  onReorderPackages?: (ordered: EmoticonPackage[]) => void;
+  onResetPackageOrder?: () => void;
 }) {
   const { t: translate } = useDesktopTranslation("desktop");
   const [managing, setManaging] = useState(false);
@@ -140,39 +142,194 @@ export function EmoticonPickerPanel({
     () => loadHiddenPkgIds(roomId, accountId),
   );
 
-  // 账号变化时重新加载隐藏状态
+  // WebView2 下 HTML5 DnD 会被原生文件拖放拦截，因此采用指针事件实现拖拽排序（同 RoomPage）
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [dragOrderKeys, setDragOrderKeys] = useState<string[] | null>(null);
+  const dragOrderKeysRef = useRef<string[] | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const dragStateRef = useRef<{
+    pkgKey: string;
+    startX: number;
+    startY: number;
+    active: boolean;
+    baseKeys: string[];
+  } | null>(null);
+
+  useEffect(() => () => dragCleanupRef.current?.(), []);
+
+  // 账号/房间变化时重新加载隐藏状态并清理拖拽态
   useEffect(() => {
     setHidden(loadHiddenPkgIds(roomId, accountId));
+    dragCleanupRef.current?.();
+    setDraggingKey(null);
+    dragOrderKeysRef.current = null;
+    setDragOrderKeys(null);
   }, [roomId, accountId]);
 
   const handleToggle = useCallback((pkg: EmoticonPackage) => {
-    setHidden((prev) => toggleHiddenPkg(pkg.pkgId, isRoomSpecific(pkg.pkgType), roomId, accountId, prev));
+    setHidden((prev) =>
+      toggleHiddenPkg(pkg.pkgId, isRoomSpecificPackage(pkg.pkgType), roomId, accountId, prev),
+    );
   }, [roomId, accountId]);
 
-  const sortedPackages = useMemo(
-    () => [...packages].sort((a, b) => getPackageSortPriority(a.pkgType) - getPackageSortPriority(b.pkgType)),
-    [packages]
-  );
-
   const visiblePackages = useMemo(
-    () => sortedPackages.filter((pkg) => !isPkgHidden(pkg, roomId, hidden)),
-    [sortedPackages, roomId, hidden]
+    () => packages.filter((pkg) => !isPkgHidden(pkg, hidden)),
+    [packages, hidden],
   );
 
-  const activePackage = visiblePackages.find((pkg) => makePkgKey(pkg) === activePkgKey) ?? visiblePackages[0];
+  const managePackages = useMemo(() => {
+    if (!dragOrderKeys) return packages;
+    const byKey = new Map(packages.map((pkg) => [makePkgKey(pkg), pkg] as const));
+    return dragOrderKeys
+      .map((key) => byKey.get(key))
+      .filter((pkg): pkg is EmoticonPackage => pkg != null);
+  }, [dragOrderKeys, packages]);
+
+  const activePackage =
+    visiblePackages.find((pkg) => makePkgKey(pkg) === activePkgKey) ?? visiblePackages[0];
   const activeBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    activeBtnRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
-  }, [activePkgKey]);
+    if (!managing) {
+      activeBtnRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    }
+  }, [activePkgKey, managing]);
 
-  const displayPackages = managing ? sortedPackages : visiblePackages;
+  const movePackageBy = useCallback(
+    (index: number, delta: -1 | 1) => {
+      if (!onReorderPackages) return;
+      const target = index + delta;
+      if (target < 0 || target >= packages.length) return;
+      const next = [...packages];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      onReorderPackages(next);
+    },
+    [packages, onReorderPackages],
+  );
+
+  const handleRowMouseDown = useCallback(
+    (pkg: EmoticonPackage, event: React.MouseEvent) => {
+      if (!onReorderPackages || event.button !== 0) return;
+      if ((event.target as HTMLElement).closest("button")) return;
+      event.preventDefault();
+      dragCleanupRef.current?.();
+
+      const pkgKey = makePkgKey(pkg);
+      const baseKeys = packages.map(makePkgKey);
+      const setPreviewOrder = (keys: string[] | null) => {
+        dragOrderKeysRef.current = keys;
+        setDragOrderKeys(keys);
+      };
+
+      const applyPreview = (targetKey: string) => {
+        const current = dragOrderKeysRef.current;
+        if (!current) return;
+        const from = current.indexOf(pkgKey);
+        const to = current.indexOf(targetKey);
+        if (from < 0 || to < 0 || from === to) return;
+        const next = [...current];
+        next.splice(from, 1);
+        next.splice(to, 0, pkgKey);
+        setPreviewOrder(next);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp, true);
+        window.removeEventListener("blur", onCancel);
+        window.removeEventListener("contextmenu", onCancel, true);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        dragCleanupRef.current = null;
+        dragStateRef.current = null;
+      };
+
+      const resetDrag = () => {
+        cleanup();
+        setDraggingKey(null);
+        setPreviewOrder(null);
+      };
+
+      const onMove = (move: MouseEvent) => {
+        const state = dragStateRef.current;
+        if (!state) return;
+        if ((move.buttons & 1) === 0) {
+          resetDrag();
+          return;
+        }
+        if (!state.active) {
+          if (Math.hypot(move.clientX - state.startX, move.clientY - state.startY) < 4) return;
+          state.active = true;
+          setDraggingKey(pkgKey);
+          setPreviewOrder(state.baseKeys);
+        }
+        move.preventDefault();
+        const hovered = document
+          .elementFromPoint(move.clientX, move.clientY)
+          ?.closest<HTMLElement>("[data-pkg-key]");
+        if (hovered?.dataset.pkgKey) applyPreview(hovered.dataset.pkgKey);
+      };
+
+      const onUp = (upEvent: MouseEvent) => {
+        if (upEvent.button !== 0) return;
+        const state = dragStateRef.current;
+        const finalKeys = state?.active ? dragOrderKeysRef.current : null;
+        cleanup();
+        if (finalKeys) {
+          const byKey = new Map(packages.map((item) => [makePkgKey(item), item] as const));
+          const ordered = finalKeys
+            .map((key) => byKey.get(key))
+            .filter((item): item is EmoticonPackage => item != null);
+          if (ordered.length === packages.length) {
+            onReorderPackages(ordered);
+          }
+        }
+        setDraggingKey(null);
+        setPreviewOrder(null);
+      };
+
+      const onCancel = () => resetDrag();
+      const onVisibilityChange = () => {
+        if (document.hidden) resetDrag();
+      };
+
+      dragStateRef.current = {
+        pkgKey,
+        startX: event.clientX,
+        startY: event.clientY,
+        active: false,
+        baseKeys,
+      };
+      dragCleanupRef.current = cleanup;
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp, true);
+      window.addEventListener("blur", onCancel);
+      window.addEventListener("contextmenu", onCancel, true);
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    },
+    [packages, onReorderPackages],
+  );
 
   return (
-    <FloatingPanel title={translate("emotes.picker")} onClose={() => { setManaging(false); onClose(); }}>
+    <FloatingPanel
+      title={translate("emotes.picker")}
+      onClose={() => {
+        dragCleanupRef.current?.();
+        setManaging(false);
+        onClose();
+      }}
+    >
       <div className="mb-3 flex items-center justify-between gap-3">
         <PanelNote>{managing ? translate("emotes.manageHint") : translate("emotes.sendHint")}</PanelNote>
         <div className="flex items-center gap-1">
+          {managing && hasCustomOrder && onResetPackageOrder && (
+            <PanelIconButton
+              label={translate("emotes.resetOrder")}
+              onClick={onResetPackageOrder}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </PanelIconButton>
+          )}
           <PanelIconButton
             label={translate("emotes.refresh")}
             disabled={loading}
@@ -183,7 +340,13 @@ export function EmoticonPickerPanel({
           <PanelIconButton
             label={managing ? translate("emotes.finish") : translate("emotes.manage")}
             active={managing}
-            onClick={() => setManaging((v) => !v)}
+            onClick={() => {
+              dragCleanupRef.current?.();
+              setDraggingKey(null);
+              dragOrderKeysRef.current = null;
+              setDragOrderKeys(null);
+              setManaging((v) => !v);
+            }}
           >
             <Settings2 className="h-4 w-4" />
           </PanelIconButton>
@@ -199,74 +362,155 @@ export function EmoticonPickerPanel({
         </div>
       ) : packages.length === 0 ? (
         <PanelEmpty>{translate("emotes.empty")}</PanelEmpty>
-      ) : (
-        <>
-          <div className="mb-3 overflow-x-auto pb-1">
-            <div className="flex min-w-max gap-2">
-            {displayPackages.map((pkg, index) => {
-              const active = !managing && pkg === activePackage;
-              const pkgHidden = isPkgHidden(pkg, roomId, hidden);
-              const preview = pkg.emoticons[0];
-              return (
-                <button
-                  key={`${pkg.pkgId}-${pkg.pkgType ?? 0}-${index}`}
-                  ref={active ? activeBtnRef : undefined}
-                  type="button"
-                  onClick={() => {
-                    if (managing) {
-                      if (pkg.pkgId !== -1) handleToggle(pkg);
-                    } else {
-                      onSelectPackage(makePkgKey(pkg));
-                    }
-                  }}
-                  title={managing ? (pkgHidden ? translate("emotes.show", { value: getPackageLabel(pkg) }) : translate("emotes.hide", { value: getPackageLabel(pkg) })) : getPackageLabel(pkg)}
-                  className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition ${
-                    managing
-                      ? pkgHidden
-                        ? "bg-[var(--panel-control-bg)] opacity-50"
-                        : "bg-[var(--panel-control-bg)] ring-1 ring-inset ring-brand/30"
-                      : active
-                        ? "bg-brand/10 text-brand ring-1 ring-inset ring-brand/30"
-                        : "bg-[var(--panel-control-bg)] text-ink-muted hover:bg-[var(--panel-hover)]"
-                  }`}
-                >
-                  {pkg.pkgId === -1 ? (
-                    <Star className={`h-5 w-5 ${active ? "fill-amber-400 text-amber-400" : "text-amber-400"}`} />
+      ) : managing ? (
+        <div className="space-y-1.5">
+          {managePackages.map((pkg, index) => {
+            const key = makePkgKey(pkg);
+            const pkgHidden = isPkgHidden(pkg, hidden);
+            const preview = pkg.emoticons[0];
+            const isDragging = draggingKey === key;
+            const isFavoritePkg = pkg.pkgId === -1;
+
+            return (
+              <div
+                key={key}
+                data-pkg-key={key}
+                onMouseDown={(event) => handleRowMouseDown(pkg, event)}
+                title={onReorderPackages ? translate("emotes.dragToReorder") : undefined}
+                className={`flex items-center gap-2 rounded-md px-2 py-1.5 transition select-none ${
+                  onReorderPackages ? (isDragging ? "cursor-grabbing" : "cursor-grab") : ""
+                } ${
+                  isDragging
+                    ? "bg-brand/15 ring-1 ring-inset ring-brand/50"
+                    : pkgHidden
+                      ? "bg-[var(--panel-control-bg)] opacity-55"
+                      : "bg-[var(--panel-control-bg)] hover:bg-[var(--panel-hover)]"
+                }`}
+              >
+                {onReorderPackages && (
+                  <GripVertical className="h-3.5 w-3.5 shrink-0 text-ink-muted/70" />
+                )}
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-[var(--panel-hover)]/60">
+                  {isFavoritePkg ? (
+                    <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
                   ) : preview ? (
                     <ProxiedImage
                       src={preview.url}
                       alt={getPackageLabel(pkg)}
                       persistent
-                      className={`h-7 w-7 object-contain ${pkgHidden ? "grayscale" : ""}`}
+                      draggable={false}
+                      className={`h-6 w-6 object-contain ${pkgHidden ? "grayscale" : ""}`}
                     />
                   ) : (
-                    <span className="text-[10px]">{translate("emotes.pack")}</span>
+                    <span className="text-[10px] text-ink-muted">{translate("emotes.pack")}</span>
                   )}
-                  {managing && (
-                    <span className="absolute -right-1 -top-1 rounded-full bg-[var(--panel-control-bg)] p-0.5 shadow-sm">
-                      {pkgHidden ? (
-                        <EyeOff className="h-3 w-3 text-ink-muted" />
-                      ) : (
-                        <Eye className="h-3 w-3 text-brand" />
-                      )}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                </div>
+                <span className="min-w-0 flex-1 truncate text-xs text-ink">
+                  {getPackageLabel(pkg)}
+                </span>
+                <span className="shrink-0 text-[10.5px] text-ink-muted tabular-nums">
+                  {pkg.emoticons.length}
+                </span>
+                {onReorderPackages && (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      disabled={index === 0}
+                      onClick={() => movePackageBy(index, -1)}
+                      title={translate("emotes.moveUp")}
+                      aria-label={translate("emotes.moveUp")}
+                      className="flex h-6 w-6 items-center justify-center rounded text-ink-muted transition hover:bg-[var(--panel-hover)] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={index === managePackages.length - 1}
+                      onClick={() => movePackageBy(index, 1)}
+                      title={translate("emotes.moveDown")}
+                      aria-label={translate("emotes.moveDown")}
+                      className="flex h-6 w-6 items-center justify-center rounded text-ink-muted transition hover:bg-[var(--panel-hover)] hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+                {isFavoritePkg ? (
+                  <span className="h-6 w-6 shrink-0" />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleToggle(pkg)}
+                    title={
+                      pkgHidden
+                        ? translate("emotes.show", { value: getPackageLabel(pkg) })
+                        : translate("emotes.hide", { value: getPackageLabel(pkg) })
+                    }
+                    aria-label={
+                      pkgHidden
+                        ? translate("emotes.show", { value: getPackageLabel(pkg) })
+                        : translate("emotes.hide", { value: getPackageLabel(pkg) })
+                    }
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded transition hover:bg-[var(--panel-hover)]"
+                  >
+                    {pkgHidden ? (
+                      <EyeOff className="h-3.5 w-3.5 text-ink-muted" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5 text-brand" />
+                    )}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <>
+          <div className="mb-3 overflow-x-auto pb-1">
+            <div className="flex min-w-max gap-2">
+              {visiblePackages.map((pkg, index) => {
+                const active = pkg === activePackage;
+                const preview = pkg.emoticons[0];
+                return (
+                  <button
+                    key={`${pkg.pkgId}-${pkg.pkgType ?? 0}-${index}`}
+                    ref={active ? activeBtnRef : undefined}
+                    type="button"
+                    onClick={() => onSelectPackage(makePkgKey(pkg))}
+                    title={getPackageLabel(pkg)}
+                    className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition ${
+                      active
+                        ? "bg-brand/10 text-brand ring-1 ring-inset ring-brand/30"
+                        : "bg-[var(--panel-control-bg)] text-ink-muted hover:bg-[var(--panel-hover)]"
+                    }`}
+                  >
+                    {pkg.pkgId === -1 ? (
+                      <Star className={`h-5 w-5 ${active ? "fill-amber-400 text-amber-400" : "text-amber-400"}`} />
+                    ) : preview ? (
+                      <ProxiedImage
+                        src={preview.url}
+                        alt={getPackageLabel(pkg)}
+                        persistent
+                        className="h-7 w-7 object-contain"
+                      />
+                    ) : (
+                      <span className="text-[10px]">{translate("emotes.pack")}</span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {!managing && (
-            <div className="grid grid-cols-5 gap-px">
-              {activePackage?.pkgId === -1 && (activePackage.emoticons.length === 0) ? (
-                <div className="col-span-4 flex h-full items-center justify-center text-xs text-ink-muted">
-                  {translate("emotes.favoriteHint")}
-                </div>
-              ) : activePackage?.emoticons.map((emoticon, index) => {
+          <div className="grid grid-cols-5 gap-px">
+            {activePackage?.pkgId === -1 && activePackage.emoticons.length === 0 ? (
+              <div className="col-span-5 flex h-full items-center justify-center py-6 text-xs text-ink-muted">
+                {translate("emotes.favoriteHint")}
+              </div>
+            ) : (
+              activePackage?.emoticons.map((emoticon, index) => {
                 const available = (emoticon.perm ?? 1) !== 0 && Boolean(emoticon.emoticonUnique);
                 const isFav = favoriteUniques?.has(emoticon.emoticonUnique ?? "") ?? false;
-                const isFavPkg = activePackage?.pkgId === -1;
                 return (
                   <div
                     key={`${activePackage.pkgId}-${emoticon.emoticonUnique ?? emoticon.emoticonId ?? index}`}
@@ -300,7 +544,10 @@ export function EmoticonPickerPanel({
                     {onToggleFavorite && (
                       <button
                         type="button"
-                        onClick={(e) => { e.stopPropagation(); onToggleFavorite(emoticon); }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavorite(emoticon);
+                        }}
                         className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full transition hover:bg-[var(--panel-hover)]"
                         title={isFav ? translate("emotes.unfavorite") : translate("emotes.favorite")}
                       >
@@ -312,9 +559,8 @@ export function EmoticonPickerPanel({
                   </div>
                 );
               })
-            }
-            </div>
-          )}
+            )}
+          </div>
         </>
       )}
     </FloatingPanel>

@@ -1,7 +1,15 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "@/i18n";
 import { tauriCommands } from "@/lib/tauri";
+import {
+  applyEmoticonPackageOrder,
+  clearEmoticonPackageOrder,
+  isCustomPackageOrderActive,
+  loadEmoticonPackageOrder,
+  saveEmoticonPackageOrder,
+  type EmoticonPackageOrder,
+} from "@/lib/emoticon-order";
 import { makePkgKey, type Emoticon, type EmoticonPackage } from "@/types/bilibili";
 
 const EMPTY_PACKAGES: EmoticonPackage[] = [];
@@ -30,8 +38,15 @@ export function useLiveEmoticons(roomId: number | null, accountId: string | null
   const available = packages.data ?? EMPTY_PACKAGES;
   const saved = favorites.data ?? EMPTY_FAVORITES;
   const [selected, selectPackage] = useState<string | null>(null);
+  const [packageOrder, setPackageOrder] = useState<EmoticonPackageOrder>(() =>
+    loadEmoticonPackageOrder(roomId ?? 0, accountId),
+  );
 
-  const { cachedEmotUrls, emoticonPackages, favoriteUniques } = useMemo(() => {
+  useEffect(() => {
+    setPackageOrder(loadEmoticonPackageOrder(roomId ?? 0, accountId));
+  }, [roomId, accountId]);
+
+  const { cachedEmotUrls, emoticonPackages, favoriteUniques, hasCustomOrder } = useMemo(() => {
     const urls = new Set<string>();
     const allowed = new Set<string>();
     for (const pkg of available) {
@@ -46,12 +61,23 @@ export function useLiveEmoticons(roomId: number | null, accountId: string | null
       pkgId: -1, pkgType: -1, pkgName: t("liveWindow.favorites"),
       currentCover: filtered[0]?.url, emoticons: filtered,
     };
+    const rawPackages = [favoritePkg, ...available];
+    const orderedPackages = applyEmoticonPackageOrder(rawPackages, packageOrder);
     return {
       cachedEmotUrls: urls,
-      emoticonPackages: [favoritePkg, ...available],
+      emoticonPackages: orderedPackages,
       favoriteUniques: new Set(saved.flatMap(e => e.emoticonUnique ? [e.emoticonUnique] : [])),
+      hasCustomOrder: isCustomPackageOrderActive(rawPackages, orderedPackages),
     };
-  }, [available, saved, t]);
+  }, [available, saved, t, packageOrder]);
+
+  const reorderPackages = useCallback((nextOrdered: EmoticonPackage[]) => {
+    setPackageOrder(saveEmoticonPackageOrder(nextOrdered, roomId ?? 0, accountId));
+  }, [roomId, accountId]);
+
+  const resetPackageOrder = useCallback(() => {
+    setPackageOrder(clearEmoticonPackageOrder(roomId ?? 0, accountId));
+  }, [roomId, accountId]);
 
   const toggleFavorite = useCallback(async (item: Emoticon) => {
     const key = item.emoticonUnique;
@@ -73,9 +99,10 @@ export function useLiveEmoticons(roomId: number | null, accountId: string | null
 
   const error = packages.error ?? favorites.error;
   return {
-    cachedEmotUrls, emoticonPackages, favoriteUniques, toggleFavorite, selectPackage,
+    cachedEmotUrls, emoticonPackages, favoriteUniques, hasCustomOrder,
+    toggleFavorite, selectPackage, reorderPackages, resetPackageOrder,
     activePkgKey: selected && emoticonPackages.some(pkg => makePkgKey(pkg) === selected)
-      ? selected : available[0] ? makePkgKey(available[0]) : null,
+      ? selected : emoticonPackages[0] ? makePkgKey(emoticonPackages[0]) : null,
     loading: packages.isFetching || favorites.isFetching,
     error: error ? (error instanceof Error ? error.message : t("liveWindow.loadEmotesFailed")) : null,
     reload: () => {
