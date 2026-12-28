@@ -3,7 +3,7 @@
 //! 发送走 `send_queue`（`SendPriority::Ai`），复用用户设置里的发送间隔与频率限制；
 //! 并额外做相同文本短时间去重，防止模型重复刷同一句。
 
-use super::{api_with_main, api_with_sending, args};
+use super::{api_with_sending, args};
 use crate::ai::spec::ToolError;
 use crate::ai::tools::classify_business_error;
 use crate::AppState;
@@ -53,19 +53,22 @@ pub async fn get_emoticons(
     // 先看本地缓存，避免每次调用都打接口
     let cached = crate::emoticon_store::load_room_packages(state, room_id, &account_id);
     if !cached.is_empty() {
+        let mut sorted = cached;
+        sorted.sort_by_key(|pkg| crate::bili::emoticons::emoticon_sort_priority(pkg.pkg_type));
         return Ok(serde_json::json!({
             "roomId": room_id,
             "source": "cache",
-            "packages": cached,
+            "packages": sorted,
         }));
     }
 
-    let api = api_with_main(state).await;
-    let packages = api
-        .get_emoticons(room_id)
+    let credential = crate::commands::get_sending_credential(state).await;
+    let mut packages = crate::bili::emoticons::fetch_room_emoticons(state, room_id, credential)
         .await
         .map_err(classify_business_error)?;
+    let _ = crate::emoticon_store::save_packages(state, &packages);
     let _ = crate::emoticon_store::save_room_packages(state, room_id, &account_id, &packages);
+    packages.sort_by_key(|pkg| crate::bili::emoticons::emoticon_sort_priority(pkg.pkg_type));
 
     Ok(serde_json::json!({
         "roomId": room_id,

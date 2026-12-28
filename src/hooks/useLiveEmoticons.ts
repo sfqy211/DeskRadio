@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "@/i18n";
 import { tauriCommands } from "@/lib/tauri";
@@ -12,9 +12,14 @@ export function useLiveEmoticons(roomId: number | null, accountId: string | null
   const { t } = useTranslation("desktop");
   const client = useQueryClient();
   const enabled = open && !!roomId;
+  const forceRef = useRef(false);
   const packages = useQuery({
     queryKey: ["live-emotes", roomId, accountId],
-    queryFn: () => tauriCommands.room.getEmoticons(roomId!, false, accountId ?? undefined),
+    queryFn: () => {
+      const force = forceRef.current;
+      forceRef.current = false;
+      return tauriCommands.room.getEmoticons(roomId!, force, accountId ?? undefined);
+    },
     enabled, staleTime: Infinity, retry: false,
   });
   const favorites = useQuery({
@@ -75,6 +80,7 @@ export function useLiveEmoticons(roomId: number | null, accountId: string | null
     error: error ? (error instanceof Error ? error.message : t("liveWindow.loadEmotesFailed")) : null,
     reload: () => {
       if (!enabled) return;
+      forceRef.current = true;
       void packages.refetch();
       void favorites.refetch();
     },

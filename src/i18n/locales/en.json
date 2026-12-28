@@ -476,6 +476,7 @@
       "sendHint": "Select a large emote to send it",
       "finish": "Done",
       "manage": "Manage packs",
+      "refresh": "Refresh emotes",
       "loading": "Loading emotes…",
       "retry": "Reload",
       "empty": "No emotes available in this room.",

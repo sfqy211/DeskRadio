@@ -5,6 +5,7 @@
 pub mod api;
 pub mod buvid;
 pub mod credential;
+pub mod emoticons;
 pub mod heartbeat;
 pub mod mock;
 pub mod protocol;

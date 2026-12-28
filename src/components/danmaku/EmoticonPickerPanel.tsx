@@ -1,6 +1,6 @@
 import { useTranslation as useDesktopTranslation, i18n as desktopI18n } from "@/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Eye, EyeOff, Settings2, Star } from "lucide-react";
+import { Eye, EyeOff, RefreshCw, Settings2, Star } from "lucide-react";
 import {
   PanelButton,
   PanelEmpty,
@@ -20,19 +20,27 @@ function getPackageSortPriority(pkgType?: number): number {
   switch (pkgType) {
     case 0: case 1: return 0;  // 系统表情、emoji
     case 2: case 3: return 1;  // 房间专属、UP主大表情
-    default: return 2;          // 装扮表情
+    case 4: return 2;          // 充电表情
+    default: return 3;          // 装扮表情
   }
 }
 
-/** 房间专属/UP主大表情（pkg_type 2/3）需要按房间存储 */
+/** 房间专属/UP主大表情/充电表情（pkg_type 2/3/4）需要按房间存储 */
 function isRoomSpecific(pkgType?: number): boolean {
-  return pkgType === 2 || pkgType === 3;
+  return pkgType === 2 || pkgType === 3 || pkgType === 4;
+}
+
+function cleanUpowerLabel(raw: string): string {
+  const match = raw.trim().match(/^(?:upower_)?\[UPOWER_\d+_(.+)\]$/i);
+  return match?.[1] ?? raw;
 }
 
 function getEmoticonLabel(emoticon: Emoticon): string {
-  if (emoticon.descript) return emoticon.descript;
-  if (emoticon.emoji) return emoticon.emoji;
+  if (emoticon.descript) return cleanUpowerLabel(emoticon.descript);
+  if (emoticon.emoji) return cleanUpowerLabel(emoticon.emoji);
   if (emoticon.emoticonUnique) {
+    const cleaned = cleanUpowerLabel(emoticon.emoticonUnique);
+    if (cleaned !== emoticon.emoticonUnique) return cleaned;
     const parts = emoticon.emoticonUnique.split("_");
     const last = parts[parts.length - 1];
     if (last && last.length > 1) return last;
@@ -164,13 +172,22 @@ export function EmoticonPickerPanel({
     <FloatingPanel title={translate("emotes.picker")} onClose={() => { setManaging(false); onClose(); }}>
       <div className="mb-3 flex items-center justify-between gap-3">
         <PanelNote>{managing ? translate("emotes.manageHint") : translate("emotes.sendHint")}</PanelNote>
-        <PanelIconButton
-          label={managing ? translate("emotes.finish") : translate("emotes.manage")}
-          active={managing}
-          onClick={() => setManaging((v) => !v)}
-        >
-          <Settings2 className="h-4 w-4" />
-        </PanelIconButton>
+        <div className="flex items-center gap-1">
+          <PanelIconButton
+            label={translate("emotes.refresh")}
+            disabled={loading}
+            onClick={onReload}
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          </PanelIconButton>
+          <PanelIconButton
+            label={managing ? translate("emotes.finish") : translate("emotes.manage")}
+            active={managing}
+            onClick={() => setManaging((v) => !v)}
+          >
+            <Settings2 className="h-4 w-4" />
+          </PanelIconButton>
+        </div>
       </div>
 
       {loading ? (
@@ -259,7 +276,11 @@ export function EmoticonPickerPanel({
                       type="button"
                       disabled={!available || sending}
                       onClick={() => onSelectEmoticon(emoticon)}
-                      title={emoticon.descript ?? emoticon.emoji ?? translate("emotes.title")}
+                      title={
+                        !available && emoticon.unlockShowText
+                          ? `${getEmoticonLabel(emoticon)} (${emoticon.unlockShowText})`
+                          : getEmoticonLabel(emoticon)
+                      }
                       className={`flex h-full w-full flex-col items-center rounded-md p-1 text-center transition ${
                         available
                           ? "bg-[var(--panel-control-bg)] hover:bg-[var(--panel-hover)]"

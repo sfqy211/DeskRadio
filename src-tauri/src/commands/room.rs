@@ -188,15 +188,15 @@ pub async fn get_emoticons(
         let cached = crate::emoticon_store::load_room_packages(state.inner(), room_id, &account_id);
         if !cached.is_empty() {
             let mut sorted = cached;
-            sorted.sort_by_key(|pkg| emoticon_sort_priority(pkg.pkg_type));
+            sorted.sort_by_key(|pkg| crate::bili::emoticons::emoticon_sort_priority(pkg.pkg_type));
             return Ok(sorted);
         }
     }
 
-    // 缓存为空或强制刷新，从 API 拉取
+    // 缓存为空或强制刷新，从 API 拉取（含充电表情补全）
     let credential = get_sending_credential(state.inner()).await;
-    let api = build_api_client(credential, &state);
-    let fresh_packages = api.get_emoticons(room_id).await?;
+    let fresh_packages =
+        crate::bili::emoticons::fetch_room_emoticons(state.inner(), room_id, credential).await?;
 
     // 清理旧的非房间专属映射（保留 pkg_type 2/3）
     crate::emoticon_store::clear_non_room_specific_mappings(state.inner(), room_id, &account_id);
@@ -208,18 +208,9 @@ pub async fn get_emoticons(
     // 更新房间-包映射
     crate::emoticon_store::save_room_packages(state.inner(), room_id, &account_id, &result)?;
 
-    // 按类型排序：系统表情/emoji → UP主大表情/房间通用 → 装扮表情
-    result.sort_by_key(|pkg| emoticon_sort_priority(pkg.pkg_type));
+    // 按类型排序：系统表情/emoji → UP主大表情/房间通用 → 充电表情 → 装扮表情
+    result.sort_by_key(|pkg| crate::bili::emoticons::emoticon_sort_priority(pkg.pkg_type));
     Ok(result)
-}
-
-/// 表情包排序优先级（数字越小越靠前）
-fn emoticon_sort_priority(pkg_type: Option<u64>) -> u8 {
-    match pkg_type {
-        Some(0) | Some(1) => 0,  // 系统表情、emoji
-        Some(2) | Some(3) => 1,  // 房间专属、UP主大表情
-        _ => 2,                   // 装扮表情及其他
-    }
 }
 
 /// 清理所有表情缓存

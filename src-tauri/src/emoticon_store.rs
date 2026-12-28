@@ -203,7 +203,7 @@ pub fn clear_all(state: &AppState) -> Result<(), String> {
     })
 }
 
-/// 清理所有房间专属表情包（pkg_type 2/3）及其映射
+/// 清理所有房间专属表情包（pkg_type 2/3/4）及其映射
 pub fn clear_room_specific_emoticons(state: &AppState) -> Result<(), String> {
     db::with_connection(state, |connection| {
         // 1. 收集房间专属表情的图片 URL
@@ -211,7 +211,7 @@ pub fn clear_room_specific_emoticons(state: &AppState) -> Result<(), String> {
             let mut stmt = connection
                 .prepare(
                     "SELECT url FROM emoticons WHERE pkg_id IN \
-                     (SELECT pkg_id FROM emoticon_packages WHERE pkg_type IN (2, 3))",
+                     (SELECT pkg_id FROM emoticon_packages WHERE pkg_type IN (2, 3, 4))",
                 )
                 .map_err(|e| format!("查询表情 URL 失败: {e}"))?;
             let urls = stmt.query_map([], |row| row.get(0))
@@ -225,8 +225,8 @@ pub fn clear_room_specific_emoticons(state: &AppState) -> Result<(), String> {
         connection
             .execute_batch(
                 "DELETE FROM room_emoticon_packages WHERE pkg_id IN \
-                 (SELECT pkg_id FROM emoticon_packages WHERE pkg_type IN (2, 3)); \
-                 DELETE FROM emoticon_packages WHERE pkg_type IN (2, 3);",
+                 (SELECT pkg_id FROM emoticon_packages WHERE pkg_type IN (2, 3, 4)); \
+                 DELETE FROM emoticon_packages WHERE pkg_type IN (2, 3, 4);",
             )
             .map_err(|error| format!("清理房间专属表情失败: {error}"))?;
 
@@ -256,7 +256,7 @@ pub fn save_packages(state: &AppState, packages: &[EmoticonPackage]) -> Result<(
 
         let mut statement = tx
             .prepare(
-                "INSERT INTO emoticons (emoticon_unique, pkg_id, emoji, descript, url, perm, emoticon_id, height, width, is_dynamic, unlock_show_text, emoticon_options, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                "INSERT OR REPLACE INTO emoticons (emoticon_unique, pkg_id, emoji, descript, url, perm, emoticon_id, height, width, is_dynamic, unlock_show_text, emoticon_options, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             )
             .map_err(|error| format!("准备保存表情失败: {error}"))?;
 

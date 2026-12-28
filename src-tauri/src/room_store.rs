@@ -46,6 +46,20 @@ pub fn get_room_display_info(state: &AppState, room_id: u64) -> Option<(String, 
     .ok()
 }
 
+pub fn get_room_uid(state: &AppState, room_id: u64) -> Option<u64> {
+    db::with_connection(state, |connection| {
+        connection
+            .query_row(
+                "SELECT uid FROM rooms WHERE room_id = ?1",
+                params![room_id],
+                |row| row.get::<_, Option<u64>>(0),
+            )
+            .map_err(|error| format!("查询房间主播 UID 失败: {error}"))
+    })
+    .ok()
+    .flatten()
+}
+
 pub fn upsert_room(state: &AppState, room: &Room) -> Result<(), String> {
     db::with_connection(state, |connection| {
         connection

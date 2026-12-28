@@ -140,6 +140,23 @@ fn initialize_database(connection: &Connection) -> Result<(), String> {
     // 值由开播状态轮询在观察到新场次时回填，B 站接口对未开播房间不提供该信息。
     let _ = connection.execute_batch("ALTER TABLE rooms ADD COLUMN last_live_start INTEGER");
 
+    // 迁移: 新增充电表情支持后，清理旧版房间-表情包映射缓存一次，使存量房间自动重新拉取
+    // 含充电表情的完整列表（保留 favorite_emoticons 与 image_cache 不受影响）。
+    let cache_ver: Option<String> = connection
+        .query_row(
+            "SELECT value FROM app_metadata WHERE key = 'emoticonCacheVersion'",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+    if cache_ver.as_deref() != Some("2") {
+        let _ = connection.execute_batch(
+            "DELETE FROM room_emoticon_packages; \
+             INSERT INTO app_metadata (key, value) VALUES ('emoticonCacheVersion', '2') \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+        );
+    }
+
     Ok(())
 }
 
