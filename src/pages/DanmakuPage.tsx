@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ClipboardList, Expand, Gift, Keyboard, Plus, Send, Settings, ShieldBan, Smile, Zap } from "lucide-react";
+import { ChevronUp, ClipboardList, Expand, Gift, Keyboard, Loader2, Send, Settings, ShieldBan, Smile, Zap } from "lucide-react";
 import { AccountSwitcher } from "@/components/danmaku/AccountSwitcher";
 import { RoomSwitcher } from "@/components/danmaku/RoomSwitcher";
 import { AutoSendPanel } from "@/components/danmaku/AutoSendPanel";
@@ -12,7 +12,6 @@ import { MessageClipboardPanel } from "@/components/danmaku/MessageClipboardPane
 import { ShortcutsPanel } from "@/components/danmaku/ShortcutsPanel";
 import { EmoticonPickerPanel } from "@/components/danmaku/EmoticonPickerPanel";
 import { GiftPanel } from "@/components/danmaku/GiftPanel";
-import { PanelShell } from "@/components/ui/DanmakuPanel";
 import { LiveAppearancePanel } from "@/components/danmaku/LiveAppearancePanel";
 import { FilterPanel } from "@/components/danmaku/FilterPanel";
 import { LiveCaptions } from "@/components/danmaku/LiveCaptions";
@@ -174,12 +173,22 @@ export function DanmakuPage() {
   const opacity = useSettingsStore((s) => s.settings.appearance.opacity);
   // 弹幕窗外观：功能栏形态与收起条样式（旧数据缺字段时按默认）
   const danmakuWindow = useSettingsStore((s) => s.settings.appearance.danmakuWindow);
-  const compactBar = (danmakuWindow?.functionBar ?? "pinned") === "compact";
+  const functionBarExpanded = danmakuWindow?.functionBarExpanded ?? false;
+  const toggleFunctionBar = useCallback(() => {
+    const { settings, patchSettings, saveSettings } = useSettingsStore.getState();
+    const appearance = settings.appearance;
+    const expanded = !(appearance.danmakuWindow?.functionBarExpanded ?? false);
+    patchSettings({
+      appearance: {
+        ...appearance,
+        danmakuWindow: { ...appearance.danmakuWindow, functionBarExpanded: expanded },
+      },
+    });
+    void saveSettings();
+  }, []);
   const isWideLayout = useMediaQuery(WIDE_LAYOUT_QUERY);
   const [activeRoomTab, setActiveRoomTab] = useState<LiveRoomTab>("danmaku");
   const askingAi = activeRoomTab === "ai";
-  const [barMenuOpen, setBarMenuOpen] = useState(false);
-  useEffect(() => { setBarMenuOpen(false); }, [roomId]);
   const liveMarker = useDanmakuStore((state) => state.liveMarkerTs);
   useLayoutEffect(() => {
     useAiQuestionStore.getState().reset(roomId);
@@ -187,7 +196,6 @@ export function DanmakuPage() {
 
   const changeRoomTab = (tab: LiveRoomTab) => {
     setActivePanel(null);
-    setBarMenuOpen(false);
     setActiveRoomTab(tab);
   };
 
@@ -225,11 +233,8 @@ export function DanmakuPage() {
   const autoLoopRunning = autoSendRunning || likeIsRunning;
 
   usePanelDismiss({
-    open: activePanel !== null || barMenuOpen,
-    onClose: () => {
-      setActivePanel(null);
-      setBarMenuOpen(false);
-    },
+    open: activePanel !== null,
+    onClose: () => setActivePanel(null),
     ignoreRef: panelIgnoreRefs,
   });
 
@@ -356,8 +361,9 @@ export function DanmakuPage() {
             <InlineMessage key={sendErrorKey} type="error" className="mb-2">{sendError}</InlineMessage>
           )}
 
-          {/* 功能按钮行（compact 模式收纳进输入行左侧的 + 菜单） */}
-          <div ref={inputBarRef} className={`${compactBar ? "hidden" : "mb-2 flex"} items-center gap-2`}>
+          {/* 功能按钮行：默认收起，点输入行左侧按钮展开；展开状态持久化 */}
+          {functionBarExpanded && (
+          <div id="danmaku-function-bar" ref={inputBarRef} className="mb-2 flex items-center gap-2">
             <button
               type="button"
               onClick={() => { if (!isAnonymous) togglePanel(PANEL.AUTO_SEND); }}
@@ -444,63 +450,21 @@ export function DanmakuPage() {
               <ClipboardList className="h-3.5 w-3.5" />
             </button>
           </div>
+          )}
 
           {/* 弹幕输入行 */}
           <div className="danmaku-bg-bar danmaku-compose-field rounded flex items-center pr-1">
-            {compactBar && (
-              <div className="relative shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setBarMenuOpen((v) => !v)}
-                  title={translate("liveWindow.more")}
-                  aria-expanded={barMenuOpen}
-                  className={`ml-1 flex h-7 w-7 items-center justify-center rounded transition ${
-                    barMenuOpen ? "bg-brand/10 text-brand" : "text-ink-muted hover:bg-[#ebebeb] hover:text-ink dark:hover:bg-white/[0.06]"
-                  }`}
-                >
-                  <Plus className={`h-4 w-4 transition-transform ${barMenuOpen ? "rotate-45" : ""}`} />
-                </button>
-                {barMenuOpen && (
-                  <PanelShell
-                    variant="menu"
-                    hideHeader
-                    ariaLabel={translate("liveWindow.more")}
-                    className="absolute bottom-full left-0 z-30 mb-1"
-                  >
-                    <div className="flex items-center gap-1">
-                      {[
-                        { key: PANEL.AUTO_SEND, label: translate("liveWindow.autoSend"), Icon: Zap, disabled: isAnonymous },
-                        { key: PANEL.EMOTICON, label: translate("liveWindow.emotes"), Icon: Smile, disabled: isAnonymous },
-                        { key: PANEL.GIFT, label: translate("liveWindow.gifts"), Icon: Gift, disabled: isAnonymous },
-                        { key: PANEL.FILTER, label: translate("liveWindow.filters"), Icon: ShieldBan, disabled: false },
-                        { key: PANEL.SETTINGS, label: translate("liveWindow.settings"), Icon: Settings, disabled: false },
-                        { key: PANEL.SHORTCUTS, label: translate("liveWindow.shortcuts"), Icon: Keyboard, disabled: false },
-                        { key: PANEL.CLIPBOARD, label: translate("liveWindow.quickMessages"), Icon: ClipboardList, disabled: false },
-                      ].map(({ key, label, Icon, disabled }) => (
-                        <button
-                          key={key}
-                          type="button"
-                          disabled={disabled}
-                          title={label}
-                          onClick={() => {
-                            togglePanel(key);
-                            setBarMenuOpen(false);
-                          }}
-                          className={`flex h-8 w-8 items-center justify-center rounded-md transition ${
-                            disabled ? "cursor-not-allowed opacity-40"
-                              : key === PANEL.AUTO_SEND && autoLoopRunning ? "danmaku-btn-active text-brand"
-                              : activePanel === key ? "bg-brand/10 text-brand"
-                              : "text-ink-muted hover:bg-[var(--panel-hover)] hover:text-ink"
-                          }`}
-                        >
-                          <Icon className="h-4 w-4" />
-                        </button>
-                      ))}
-                    </div>
-                  </PanelShell>
-                )}
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={toggleFunctionBar}
+              title={translate(functionBarExpanded ? "liveWindow.collapseFunctionBar" : "liveWindow.expandFunctionBar")}
+              aria-label={translate(functionBarExpanded ? "liveWindow.collapseFunctionBar" : "liveWindow.expandFunctionBar")}
+              aria-expanded={functionBarExpanded}
+              aria-controls="danmaku-function-bar"
+              className="danmaku-compose-toggle ml-1"
+            >
+              <ChevronUp className="h-4 w-4" />
+            </button>
             <DanmakuInput multiline value={message} onChange={setMessage} onSend={(draft) => void handleSend(draft)} maxLength={40}
               history={sendHistoryItems}
               fullscreenSessionKey={fullscreenSessionKey} onFullscreenInputActiveChange={setFullscreenInputActive}
@@ -514,16 +478,15 @@ export function DanmakuPage() {
             />
               <button
                 ref={sendButton}
+                type="button"
                 onClick={() => { if (!fullscreenInputActive) void handleSend(); }}
                 disabled={!roomId || sending || isAnonymous || (!fullscreenInputActive && !message.trim())}
-                className={`m-1 flex h-8 w-8 shrink-0 items-center justify-center rounded transition ${
-                  isAnonymous
-                    ? "cursor-not-allowed text-ink-muted opacity-40"
-                    : "text-brand hover:bg-brand/10 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-brand/10"
-                }`}
+                aria-label={translate("liveWindow.send")}
+                aria-busy={sending || undefined}
+                className="danmaku-send-button"
                 title={isAnonymous ? translate("liveWindow.anonymousUnavailable") : sending ? translate("liveWindow.sending") : translate("liveWindow.send")}
               >
-                <Send className="h-4 w-4" />
+                {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               </button>
             </div>
           </div>

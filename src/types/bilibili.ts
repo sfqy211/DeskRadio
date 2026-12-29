@@ -313,8 +313,8 @@ export interface DanmakuWindowStyle {
   accentMode: "follow" | "custom";
   /** 独立强调色 hex（accentMode = custom 时生效） */
   accentColor: string;
-  /** 功能栏形态：pinned 常驻 / compact 收纳 */
-  functionBar: "pinned" | "compact";
+  /** 功能栏是否展开：默认收起，由弹幕窗内按钮切换并持久化 */
+  functionBarExpanded?: boolean;
   /** 收起条开关：关闭后窗口贴边不再收缩成小条 */
   dockEnabled?: boolean;
   /** 收起条中央是否显示提示线（样式与尺寸固定，仅此项可配） */

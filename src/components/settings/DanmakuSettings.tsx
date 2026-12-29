@@ -37,7 +37,7 @@ export function DanmakuSettings({ settings, patchSettings }: SettingsPanelProps)
   const dw = appearance.danmakuWindow ?? {
     accentMode: "follow" as const,
     accentColor: "#E11D48",
-    functionBar: "pinned" as const,
+    functionBarExpanded: false,
     dockEnabled: true,
     dockIndicator: true,
   };
@@ -76,9 +76,6 @@ export function DanmakuSettings({ settings, patchSettings }: SettingsPanelProps)
             </div>
           </div>
         )}
-        <SettingsChoice title={translate("danmakuSettings.actionBar")} value={dw.functionBar}
-          onChange={(functionBar) => update({ danmakuWindow: { ...dw, functionBar: functionBar as typeof dw.functionBar } })}
-          options={[{ value: "pinned", label: translate("danmakuSettings.allActions") }, { value: "compact", label: translate("danmakuSettings.compactActions") }]} />
         <SettingsToggle title={translate("danmakuSettings.showDock")} description={translate("danmakuSettings.showDockHint")}
           checked={dw.dockEnabled ?? true} onChange={(dockEnabled) => update({ danmakuWindow: { ...dw, dockEnabled } })} />
         <SettingsToggle title={translate("danmakuSettings.dockIndicator")} description={translate("danmakuSettings.dockIndicatorHint")}

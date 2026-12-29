@@ -157,7 +157,7 @@ pub struct AppearanceSetting {
     /// 弹幕窗口标题栏各按钮的显隐（默认全部显示）
     #[serde(default)]
     pub title_bar_buttons: TitleBarButtons,
-    /// 弹幕窗口外观（强调色 / 功能栏形态 / 收起条）
+    /// 弹幕窗口外观（强调色 / 功能栏展开状态 / 收起条）
     #[serde(default)]
     pub danmaku_window: DanmakuWindowStyle,
 }
@@ -247,9 +247,9 @@ pub struct DanmakuWindowStyle {
     /// 独立强调色 hex（accent_mode = custom 时生效）
     #[serde(default = "default_accent_color")]
     pub accent_color: String,
-    /// 功能栏形态：pinned 常驻按钮行 / compact 收纳进输入框
-    #[serde(default = "default_function_bar")]
-    pub function_bar: String,
+    /// 功能栏是否展开：默认收起，由弹幕窗内按钮切换后持久化
+    #[serde(default)]
+    pub function_bar_expanded: bool,
     /// 收起条开关：关闭后收缩态不绘制任何可见内容（鼠标命中区仍在）
     #[serde(default = "default_true")]
     pub dock_enabled: bool,
@@ -264,16 +264,12 @@ fn default_accent_mode() -> String {
 fn default_accent_color() -> String {
     "#E11D48".into()
 }
-fn default_function_bar() -> String {
-    "pinned".into()
-}
-
 impl Default for DanmakuWindowStyle {
     fn default() -> Self {
         Self {
             accent_mode: default_accent_mode(),
             accent_color: default_accent_color(),
-            function_bar: default_function_bar(),
+            function_bar_expanded: false,
             dock_enabled: true,
             dock_indicator: true,
         }
@@ -757,6 +753,21 @@ mod tests {
         for key in ["scTier1", "scTier6", "guardGovernor", "guardAdmiral", "guardCaptain"] {
             assert!(json.get(key).is_some(), "{key} 缺失");
         }
+    }
+
+    #[test]
+    fn function_bar_expanded_defaults_collapsed_and_round_trips() {
+        // 旧设置里的 functionBar 形态字段已被忽略，升级后默认收起功能栏
+        let legacy = serde_json::json!({ "functionBar": "pinned" });
+        let style: DanmakuWindowStyle = serde_json::from_value(legacy).unwrap();
+        assert!(!style.function_bar_expanded);
+
+        let expanded: DanmakuWindowStyle =
+            serde_json::from_value(serde_json::json!({ "functionBarExpanded": true })).unwrap();
+        assert!(expanded.function_bar_expanded);
+        let saved = serde_json::to_value(&expanded).unwrap();
+        assert_eq!(saved.get("functionBarExpanded"), Some(&serde_json::json!(true)));
+        assert!(saved.get("functionBar").is_none());
     }
 
     #[test]

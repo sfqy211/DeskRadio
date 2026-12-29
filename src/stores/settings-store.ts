@@ -99,7 +99,7 @@ export const defaultSettings: Settings = {
     danmakuWindow: {
       accentMode: "follow",
       accentColor: "#E11D48",
-      functionBar: "pinned",
+      functionBarExpanded: false,
       dockEnabled: true,
       dockIndicator: true,
     }

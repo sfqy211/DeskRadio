@@ -517,6 +517,11 @@ await settle();
 assert(document.querySelector('.danmaku-window-titlebar').textContent.includes('测试主播甲'), '真实直播页面使用共享标题栏');
 assert(document.querySelector('.danmaku-window-audio'), '真实直播页面使用共享音量栏');
 assert(!document.querySelector('.video-window-timelines'), '直播页面挂载直播内容');
+assert(button('展开功能栏') && !button('收起功能栏'), '功能栏默认收起并提供展开按钮');
+assert(!document.querySelector('button[title="设置"]'), '默认收起时不显示功能栏按钮');
+button('展开功能栏').click(); await settle();
+assert(button('收起功能栏') && document.querySelector('button[title="设置"]'), '点击展开按钮后显示功能栏');
+assert(videoTest.calls.filter(c => c.command === 'update_settings').at(-1).args.settings.appearance.danmakuWindow.functionBarExpanded === true, '展开状态写入设置持久化');
 await videoTest.emit('danmaku-received', {id:'live-dm',contributionRank:1,roomId:1001,type:'danmaku',uid:10,username:'测试观众',content:'直播消息接入回归',timestamp:Date.now()});
 await videoTest.emit('danmaku-received', {id:'live-sc',roomId:1001,type:'superChat',uid:11,username:'醒目留言观众',content:'直播醒目留言回归',price:30,timestamp:Date.now()});
 await videoTest.emit('danmaku-received', {id:'live-rank',roomId:1001,type:'onlineRank',uid:0,username:'',content:'在线榜',timestamp:Date.now()});
@@ -719,7 +724,9 @@ button('取消静音').click(); await settle(); assert(button('静音'), '直播
 document.querySelector('button[title="设置"]').click(); await settle();
 assert(document.querySelector('.danmaku-window-appearance') && button('主题'), '直播页复用同一外观设置组件');
 assert(document.body.textContent.includes('实时字幕') && document.body.textContent.includes('吸附动画'), '直播专属设置继续可用');
+assert(button('收起功能栏') && document.querySelector('button[title="设置"]'), '打开设置面板期间功能栏保持展开');
 document.querySelector('button[title="设置"]').click(); await settle();
+assert(button('收起功能栏') && document.querySelector('button[title="设置"]'), '关闭设置面板后功能栏仍保持展开');
 '@
     Invoke-Browser fill 'textarea[aria-label="发送直播弹幕"]' '直播发送回归'
     Assert-Page @'
@@ -739,6 +746,7 @@ await settle();
 await settle();
 assert(videoTest.calls.some(({command,args}) => command === 'send_danmaku' && args.roomId === 1001 && args.msg === '直播发送回归'), '共享输入框仍走直播发送接口');
 assert(document.querySelector('textarea[aria-label="发送直播弹幕"]').value === '', '直播发送成功清空输入');
+assert(button('收起功能栏') && document.querySelector('button[title="设置"]'), '发送弹幕后功能栏保持展开');
 button('锁定位置').click(); await settle();
 const before = videoTest.calls.filter(({command}) => command === 'plugin:window|start_dragging').length;
 document.querySelector('.danmaku-window-titlebar > span').dispatchEvent(new MouseEvent('mousedown', {bubbles:true,button:0})); await settle();
@@ -813,11 +821,14 @@ assert(has('退出同步后释放'), '低延迟模式立即释放待显示弹幕
 videoTest.settingsStore.getState().patchSettings({stt:beforeCaption}); await settle();
 assert(!has('到了'), '关闭字幕后移除文字层');
 const settings = videoTest.settingsStore.getState().settings;
-videoTest.settingsStore.getState().patchSettings({appearance:{...settings.appearance,danmakuWindow:{...settings.appearance.danmakuWindow,functionBar:'compact'}}}); await settle();
-assert(document.querySelector('button[title="更多功能"]'), '直播功能栏收纳模式继续可用');
-document.querySelector('button[title="更多功能"]').click(); await settle();
-assert(document.querySelector('button[title="设置"]'), '收纳菜单保留直播设置入口');
-assert(document.querySelector('button[title="快捷键"]'), '收纳菜单保留快捷键查看入口');
+assert(settings.appearance.danmakuWindow.functionBarExpanded === true, '功能栏展开状态贯穿其他操作');
+document.querySelector('button[title="收起功能栏"]').click(); await settle();
+assert(button('展开功能栏') && !document.querySelector('button[title="设置"]'), '只有点击收起按钮才折叠功能栏');
+assert(videoTest.settingsStore.getState().settings.appearance.danmakuWindow.functionBarExpanded === false, '收起状态写入设置');
+assert(videoTest.calls.filter(c => c.command === 'update_settings').at(-1).args.settings.appearance.danmakuWindow.functionBarExpanded === false, '收起状态持久化到设置');
+button('展开功能栏').click(); await settle();
+assert(button('收起功能栏') && document.querySelector('button[title="设置"]'), '再次点击展开按钮恢复功能栏');
+assert(videoTest.calls.filter(c => c.command === 'update_settings').at(-1).args.settings.appearance.danmakuWindow.functionBarExpanded === true, '再次展开状态持久化到设置');
 videoTest.settingsStore.getState().patchSettings({appearance:{...settings.appearance,titleBarButtons:{...settings.appearance.titleBarButtons,pin:false}}}); await settle();
 assert(!document.querySelector('.danmaku-window-titlebar button[aria-label="取消置顶"]'), '直播标题栏同步公共显隐设置');
 videoTest.settingsStore.getState().setSettings(settings); await settle();
