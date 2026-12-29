@@ -383,6 +383,8 @@ export interface Settings {
     motion: MotionSetting;
     fontSize: number;
     showMedal: boolean;
+    /** 徽章视觉预设：classic 官方图标+实心粉丝牌 / light 矢量图标+描边粉丝牌 */
+    badgeStyle: "classic" | "light";
     showLevel: boolean;
     hideGloryLevel: boolean;
     hideFanMedal: boolean;

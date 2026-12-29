@@ -130,6 +130,10 @@ export function DanmakuSettings({ settings, patchSettings }: SettingsPanelProps)
         <details className="settings-details">
           <summary>{translate("danmakuSettings.users")}</summary>
           <SettingsToggle title={translate("danmakuSettings.showBadges")} description={translate("danmakuSettings.showBadgesHint")} checked={appearance.showMedal} onChange={(showMedal) => update({ showMedal })} />
+          <SettingsChoice title={translate("danmakuSettings.badgeStyle")} description={translate("danmakuSettings.badgeStyleHint")}
+            value={appearance.badgeStyle ?? "light"}
+            options={[{ value: "classic", label: translate("danmakuSettings.badgeStyleClassic") }, { value: "light", label: translate("danmakuSettings.badgeStyleLight") }]}
+            onChange={(badgeStyle) => update({ badgeStyle: badgeStyle as Settings["appearance"]["badgeStyle"] })} />
           {HIDE_APPEARANCE_KEYS.map((key) => (
             <SettingsToggle key={key} title={translate(key === "hideUserIdColor" ? "prefs.keepLabel" : "prefs.showLabel", { label: translate(`prefs.${key}`) })}
               checked={!appearance[key]} onChange={(visible) => update({ [key]: !visible })}

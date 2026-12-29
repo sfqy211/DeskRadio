@@ -104,6 +104,25 @@ export function LiveAppearancePanel({ audioPlaying, onClose }: {
             />
           </PanelRow>
 
+          <PanelRow label={translate("danmakuSettings.badgeStyle")}>
+            <PanelSegmented
+              ariaLabel={translate("danmakuSettings.badgeStyle")}
+              items={[
+                { value: "classic" as const, label: translate("danmakuSettings.badgeStyleClassic") },
+                { value: "light" as const, label: translate("danmakuSettings.badgeStyleLight") },
+              ]}
+              value={settings.appearance.badgeStyle ?? "light"}
+              onChange={(badgeStyle) =>
+                commitSettings({
+                  appearance: {
+                    ...settings.appearance,
+                    badgeStyle: badgeStyle as SettingsType["appearance"]["badgeStyle"],
+                  },
+                })
+              }
+            />
+          </PanelRow>
+
           <PanelRow label={translate("liveWindow.emoteStyle")}>
             <PanelSegmented
               ariaLabel={translate("liveWindow.emoteStyle")}

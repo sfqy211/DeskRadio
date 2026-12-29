@@ -106,6 +106,9 @@ pub struct AppearanceSetting {
     pub auto_theme_from_background: bool,
     pub font_size: u32,
     pub show_medal: bool,
+    /// 徽章视觉预设：classic 官方图标+实心粉丝牌 / light 矢量图标+描边粉丝牌
+    #[serde(default = "default_badge_style")]
+    pub badge_style: String,
     pub show_level: bool,
     #[serde(default)]
     pub hide_glory_level: bool,
@@ -632,6 +635,10 @@ fn default_close_behavior() -> String {
     "ask".into()
 }
 
+fn default_badge_style() -> String {
+    "light".into()
+}
+
 fn default_motion() -> String {
     "system".into()
 }
@@ -669,6 +676,7 @@ impl Default for Settings {
                 auto_theme_from_background: false,
                 font_size: 14,
                 show_medal: true,
+                badge_style: default_badge_style(),
                 show_level: true,
                 hide_glory_level: false,
                 hide_fan_medal: false,

@@ -68,6 +68,7 @@ export const defaultSettings: Settings = {
     autoThemeFromBackground: false,
     fontSize: 14,
     showMedal: true,
+    badgeStyle: "light",
     showLevel: true,
     hideGloryLevel: false,
     hideFanMedal: false,

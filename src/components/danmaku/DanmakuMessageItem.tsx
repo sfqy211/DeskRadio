@@ -45,6 +45,7 @@ const LOCAL_TIME_ZONE = resolveLocalTimeZone();
 export const DanmakuMessageItem = memo(function DanmakuMessageItem(props: ClientMessageProps) {
   const { t } = useTranslation("desktop");
   const showMedal = useSettingsStore((state) => state.settings.appearance.showMedal);
+  const badgeStyle = useSettingsStore((state) => state.settings.appearance.badgeStyle ?? "light");
   const hideGloryLevel = useSettingsStore((state) => state.settings.appearance.hideGloryLevel);
   const hideFanMedal = useSettingsStore((state) => state.settings.appearance.hideFanMedal);
   const hideAdminBadge = useSettingsStore((state) => state.settings.appearance.hideAdminBadge);
@@ -57,11 +58,11 @@ export const DanmakuMessageItem = memo(function DanmakuMessageItem(props: Client
   const plainPriceMessages = useSettingsStore((state) => state.settings.appearance.plainPriceMessages);
   const priceColors = useSettingsStore((state) => state.settings.appearance.priceColors);
   const appearance = useMemo(() => ({
-    showMedal, hideGloryLevel, hideFanMedal, hideAdminBadge, hideUserIdColor,
+    showMedal, badgeStyle, hideGloryLevel, hideFanMedal, hideAdminBadge, hideUserIdColor,
     hideUsername, hideContributionRank, hideBubbleColor, emoticonStyle, emoticonSize,
     plainPriceMessages, priceColors,
   }), [
-    showMedal, hideGloryLevel, hideFanMedal, hideAdminBadge, hideUserIdColor,
+    showMedal, badgeStyle, hideGloryLevel, hideFanMedal, hideAdminBadge, hideUserIdColor,
     hideUsername, hideContributionRank, hideBubbleColor, emoticonStyle, emoticonSize,
     plainPriceMessages, priceColors,
   ]);

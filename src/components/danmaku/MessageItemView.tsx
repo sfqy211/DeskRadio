@@ -19,11 +19,12 @@ import {
   ShieldCheck,
   User,
 } from "lucide-react";
+import { GloryLevelBadge, LightMedalBadge, type BadgeStyle } from "@/components/danmaku/Badges";
 import {
   ARCHIVE_TIME_ZONE,
   DanmakuImage,
   InlineEmotText,
-  MedalBadge,
+  MedalBadge as ClassicMedalBadge,
   formatDateTime,
   formatMessagePrice,
   formatTimestamp,
@@ -53,6 +54,7 @@ function resolveEmoticonIdentity(source?: {
 
 export interface DanmakuMessageAppearance {
   showMedal?: boolean;
+  badgeStyle?: BadgeStyle;
   hideGloryLevel?: boolean;
   hideFanMedal?: boolean;
   hideAdminBadge?: boolean;
@@ -406,6 +408,7 @@ export const MessageItemView = memo(function MessageItemView({
 }: DanmakuMessageItemProps) {
   const {
     showMedal = true,
+    badgeStyle = "classic",
     hideGloryLevel = false,
     hideFanMedal = false,
     hideAdminBadge = false,
@@ -538,6 +541,7 @@ export const MessageItemView = memo(function MessageItemView({
     <div
       className={`danmaku-message${bubble ? " danmaku-message-bubble" : ""}`}
       data-theme={theme}
+      data-badge-style={badgeStyle}
       style={
         {
           fontSize,
@@ -558,19 +562,32 @@ export const MessageItemView = memo(function MessageItemView({
         onKeyDown={handleContextKeyDown}
       >
         {item.wealthLevel && showMedal && !hideGloryLevel ? (
-          <Image
-            src={
-              resolveImageUrl?.(`wealth-level://${item.wealthLevel}`) ??
-              `wealth-level://${item.wealthLevel}`
-            }
-            alt={(labels?.wealthLevel ?? defaultLabels.wealthLevel)(item.wealthLevel)}
-            persistent
-            className="danmaku-wealth-image"
-            style={{ height: metaHeight }}
-          />
+          badgeStyle === "light" ? (
+            <GloryLevelBadge
+              level={item.wealthLevel}
+              metaHeight={metaHeight}
+              scale={scale}
+              label={(labels?.wealthLevel ?? defaultLabels.wealthLevel)(item.wealthLevel)}
+            />
+          ) : (
+            <Image
+              src={
+                resolveImageUrl?.(`wealth-level://${item.wealthLevel}`) ??
+                `wealth-level://${item.wealthLevel}`
+              }
+              alt={(labels?.wealthLevel ?? defaultLabels.wealthLevel)(item.wealthLevel)}
+              persistent
+              className="danmaku-wealth-image"
+              style={{ height: metaHeight }}
+            />
+          )
         ) : null}
         {item.medal && showMedal && !hideFanMedal ? (
-          <MedalBadge medal={item.medal} scale={scale} />
+          badgeStyle === "light" ? (
+            <LightMedalBadge medal={item.medal} scale={scale} />
+          ) : (
+            <ClassicMedalBadge medal={item.medal} scale={scale} />
+          )
         ) : null}
         {!hideUsername ? (
           <span
@@ -596,7 +613,7 @@ export const MessageItemView = memo(function MessageItemView({
         ) : null}
         {item.isAdmin && !hideAdminBadge ? (
           <span
-            className="danmaku-admin-badge"
+            className={`danmaku-admin-badge${badgeStyle === "light" ? " danmaku-admin-badge-light" : ""}`}
             role="img"
             title={labels?.moderator ?? defaultLabels.moderator}
             aria-label={labels?.moderator ?? defaultLabels.moderator}
@@ -608,7 +625,7 @@ export const MessageItemView = memo(function MessageItemView({
           关闭彩色样式后退化为普通文字金额，信息不丢、观感与普通弹幕一致 */}
         {priceChip && !plainPriceMessages ? (
           <span
-            className="danmaku-price-chip"
+            className={`danmaku-price-chip${badgeStyle === "light" ? " danmaku-price-chip-light" : ""}`}
             style={{ "--sc-accent": accent } as CSSProperties}
           >
             {priceChip}
