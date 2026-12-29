@@ -3,12 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ClipboardList, Expand, Gift, Plus, Send, Settings, ShieldBan, Smile, Zap } from "lucide-react";
+import { ClipboardList, Expand, Gift, Keyboard, Plus, Send, Settings, ShieldBan, Smile, Zap } from "lucide-react";
 import { AccountSwitcher } from "@/components/danmaku/AccountSwitcher";
 import { RoomSwitcher } from "@/components/danmaku/RoomSwitcher";
 import { AutoSendPanel } from "@/components/danmaku/AutoSendPanel";
 import { InlineMessage } from "@/components/ui/InlineMessage";
 import { MessageClipboardPanel } from "@/components/danmaku/MessageClipboardPanel";
+import { ShortcutsPanel } from "@/components/danmaku/ShortcutsPanel";
 import { EmoticonPickerPanel } from "@/components/danmaku/EmoticonPickerPanel";
 import { GiftPanel } from "@/components/danmaku/GiftPanel";
 import { PanelShell } from "@/components/ui/DanmakuPanel";
@@ -67,6 +68,7 @@ const PANEL = {
   FILTER: "filter",
   SETTINGS: "settings",
   CLIPBOARD: "clipboard",
+  SHORTCUTS: "shortcuts",
 } as const;
 
 export function DanmakuPage() {
@@ -111,6 +113,7 @@ export function DanmakuPage() {
   const settingsOpen = activePanel === PANEL.SETTINGS;
   const filterOpen = activePanel === PANEL.FILTER;
   const clipboardOpen = activePanel === PANEL.CLIPBOARD;
+  const shortcutsOpen = activePanel === PANEL.SHORTCUTS;
   // 仅输入框紧凑模式：Rust 侧管窗口尺寸/约束/吸附互斥，前端只切渲染形态
   const [inputOnly, setInputOnly] = useState(false);
   useEffect(() => {
@@ -420,6 +423,17 @@ export function DanmakuPage() {
             </button>
             <button
               type="button"
+              onClick={() => togglePanel(PANEL.SHORTCUTS)}
+              title={translate("liveWindow.shortcuts")}
+              className={`danmaku-bg-bar rounded inline-flex items-center p-1.5 text-xs transition ${
+                activePanel === PANEL.SHORTCUTS ? "bg-brand/10 text-brand"
+                  : "text-ink-muted hover:bg-[#ebebeb] text-ink dark:hover:bg-white/[0.04]"
+              }`}
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => togglePanel(PANEL.CLIPBOARD)}
               title={translate("liveWindow.quickMessages")}
               className={`danmaku-bg-bar rounded inline-flex items-center p-1.5 text-xs transition ${
@@ -460,6 +474,7 @@ export function DanmakuPage() {
                         { key: PANEL.GIFT, label: translate("liveWindow.gifts"), Icon: Gift, disabled: isAnonymous },
                         { key: PANEL.FILTER, label: translate("liveWindow.filters"), Icon: ShieldBan, disabled: false },
                         { key: PANEL.SETTINGS, label: translate("liveWindow.settings"), Icon: Settings, disabled: false },
+                        { key: PANEL.SHORTCUTS, label: translate("liveWindow.shortcuts"), Icon: Keyboard, disabled: false },
                         { key: PANEL.CLIPBOARD, label: translate("liveWindow.quickMessages"), Icon: ClipboardList, disabled: false },
                       ].map(({ key, label, Icon, disabled }) => (
                         <button
@@ -593,6 +608,10 @@ export function DanmakuPage() {
             }}
             onClose={() => setActivePanel(null)}
           />
+        )}
+
+        {shortcutsOpen && (
+          <ShortcutsPanel onClose={() => setActivePanel(null)} />
         )}
 
         {clipboardOpen && (

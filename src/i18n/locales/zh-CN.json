@@ -321,6 +321,9 @@
       "sendGift": "礼物打赏",
       "filters": "屏蔽管理",
       "settings": "设置",
+      "shortcuts": "快捷键",
+      "shortcutsReadOnly": "仅查看",
+      "shortcutsHint": "当前生效的快捷键配置，仅可查看。如需修改，请前往「设置 → 快捷键」。",
       "quickMessages": "快捷消息",
       "more": "更多功能",
       "gifts": "礼物",
@@ -1063,7 +1066,7 @@
       "composer": "发送弹幕 / 关闭弹层 / 输入历史",
       "danmakuSize": "调整弹幕字号",
       "wheel": "Ctrl + 滚轮",
-      "fixed": "Enter / Esc / ↑ 属于输入框惯例键，开放修改会破坏打字与输入法体验，暂不提供自定义。"
+      "fixed": "Enter / Esc / Alt+↑ / Alt+↓ 属于输入框惯例键，开放修改会破坏打字与输入法体验，暂不提供自定义。"
     },
     "storage": {
       "clearCovers": "清除封面与头像缓存",

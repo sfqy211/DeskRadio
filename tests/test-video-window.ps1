@@ -660,7 +660,7 @@ backToDanmakuTab.click(); await settle();
 const statusButton = document.querySelector('button[title="状态信息"]');
 assert(statusButton, '右上角提供合并状态信息按钮');
 assert(!document.querySelector('.danmaku-window-status-popup.is-open'), '合并状态信息默认收起');
-assert(giftTab.textContent.includes('30') && danmakuTab.textContent === '1', '窄窗页签显示营收与弹幕数');
+assert(giftTab.title.includes('30') && danmakuTab.textContent === '1', '窄窗页签在提示与图标上显示营收和弹幕数');
 assert(document.querySelector('.danmaku-window-audio span[title="在线人数"]'), '在线人数默认单独显示（无数据保留占位）');
 statusButton.click(); await settle();
 const statusPopup = document.querySelector('.danmaku-window-status-popup.is-open');
@@ -673,6 +673,22 @@ const durationStatRow = document.querySelector('.danmaku-window-audio span[title
 assert(durationStatRow && durationStatRow.textContent === '', '无数据项保留展示且置空');
 statusButton.click(); await settle();
 assert(!document.querySelector('.danmaku-window-status-popup.is-open'), '再次点击收起合并面板');
+document.querySelector('button[title="快捷键"]').click(); await settle();
+const shortcutsPanel = document.querySelector('[role="dialog"][aria-label="快捷键"]');
+assert(shortcutsPanel, '直播窗提供快捷键查看入口');
+assert(shortcutsPanel.textContent.includes('仅查看') && shortcutsPanel.querySelectorAll('button').length === 1, '快捷键面板只读：仅保留关闭按钮');
+assert(!shortcutsPanel.querySelector('input, textarea, select'), '快捷键面板没有编辑控件');
+for (const combo of ['Ctrl+Alt+D', 'Ctrl+Alt+B', '未设置', 'Ctrl+=', 'Ctrl+-', 'Ctrl+0', 'Enter / Esc / Alt+↑ / Alt+↓', 'Ctrl + 滚轮']) {
+  assert(shortcutsPanel.textContent.includes(combo), '快捷键面板展示当前配置：' + combo);
+}
+const shortcutsBody = shortcutsPanel.querySelector('.panel-body');
+assert(shortcutsBody.scrollWidth <= shortcutsBody.clientWidth + 1, '快捷键面板在窄窗不横向溢出');
+const shortcutStore = videoTest.settingsStore.getState();
+shortcutStore.patchSettings({shortcuts: {...shortcutStore.settings.shortcuts, toggleAudio: 'Ctrl+Alt+A', uiZoomIn: null}}); await settle();
+assert(shortcutsPanel.textContent.includes('Ctrl+Alt+A') && !shortcutsPanel.textContent.includes('Ctrl+='), '快捷键面板实时反映当前配置');
+shortcutStore.patchSettings({shortcuts: {...shortcutStore.settings.shortcuts}}); await settle();
+document.querySelector('button[title="快捷键"]').click(); await settle();
+assert(!document.querySelector('[role="dialog"][aria-label="快捷键"]'), '再次点击收起快捷键面板');
 '@
     Assert-Page @'
 const snapshotCount = () => videoTest.calls.filter(c => c.command === 'capture_live_snapshot').length;
@@ -801,6 +817,7 @@ videoTest.settingsStore.getState().patchSettings({appearance:{...settings.appear
 assert(document.querySelector('button[title="更多功能"]'), '直播功能栏收纳模式继续可用');
 document.querySelector('button[title="更多功能"]').click(); await settle();
 assert(document.querySelector('button[title="设置"]'), '收纳菜单保留直播设置入口');
+assert(document.querySelector('button[title="快捷键"]'), '收纳菜单保留快捷键查看入口');
 videoTest.settingsStore.getState().patchSettings({appearance:{...settings.appearance,titleBarButtons:{...settings.appearance.titleBarButtons,pin:false}}}); await settle();
 assert(!document.querySelector('.danmaku-window-titlebar button[aria-label="取消置顶"]'), '直播标题栏同步公共显隐设置');
 videoTest.settingsStore.getState().setSettings(settings); await settle();

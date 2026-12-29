@@ -3,24 +3,9 @@ import { useCallback, useEffect, useState } from "react";
 import { tauriCommands } from "@/lib/tauri";
 import { useSettingsStore } from "@/stores/settings-store";
 import { SettingsGroup, SettingsRow, type SettingsPanelProps } from "./SettingsControls";
-import type { Settings } from "@/types/bilibili";
+import { COMPOSER_KEYS, GLOBAL_SHORTCUT_ACTIONS, ZOOM_SHORTCUT_ACTIONS, type ShortcutKey } from "@/lib/shortcuts";
 
-type ShortcutKey = keyof Settings["shortcuts"];
-
-const GLOBAL_ACTIONS = [
-  { key: "toggleWindow", title: "shortcuts.toggle", description: "shortcuts.toggleHint", def: "Ctrl+Alt+D" },
-  { key: "toggleInputOnly", title: "shortcuts.compact", description: "shortcuts.compactHint", def: "Ctrl+Alt+B" },
-  { key: "toggleAudio", title: "shortcuts.audio", description: "shortcuts.audioHint", def: null },
-  { key: "toggleMute", title: "shortcuts.mute", description: "shortcuts.muteHint", def: null },
-] as const;
-
-const ZOOM_ACTIONS = [
-  { key: "uiZoomIn", title: "shortcuts.zoomIn", def: "Ctrl+=" },
-  { key: "uiZoomOut", title: "shortcuts.zoomOut", def: "Ctrl+-" },
-  { key: "uiZoomReset", title: "shortcuts.resetZoom", def: "Ctrl+0" },
-] as const;
-
-const ALL_ACTIONS = [...GLOBAL_ACTIONS, ...ZOOM_ACTIONS];
+const ALL_ACTIONS = [...GLOBAL_SHORTCUT_ACTIONS, ...ZOOM_SHORTCUT_ACTIONS];
 type ActionDef = (typeof ALL_ACTIONS)[number];
 const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
 
@@ -150,10 +135,10 @@ export function ShortcutsSettings({ settings, patchSettings }: SettingsPanelProp
       <SettingsRow key={action.key} title={translate(action.title)} description={"description" in action ? translate(action.description) : undefined}>
         <ShortcutRecorder
           value={value}
-          isDefault={value === action.def}
+          isDefault={value === action.default}
           onRecord={(combo) => commit(action.key, combo)}
           onClear={() => commit(action.key, null)}
-          onReset={() => commit(action.key, action.def)}
+          onReset={() => commit(action.key, action.default)}
         />
       </SettingsRow>
     );
@@ -162,12 +147,12 @@ export function ShortcutsSettings({ settings, patchSettings }: SettingsPanelProp
   return (
     <>
       <SettingsGroup title={translate("shortcuts.global")} description={translate("shortcuts.globalHint")}>
-        {GLOBAL_ACTIONS.map(renderRow)}
+        {GLOBAL_SHORTCUT_ACTIONS.map(renderRow)}
       </SettingsGroup>
       <SettingsGroup title={translate("shortcuts.app")} description={translate("shortcuts.appHint")}>
-        {ZOOM_ACTIONS.map(renderRow)}
+        {ZOOM_SHORTCUT_ACTIONS.map(renderRow)}
         <SettingsRow title={translate("shortcuts.composer")}>
-          <span className="text-xs text-ink-muted">Enter / Esc / ↑</span>
+          <span className="text-xs text-ink-muted">{COMPOSER_KEYS}</span>
         </SettingsRow>
         <SettingsRow title={translate("shortcuts.danmakuSize")}>
           <span className="text-xs text-ink-muted">{translate("shortcuts.wheel")}</span>

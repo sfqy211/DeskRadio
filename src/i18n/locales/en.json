@@ -325,6 +325,9 @@
       "sendGift": "Send a gift",
       "filters": "Filters",
       "settings": "Settings",
+      "shortcuts": "Shortcuts",
+      "shortcutsReadOnly": "View only",
+      "shortcutsHint": "Current shortcut bindings. This view is read-only; edit them in Settings → Shortcuts.",
       "quickMessages": "Quick messages",
       "more": "More actions",
       "gifts": "Gifts",
@@ -1075,7 +1078,7 @@
       "composer": "Send danmaku / close popovers / input history",
       "danmakuSize": "Change danmaku size",
       "wheel": "Ctrl + mouse wheel",
-      "fixed": "The composer uses standard Enter, Esc, and Up Arrow behavior, including with input methods."
+      "fixed": "The composer uses standard Enter, Esc, and Alt+Up/Alt+Down behavior, including with input methods."
     },
     "storage": {
       "clearCovers": "Clear cover and avatar cache",
