@@ -336,6 +336,9 @@ textarea,
 .danmaku-activity-icon {
   height: 24px;
 }
+.danmaku-window .danmaku-message {
+  margin-bottom: 4px;
+}
 .danmaku-activity-latest .danmaku-message {
   margin-bottom: 0;
 }
