@@ -504,8 +504,10 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            fullscreen_input::can_begin_fullscreen_input,
             fullscreen_input::begin_fullscreen_input,
             fullscreen_input::ready_fullscreen_input,
+            fullscreen_input::update_fullscreen_input_draft,
             fullscreen_input::finish_fullscreen_input,
             fullscreen_input::cancel_fullscreen_input,
             commands::video_window::open_video_danmaku_window,

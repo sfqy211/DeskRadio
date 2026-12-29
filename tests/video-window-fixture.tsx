@@ -68,6 +68,7 @@ mockIPC(async (command, args: any) => {
       return args.locale;
     case "get_dock_state": return { phase: "normal", side: "left" };
     case "get_danmaku_input_only": return false;
+    case "can_begin_fullscreen_input": return false;
     case "get_danmaku_stealth": return { enabled: stealthEnabled, visible: stealthVisible() };
     case "get_live_time": return null;
     case "get_audio_stream_url":

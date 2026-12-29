@@ -84,6 +84,8 @@ export interface FullscreenInputRect {
 
 export interface FullscreenInputRequest {
   rect: FullscreenInputRect;
+  /** 来源窗口的 devicePixelRatio，供输入层首帧布局使用 */
+  scale?: number;
   submit?: { rect: FullscreenInputRect; label: string };
   text: string;
   maxLength: number;
@@ -100,6 +102,14 @@ export interface FullscreenInputResult {
   send: boolean;
 }
 
+export interface FullscreenInputDraft {
+  text: string;
+  scrollTop: number;
+  scrollLeft: number;
+  selectionStart: number;
+  selectionEnd: number;
+}
+
 export interface FullscreenInputSession {
   id: string;
   input: FullscreenInputRequest;
@@ -109,9 +119,13 @@ export interface FullscreenInputSession {
 
 export const tauriCommands = {
   fullscreenInput: {
+    canBegin: (request: FullscreenInputRequest) =>
+      invoke<boolean>("can_begin_fullscreen_input", { request }),
     begin: (request: FullscreenInputRequest) =>
       invoke<FullscreenInputResult | null>("begin_fullscreen_input", { request }),
     ready: (id: string) => invoke<boolean>("ready_fullscreen_input", { id }),
+    updateDraft: (id: string, draft: FullscreenInputDraft) =>
+      invoke<boolean>("update_fullscreen_input_draft", { id, draft }),
     finish: (id: string, result: FullscreenInputResult) =>
       invoke<void>("finish_fullscreen_input", { id, result }),
     cancel: () => invoke<void>("cancel_fullscreen_input")

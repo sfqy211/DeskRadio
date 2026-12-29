@@ -23,6 +23,9 @@ struct InputSubmit {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FullscreenInputRequest {
     rect: InputRect,
+    /// 来源窗口的 devicePixelRatio；输入层首帧按目标显示器 DPI 排版，避免先按旧尺寸渲染再跳动
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scale: Option<f64>,
     text: String,
     max_length: usize,
     multiline: bool,
@@ -39,6 +42,16 @@ pub(crate) struct FullscreenInputRequest {
 pub(crate) struct FullscreenInputResult {
     text: String,
     send: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FullscreenInputDraft {
+    text: String,
+    scroll_top: i32,
+    scroll_left: i32,
+    selection_start: usize,
+    selection_end: usize,
 }
 
 fn is_source(label: &str) -> bool {
@@ -60,6 +73,44 @@ pub(crate) async fn begin_fullscreen_input(
     {
         let _ = request;
         Ok(None)
+    }
+}
+
+/// 仅做快速预检：当前是否处于可由外部全屏窗口进入输入层的场景。
+/// 不创建窗口、不改变焦点，供前端决定是否隐藏原输入框。
+#[tauri::command]
+pub(crate) async fn can_begin_fullscreen_input(
+    window: WebviewWindow,
+    request: FullscreenInputRequest,
+) -> Result<bool, String> {
+    if !is_source(window.label()) {
+        return Err("Fullscreen input is only available from a danmaku window".into());
+    }
+    #[cfg(windows)]
+    return native::can_begin(window, request).await;
+    #[cfg(not(windows))]
+    {
+        let _ = request;
+        Ok(false)
+    }
+}
+
+/// 输入层仅捕获键盘，可见文字留在来源弹幕窗；这里把草稿实时同步过去。
+#[tauri::command]
+pub(crate) async fn update_fullscreen_input_draft(
+    window: WebviewWindow,
+    id: String,
+    draft: FullscreenInputDraft,
+) -> Result<bool, String> {
+    if window.label() != OVERLAY_LABEL {
+        return Err("Invalid fullscreen input window".into());
+    }
+    #[cfg(windows)]
+    return native::update_draft(window, id, draft).await;
+    #[cfg(not(windows))]
+    {
+        let _ = (id, draft);
+        Ok(false)
     }
 }
 
@@ -121,7 +172,7 @@ mod native {
     use super::*;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    use tauri::{AppHandle, Manager, WebviewUrl};
+    use tauri::{AppHandle, Emitter, Manager, WebviewUrl};
     use tokio::sync::oneshot;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
@@ -398,6 +449,7 @@ mod native {
 
     fn valid_request(request: &FullscreenInputRequest) -> bool {
         valid_rect(request.rect)
+            && request.scale.is_none_or(|scale| (0.5..=4.0).contains(&scale))
             && request
                 .submit
                 .as_ref()
@@ -453,6 +505,32 @@ mod native {
         })
         .map_err(|error| error.to_string())?;
         rx.await.map_err(|error| error.to_string())
+    }
+
+    pub(super) async fn can_begin(
+        window: WebviewWindow,
+        request: FullscreenInputRequest,
+    ) -> Result<bool, String> {
+        if !valid_request(&request) {
+            return Ok(false);
+        }
+        let app = window.app_handle().clone();
+        let app_for_check = app.clone();
+        let rect = request.rect;
+        let submit = request.submit.as_ref().map(|submit| submit.rect);
+        on_main(&app, move || {
+            {
+                let state = state();
+                if state.building
+                    || state.session.is_some()
+                    || app_for_check.get_webview_window(OVERLAY_LABEL).is_some()
+                {
+                    return false;
+                }
+            }
+            find_target(&window, rect, submit).is_ok()
+        })
+        .await
     }
 
     pub(super) async fn begin(
@@ -537,8 +615,25 @@ mod native {
             Ok(host) if !current => {
                 let _ = host.destroy();
             }
-            Ok(_) => {
+            Ok(host) => {
                 mock_diagnostic(format_args!("begin host_created"));
+                let positioned = on_main(&app, {
+                    let host = host.clone();
+                    move || place_hidden(&host, target)
+                })
+                .await;
+                if let Err(error) = positioned.and_then(|result| result) {
+                    log::debug!("全屏输入窗预定位失败：{error}");
+                    mock_diagnostic(format_args!("begin preplace_failed={error}"));
+                    let app_for_close = app.clone();
+                    let current_id = id.clone();
+                    on_main(&app, move || {
+                        complete(&app_for_close, &current_id, unavailable(target), false)
+                    })
+                    .await?;
+                    let _ = host.destroy();
+                    return Ok(None);
+                }
                 tauri::async_runtime::spawn(watch_session(app, id));
             }
             Err(error) => {
@@ -555,6 +650,26 @@ mod native {
         }
 
         Ok(result.await.unwrap_or(None))
+    }
+
+    /// 在隐藏状态下先把输入层窗口放到目标显示器尺寸，让 WebView 首帧就按
+    /// 整屏宽度和正确 DPI 布局，避免显示后才从默认小窗口尺寸重排。
+    fn place_hidden(window: &WebviewWindow, target: Target) -> Result<(), String> {
+        let hwnd = HWND(window.hwnd().map_err(|error| error.to_string())?.0);
+        let monitor = target.monitor;
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                monitor.left,
+                monitor.top,
+                monitor.right - monitor.left,
+                monitor.bottom - monitor.top,
+                SWP_NOACTIVATE,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
     fn activate(
@@ -677,12 +792,14 @@ mod native {
             };
             match activate(&window, target) {
                 Ok((hwnd, handoff)) => {
-                    if let Some(session) =
-                        state().session.as_mut().filter(|session| session.id == id)
-                    {
-                        session.host = Some(hwnd);
-                        session.mouse_handoff = Some(handoff);
-                    }
+                    let mut state = state();
+                    let Some(session) =
+                        state.session.as_mut().filter(|session| session.id == id)
+                    else {
+                        return false;
+                    };
+                    session.host = Some(hwnd);
+                    session.mouse_handoff = Some(handoff);
                     log::debug!("全屏输入窗已激活");
                     true
                 }
@@ -778,6 +895,41 @@ mod native {
             if valid {
                 complete(window.app_handle(), &id, Completion::Finished(result), true);
             }
+        })
+        .await
+    }
+
+    pub(super) async fn update_draft(
+        window: WebviewWindow,
+        id: String,
+        draft: FullscreenInputDraft,
+    ) -> Result<bool, String> {
+        if draft.text.len() > 4096
+            || draft.scroll_top < 0
+            || draft.scroll_left < 0
+            || draft.selection_start > 8192
+            || draft.selection_end > 8192
+        {
+            return Ok(false);
+        }
+        let app = window.app_handle().clone();
+        on_main(&app, move || {
+            let source_label = {
+                let mut state = state();
+                let Some(session) = state
+                    .session
+                    .as_mut()
+                    .filter(|session| session.id == id && session.host.is_some())
+                else {
+                    return false;
+                };
+                session.draft = draft.text.clone();
+                session.source_label.clone()
+            };
+            let _ = window
+                .app_handle()
+                .emit_to(source_label.as_str(), "fullscreen-input-draft", draft);
+            true
         })
         .await
     }

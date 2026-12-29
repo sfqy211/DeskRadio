@@ -3,6 +3,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
@@ -10,6 +11,7 @@ import {
   type RefObject,
 } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { tauriCommands, type FullscreenInputRect } from "@/lib/tauri";
 
@@ -30,6 +32,69 @@ function physicalClientRect(element: HTMLElement): FullscreenInputRect {
     x, y,
     width: Math.round(rect.right * scale) - x,
     height: Math.round(rect.bottom * scale) - y,
+  };
+}
+
+interface RemoteCaretBox {
+  left: number;
+  top: number;
+  height: number;
+  color: string;
+}
+
+/** 在来源窗口里按输入框相同排版测量远端光标的位置。 */
+function measureRemoteCaret(
+  element: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+  index: number,
+): RemoteCaretBox | null {
+  const computed = getComputedStyle(element);
+  const box = element.getBoundingClientRect();
+  const docZoom = Number(getComputedStyle(document.documentElement).zoom) || 1;
+  const mirror = document.createElement("div");
+  Object.assign(mirror.style, {
+    position: "fixed",
+    left: "-9999px",
+    top: "0",
+    visibility: "hidden",
+    pointerEvents: "none",
+    overflow: "hidden",
+    boxSizing: "border-box",
+    width: `${box.width / docZoom}px`,
+    height: `${box.height / docZoom}px`,
+    padding: computed.padding,
+    fontFamily: computed.fontFamily,
+    fontSize: computed.fontSize,
+    fontWeight: computed.fontWeight,
+    fontStyle: computed.fontStyle,
+    lineHeight: computed.lineHeight,
+    letterSpacing: computed.letterSpacing,
+    textAlign: computed.textAlign,
+    direction: computed.direction,
+    whiteSpace: element instanceof HTMLTextAreaElement ? "pre-wrap" : "pre",
+    overflowWrap: element instanceof HTMLTextAreaElement ? computed.overflowWrap : "normal",
+    wordBreak: computed.wordBreak,
+    tabSize: computed.tabSize,
+  });
+  const safeIndex = Math.max(0, Math.min(index, value.length));
+  const before = document.createTextNode(value.slice(0, safeIndex));
+  const marker = document.createElement("span");
+  marker.textContent = "​";
+  mirror.append(before, marker);
+  document.body.appendChild(mirror);
+  const mirrorRect = mirror.getBoundingClientRect();
+  const markerRect = marker.getBoundingClientRect();
+  document.body.removeChild(mirror);
+  const cssZoom = Number(computed.zoom) || 1;
+  const scale = Number.isFinite(cssZoom) && cssZoom > 0 ? cssZoom : 1;
+  const visualLeft = box.left + (markerRect.left - mirrorRect.left) - element.scrollLeft * scale;
+  const visualTop = box.top + (markerRect.top - mirrorRect.top) - element.scrollTop * scale;
+  const visualHeight = markerRect.height || parseFloat(computed.lineHeight) || parseFloat(computed.fontSize) * 1.2;
+  return {
+    left: visualLeft / docZoom,
+    top: visualTop / docZoom,
+    height: visualHeight / docZoom,
+    color: computed.caretColor,
   };
 }
 
@@ -76,14 +141,65 @@ export function DanmakuInput({
   const historyDraft = useRef("");
   const historyValue = useRef<string | null>(null);
   const pendingCaret = useRef(false);
+  const [remoteCaret, setRemoteCaret] = useState<{ index: number; scrollTop: number; scrollLeft: number } | null>(null);
+  const [caretBox, setCaretBox] = useState<RemoteCaretBox | null>(null);
   const fullscreenAvailable = fullscreenSessionKey !== undefined && isTauri() && /Windows NT/.test(navigator.userAgent);
   const pendingFullscreenInput = useRef<(() => void) | null>(null);
+  const pendingFullscreenElement = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const probingFullscreen = useRef(false);
+  const resizeTextareaRef = useRef<() => void>(() => {});
   const callbacks = useRef({ onChange, onSend, onFullscreenInputActiveChange });
   useLayoutEffect(() => {
     callbacks.current = { onChange, onSend, onFullscreenInputActiveChange };
   }, [onChange, onSend, onFullscreenInputActiveChange]);
 
-  // 切换账号、直播间或视频时作废旧会话；外部更新草稿时同样以当前输入栏为准。
+  // 全屏输入层只捕获键盘，可见文字/光标仍在原输入框；这里接收实时草稿、滚动与选区。
+  useEffect(() => {
+    if (!fullscreenAvailable) return;
+    let disposed = false;
+    let unlisten: UnlistenFn | null = null;
+    void listen<{
+      text: string;
+      scrollTop?: number;
+      scrollLeft?: number;
+      selectionStart?: number;
+      selectionEnd?: number;
+    }>("fullscreen-input-draft", (event) => {
+      if (!pendingFullscreenInput.current) return;
+      const {
+        text,
+        scrollTop = 0,
+        scrollLeft = 0,
+        selectionStart = text.length,
+        selectionEnd = text.length,
+      } = event.payload;
+      callbacks.current.onChange(text);
+      const caretIndex = selectionStart === selectionEnd ? selectionStart : selectionEnd;
+      setRemoteCaret({ index: caretIndex, scrollTop, scrollLeft });
+    }).then((fn) => {
+      if (disposed) void fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      if (unlisten) void unlisten();
+    };
+  }, [fullscreenAvailable]);
+
+  useLayoutEffect(() => {
+    if (!remoteCaret) {
+      setCaretBox(null);
+      return;
+    }
+    const element = editor.current;
+    if (!element) return;
+    element.scrollTop = remoteCaret.scrollTop;
+    element.scrollLeft = remoteCaret.scrollLeft;
+    setCaretBox(measureRemoteCaret(element, value, remoteCaret.index));
+  }, [remoteCaret, value]);
+
+  // 切换账号、直播间/视频或禁用输入框时作废旧会话。
+  // 注意不能依赖 value：全屏输入层会持续把草稿同步回这里，改变 value 不能取消会话。
   useLayoutEffect(() => {
     return () => {
       const restore = pendingFullscreenInput.current;
@@ -92,12 +208,12 @@ export function DanmakuInput({
       restore();
       void tauriCommands.fullscreenInput.cancel().catch(() => {});
     };
-  }, [fullscreenSessionKey, props.disabled, value]);
+  }, [fullscreenSessionKey, props.disabled]);
 
   const startFullscreenInput = async (event: MouseEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     // WebView2 的 DOM 在后台小窗收到鼠标事件时也可能报告有焦点；由原生层判断前台窗口。
     if (!fullscreenAvailable || props.disabled || event.button !== 0) return;
-    if (pendingFullscreenInput.current) {
+    if (pendingFullscreenInput.current || probingFullscreen.current) {
       event.preventDefault();
       return;
     }
@@ -112,17 +228,9 @@ export function DanmakuInput({
     for (const property of editorStyleProperties) style[property] = computed[property];
     style.zoom = getComputedStyle(document.documentElement).zoom;
     style.placeholderColor = getComputedStyle(element, "::placeholder").color;
-    const initialOpacity = element.style.opacity;
-    const restore = () => {
-      element.style.opacity = initialOpacity;
-      callbacks.current.onFullscreenInputActiveChange?.(false);
-    };
-    pendingFullscreenInput.current = restore;
-    element.style.opacity = "0";
-    callbacks.current.onFullscreenInputActiveChange?.(true);
-
-    const result = await tauriCommands.fullscreenInput.begin({
+    const request = {
       rect,
+      scale: window.devicePixelRatio,
       submit,
       text: element.value,
       maxLength,
@@ -131,17 +239,41 @@ export function DanmakuInput({
       placeholder: props.placeholder,
       style,
       history: history.length > 0 ? [...history] : undefined,
-    }).catch(() => null);
+    };
+
+    // 先做无副作用的原生预检：普通桌面不隐藏输入框，也无需创建全屏输入层。
+    probingFullscreen.current = true;
+    let available = false;
+    try {
+      available = await tauriCommands.fullscreenInput.canBegin(request).catch(() => false);
+    } finally {
+      probingFullscreen.current = false;
+    }
+    if (!available || !element.isConnected || element.disabled || pendingFullscreenInput.current) return;
+
+    const restore = () => {
+      pendingFullscreenElement.current = null;
+      setRemoteCaret(null);
+      setCaretBox(null);
+      callbacks.current.onFullscreenInputActiveChange?.(false);
+    };
+    pendingFullscreenInput.current = restore;
+    pendingFullscreenElement.current = element;
+    callbacks.current.onFullscreenInputActiveChange?.(true);
+
+    const result = await tauriCommands.fullscreenInput.begin(request).catch(() => null);
     if (pendingFullscreenInput.current !== restore || !element.isConnected) return;
     pendingFullscreenInput.current = null;
     restore();
     if (result === null) {
+      requestAnimationFrame(() => resizeTextareaRef.current());
       await getCurrentWindow().setFocus().catch(() => {});
       if (element.isConnected && !element.disabled && document.activeElement !== element) element.focus();
       return;
     }
     const text = result.text.slice(0, maxLength);
     callbacks.current.onChange(text);
+    requestAnimationFrame(() => resizeTextareaRef.current());
     if (result.send) callbacks.current.onSend(text);
   };
 
@@ -159,6 +291,8 @@ export function DanmakuInput({
   const resizeTextarea = useCallback(() => {
     const el = textarea.current;
     if (!el || !autoResize) return;
+    // 全屏输入层激活期间两边保持同一固定高度，由滚动同步跟随光标
+    if (pendingFullscreenInput.current) return;
     if (!el.value) {
       el.style.height = "";
       return;
@@ -166,6 +300,7 @@ export function DanmakuInput({
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [autoResize]);
+  resizeTextareaRef.current = resizeTextarea;
 
   useEffect(() => {
     resizeTextarea();
@@ -313,9 +448,25 @@ export function DanmakuInput({
     },
     onKeyDown,
   };
-  return multiline ? (
-    <textarea {...inputProps} ref={bindEditor} rows={1} />
-  ) : (
-    <input {...inputProps} ref={bindEditor} type="text" />
+  return (
+    <>
+      {multiline ? (
+        <textarea {...inputProps} ref={bindEditor} rows={1} />
+      ) : (
+        <input {...inputProps} ref={bindEditor} type="text" />
+      )}
+      {remoteCaret && caretBox && (
+        <span
+          aria-hidden="true"
+          className="danmaku-remote-caret"
+          style={{
+            left: caretBox.left,
+            top: caretBox.top,
+            height: caretBox.height,
+            backgroundColor: caretBox.color,
+          }}
+        />
+      )}
+    </>
   );
 }

@@ -259,6 +259,20 @@ textarea,
 [data-glass] button.transition:hover {
   transition-property: background-color, opacity, transform, box-shadow;
 }
+/* 全屏输入层激活时，光标也绘制在来源弹幕窗里，避免跟着透明输入层重载闪动。 */
+@keyframes danmaku-remote-caret-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+.danmaku-remote-caret {
+  position: fixed;
+  z-index: 60;
+  width: 1.5px;
+  border-radius: 1px;
+  pointer-events: none;
+  animation: danmaku-remote-caret-blink 1.06s step-end infinite;
+}
+
 /* 输入区沿用底栏的系统玻璃，仅用轻微明暗差和内描边标示编辑范围。
    直播窗的边框包住发送按钮，视频窗保留原有的输入框宽度和独立按钮。 */
 .danmaku-window[data-glass] .danmaku-compose-field {
