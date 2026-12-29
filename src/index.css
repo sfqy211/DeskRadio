@@ -286,6 +286,17 @@ textarea,
   --field-line: color-mix(in srgb, rgb(var(--brand-rgb)) 52%, var(--ink) 22%);
   background-color: color-mix(in srgb, var(--ink) calc(var(--bg-a) * 8%), transparent);
 }
+/* 直播窗底栏输入框贴住窗口左右与底边：不要外圈圆角、描边和顶部高光线 */
+.danmaku-bg-main > .danmaku-bg-panel.danmaku-compose-footer,
+.dark .danmaku-bg-main > .danmaku-bg-panel.danmaku-compose-footer {
+  box-shadow: none;
+}
+.danmaku-bg-main:not([data-glass]) > .danmaku-bg-panel.danmaku-compose-footer > .danmaku-compose-field.danmaku-compose-full,
+.dark .danmaku-bg-main:not([data-glass]) > .danmaku-bg-panel.danmaku-compose-footer > .danmaku-compose-field.danmaku-compose-full,
+.danmaku-window[data-glass] .danmaku-compose-field.danmaku-compose-full {
+  border-radius: 0;
+  box-shadow: none;
+}
 [data-glass] :is(input.danmaku-compose-field, .danmaku-compose-field > textarea) {
   color: var(--ink);
   caret-color: currentColor;

@@ -356,14 +356,14 @@ export function DanmakuPage() {
       }}
       footer={askingAi ? <AiQuestionInput key={roomId} roomId={roomId ?? 0} /> : (
         /* 发送栏 */
-        <div data-interactive="" className="danmaku-bg-panel relative px-3 py-2">
+        <div data-interactive="" className="danmaku-bg-panel danmaku-compose-footer relative">
           {sendError && (
-            <InlineMessage key={sendErrorKey} type="error" className="mb-2">{sendError}</InlineMessage>
+            <InlineMessage key={sendErrorKey} type="error" className="mx-3 mb-2 mt-2">{sendError}</InlineMessage>
           )}
 
           {/* 功能按钮行：默认收起，点输入行左侧按钮展开；展开状态持久化 */}
           {functionBarExpanded && (
-          <div id="danmaku-function-bar" ref={inputBarRef} className="mb-2 flex items-center gap-2">
+          <div id="danmaku-function-bar" ref={inputBarRef} className="flex items-center gap-2 px-3 pb-2 pt-2">
             <button
               type="button"
               onClick={() => { if (!isAnonymous) togglePanel(PANEL.AUTO_SEND); }}
@@ -453,7 +453,7 @@ export function DanmakuPage() {
           )}
 
           {/* 弹幕输入行 */}
-          <div className="danmaku-bg-bar danmaku-compose-field rounded flex items-center pr-1">
+          <div className="danmaku-bg-bar danmaku-compose-field danmaku-compose-full flex items-center pr-1">
             <button
               type="button"
               onClick={toggleFunctionBar}
