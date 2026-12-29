@@ -249,7 +249,14 @@ export function DanmakuInput({
     } finally {
       probingFullscreen.current = false;
     }
-    if (!available || !element.isConnected || element.disabled || pendingFullscreenInput.current) return;
+    if (!element.isConnected || element.disabled || pendingFullscreenInput.current) return;
+    if (!available) {
+      // 普通桌面：窗口是非激活样式且这里绕过了通用聚焦逻辑，必须显式把焦点拿回来，
+      // 否则键盘输入会继续落到之前聚焦的其它应用输入框里。
+      await getCurrentWindow().setFocus().catch(() => {});
+      if (element.isConnected && !element.disabled && document.activeElement !== element) element.focus();
+      return;
+    }
 
     const restore = () => {
       pendingFullscreenElement.current = null;
