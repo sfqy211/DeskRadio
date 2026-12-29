@@ -57,9 +57,9 @@ export function GiftPanel({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [successText, setSuccessText] = useState<string | null>(null);
-  // 礼物图标显隐（外观设置；旧库缺字段时兜底为显示）
+  // 礼物图标显隐跟随「表情样式」：仅图片模式显示图标，其余模式收缩为纯名称+价格
   const showGiftIcons = useSettingsStore(
-    (state) => state.settings.appearance.showGiftIcons ?? true
+    (state) => state.settings.appearance.emoticonStyle === "image"
   );
   /** 图标隐藏时格子更矮，两行总高同步收缩 */
   const cellHeightClass = showGiftIcons ? "h-[80px]" : "h-[44px]";

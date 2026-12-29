@@ -139,15 +139,9 @@ pub struct AppearanceSetting {
     /// 右上角信息栏各项的合并/单独显示：true = 合并进弹出面板，false = 单独显示在栏上
     #[serde(default)]
     pub status_bar_merged: StatusBarMerged,
-    /// 是否在弹幕栏额外显示简化版醒目留言（默认开启：SC 同时出现在礼物栏与弹幕栏）
-    #[serde(default = "default_true")]
-    pub sc_in_danmaku: bool,
     /// 关闭后 SC/礼物/舰长与普通弹幕一致：无价格胶囊与着色，只保留纯文字
     #[serde(default)]
     pub plain_price_messages: bool,
-    /// 礼物面板是否展示礼物图标（关闭后只显示名称与价格）
-    #[serde(default = "default_true")]
-    pub show_gift_icons: bool,
     /// 金额档位配色，缺项按档回退内置默认色
     #[serde(default)]
     pub price_colors: PriceColors,
@@ -693,9 +687,7 @@ impl Default for Settings {
                 activity_bar_mode: ActivityBarMode::default(),
                 activity_filter: ActivityFilter::default(),
                 status_bar_merged: StatusBarMerged::default(),
-                sc_in_danmaku: false,
                 plain_price_messages: false,
-                show_gift_icons: true,
                 price_colors: PriceColors::default(),
                 dock_anim_ms: default_dock_anim_ms(),
                 theme_accent_light: String::new(),

@@ -138,22 +138,6 @@ export function LiveAppearancePanel({ audioPlaying, onClose }: {
             valueClassName="panel-field-value w-9 text-right"
           />
 
-          <PanelRow label={translate("liveWindow.giftIcons")}>
-            <PanelSegmented
-              ariaLabel={translate("liveWindow.giftIcons")}
-              items={[
-                { value: "show" as const, label: translate("liveWindow.show") },
-                { value: "hide" as const, label: translate("liveWindow.hidden") },
-              ]}
-              value={(settings.appearance.showGiftIcons ?? true) ? "show" : "hide"}
-              onChange={(value) =>
-                commitSettings({
-                  appearance: { ...settings.appearance, showGiftIcons: value === "show" },
-                })
-              }
-            />
-          </PanelRow>
-
           <PanelRow label={translate("liveWindow.dockAnimation")}>
             <PanelSegmented
               ariaLabel={translate("liveWindow.dockSpeed")}
@@ -271,22 +255,6 @@ export function LiveAppearancePanel({ audioPlaying, onClose }: {
               />
             </PanelRow>
           )}
-
-          <PanelRow label={translate("liveWindow.compactSuperChatRow")}>
-            <PanelSegmented
-              ariaLabel={translate("liveWindow.compactSuperChat")}
-              items={[
-                { value: "hide" as const, label: translate("liveWindow.hidden") },
-                { value: "show" as const, label: translate("liveWindow.show") },
-              ]}
-              value={settings.appearance.scInDanmaku ? "show" : "hide"}
-              onChange={(value) =>
-                commitSettings({
-                  appearance: { ...settings.appearance, scInDanmaku: value === "show" },
-                })
-              }
-            />
-          </PanelRow>
 
           <PanelRow label={translate("liveWindow.priceColor")}>
             <PanelSegmented

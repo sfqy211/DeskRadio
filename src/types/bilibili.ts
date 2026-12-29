@@ -402,12 +402,8 @@ export interface Settings {
     activityFilter: "all" | "entry" | "like";
     /** 右上角信息栏各项的合并/单独显示：true = 合并进弹出面板，false = 单独显示在栏上 */
     statusBarMerged: StatusBarMerged;
-    /** 是否在弹幕栏额外显示简化版醒目留言（礼物栏完整卡片不受影响） */
-    scInDanmaku: boolean;
     /** 关闭后 SC/礼物/舰长与普通弹幕一致：无价格胶囊与着色，只保留纯文字 */
     plainPriceMessages: boolean;
-    /** 礼物面板是否展示礼物图标（关闭后只显示名称与价格） */
-    showGiftIcons: boolean;
     /** 金额档位配色（SC 六档 / 礼物 / 舰长三档）；缺项回退内置默认色 */
     priceColors: PriceColors;
     /** 侧边吸附收起/展开动画时长（毫秒），0 为关闭动画 */

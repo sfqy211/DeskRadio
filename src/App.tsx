@@ -63,10 +63,6 @@ export default function App() {
         if (settings.filter) {
           useDanmakuStore.getState().setBlockFilter(settings.filter.blockedUsers, settings.filter.blockedKeywords);
         }
-        // 同步简化醒目留言显示
-        if (settings.appearance) {
-          useDanmakuStore.getState().setScInDanmaku(settings.appearance.scInDanmaku);
-        }
 
         // 恢复活跃账号
         if (activeCredential) {
@@ -171,10 +167,6 @@ export default function App() {
       // 同步屏蔽列表
       if (event.payload.filter) {
         useDanmakuStore.getState().setBlockFilter(event.payload.filter.blockedUsers, event.payload.filter.blockedKeywords);
-      }
-      // 同步简化醒目留言显示
-      if (event.payload.appearance) {
-        useDanmakuStore.getState().setScInDanmaku(event.payload.appearance.scInDanmaku);
       }
     };
 

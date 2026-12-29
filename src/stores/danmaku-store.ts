@@ -105,8 +105,8 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
       giftRevenueMilli += messageRevenueMilli(message);
       if (isSuperChat(message.type)) superChatCount += 1;
       if (message.type === "guard") guardCount += 1;
-      // 简化 SC 双重显示：礼物栏完整卡片之外，弹幕栏追加简化行
-      if (isSuperChat(message.type) && state.scInDanmaku) {
+      // 简化 SC 双重显示：礼物栏完整卡片之外，弹幕栏始终追加简化行
+      if (isSuperChat(message.type)) {
         newDanmaku.push(message);
       }
     } else {
@@ -155,7 +155,7 @@ function applyMessages(state: DanmakuState, batch: DanmakuMessage[]): Partial<Da
 }
 
 interface DanmakuState {
-  /** 弹幕和系统消息（开启简化 SC 时也含醒目留言） */
+  /** 弹幕和系统消息（含简化醒目留言） */
   danmakuMessages: DanmakuMessage[];
   /** 礼物、醒目留言、上舰消息 */
   giftMessages: DanmakuMessage[];
@@ -193,13 +193,10 @@ interface DanmakuState {
   watchedCount: number;
   blockedUsers: BlockedUser[];
   blockedKeywords: string[];
-  /** 是否在弹幕栏额外显示简化版醒目留言 */
-  scInDanmaku: boolean;
   addMessage: (message: DanmakuMessage) => void;
   /** 醒目留言译文后到：按 id 回填 contentTrans（同一笔 SC 的 JPN 变体可能晚于原文下发） */
   updateScTranslation: (roomId: number, id: string, contentTrans: string) => void;
   setLimits: (messageLimit: number) => void;
-  setScInDanmaku: (scInDanmaku: boolean) => void;
   setBlockFilter: (users: BlockedUser[], keywords: string[]) => void;
   clearMessages: () => void;
   setWsConnected: (connected: boolean) => void;
@@ -241,7 +238,6 @@ export const useDanmakuStore = create<DanmakuState>((set) => ({
   watchedCount: 0,
   blockedUsers: [],
   blockedKeywords: [],
-  scInDanmaku: false,
   addMessage: (message) => {
     const ranges = playback?.buffered;
     const showAt = ranges?.length ? ranges.end(ranges.length - 1) : (playback ? 0 : -1);
@@ -250,7 +246,6 @@ export const useDanmakuStore = create<DanmakuState>((set) => ({
     flushTimer = setTimeout(flushMessages, FLUSH_INTERVAL_MS);
   },
   setLimits: (messageLimit) => set({ messageLimit }),
-  setScInDanmaku: (scInDanmaku) => set({ scInDanmaku }),
   updateScTranslation: (roomId, id, contentTrans) => {
     const state = useDanmakuStore.getState();
     const hasTarget = state.giftMessages.some((m) => m.roomId === roomId && m.id === id)
@@ -264,7 +259,7 @@ export const useDanmakuStore = create<DanmakuState>((set) => ({
       }
       return;
     }
-    // 同一笔 SC 可能同时在礼物栏与弹幕栏（scInDanmaku），两处都要回填
+    // 同一笔 SC 可能同时在礼物栏与弹幕栏，两处都要回填
     const patch = (list: DanmakuMessage[]) => {
       let changed = false;
       const next = list.map((message) => {

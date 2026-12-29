@@ -124,7 +124,6 @@ export function DanmakuSettings({ settings, patchSettings }: SettingsPanelProps)
           disabled={appearance.emoticonStyle !== "image"}
           onChange={(emoticonSize) => update({ emoticonSize })}
         />
-        <SettingsToggle title={translate("danmakuSettings.compactSuperChat")} description={translate("danmakuSettings.compactSuperChatHint")} checked={appearance.scInDanmaku} onChange={(scInDanmaku) => update({ scInDanmaku })} />
         <SettingsToggle
           title={translate("danmakuSettings.plainPrice")}
           description={translate("danmakuSettings.plainPriceHint")}
