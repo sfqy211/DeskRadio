@@ -511,27 +511,6 @@ span.danmaku-contribution-rank-2 { color: #35445c; background: #dfe6ef; }
   height: 17px;
   stroke-width: 2.4;
 }
-/* 轻量模式下的房管标识：琥珀色描边小胶囊包住盾牌图标 */
-.danmaku-message .danmaku-admin-badge.danmaku-admin-badge-light {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: var(--danmaku-meta-height, 18px);
-  margin-right: 4px;
-  border: 1px solid color-mix(in srgb, var(--dm-admin-border, #f59e0b) 70%, var(--ink) 12%);
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--dm-admin-text, #d97706) 12%, transparent);
-  color: color-mix(in srgb, var(--dm-admin-text, #d97706) 74%, var(--ink) 26%);
-  box-sizing: border-box;
-  vertical-align: middle;
-  text-shadow: none;
-}
-.danmaku-admin-badge.danmaku-admin-badge-light svg {
-  width: 13px;
-  height: 13px;
-  stroke-width: 2.4;
-}
 
 /* ── 侧边吸附收起条 ──
    跟随亮/暗主题：亮色用浅色玻璃 + 深色描边，暗色用半透明墨色。

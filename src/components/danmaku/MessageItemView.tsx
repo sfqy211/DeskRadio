@@ -613,7 +613,7 @@ export const MessageItemView = memo(function MessageItemView({
         ) : null}
         {item.isAdmin && !hideAdminBadge ? (
           <span
-            className={`danmaku-admin-badge${badgeStyle === "light" ? " danmaku-admin-badge-light" : ""}`}
+            className="danmaku-admin-badge"
             role="img"
             title={labels?.moderator ?? defaultLabels.moderator}
             aria-label={labels?.moderator ?? defaultLabels.moderator}
