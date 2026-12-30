@@ -1,5 +1,13 @@
 import type { CSSProperties } from "react";
 import type { Medal } from "@/types/danmaku";
+import { GloryLevelSvg as GloryLevelSvg1to20 } from "./glory/range-1-20";
+import { GloryLevelSvg as GloryLevelSvg21to40 } from "./glory/range-21-40";
+import { GloryLevelSvg as GloryLevelSvg41to60 } from "./glory/range-41-60";
+import { GloryLevelSvg as GloryLevelSvg61to80 } from "./glory/range-61-80";
+import { GloryLightLevelSvg as GloryLightLevelSvg1to20 } from "./glory/light-1-20";
+import { GloryLightLevelSvg as GloryLightLevelSvg21to40 } from "./glory/light-21-40";
+import { GloryLightLevelSvg as GloryLightLevelSvg41to60 } from "./glory/light-41-60";
+import { GloryLightLevelSvg as GloryLightLevelSvg61to80 } from "./glory/light-61-80";
 
 export type BadgeStyle = "classic" | "light";
 
@@ -29,49 +37,60 @@ function tierColor(level: number): string {
   return TIER_COLORS[tierIndex(level)];
 }
 
-// 统一徽记：上方菱形 + 下方翼形 V，呼应原版荣耀等级的轮廓
-const GLORY_EMBLEM_PATHS = [
-  "M7 0.8 9.1 2.7 7 4.6 4.9 2.7Z",
-  "M.7 3.6 3.6 4.8 7 10.4 10.4 4.8l2.9-1.2-1.5 3.6L7 11.4 2.2 7.2Z",
-];
+/** 荣耀等级轻量版沿用原图各等级段的胶囊色系，不用粉丝勋章分档色。 */
+function gloryLevelColor(level: number): string {
+  if (level <= 9) return "#5C7DBB";
+  if (level <= 29) return "#547DCF";
+  if (level <= 39) return "#4E76DC";
+  if (level <= 49) return "#435ECE";
+  if (level <= 59) return "#5845CB";
+  if (level <= 69) return "#6C40C1";
+  if (level <= 79) return "#8C3196";
+  return "#D9656B";
+}
 
-/** 轻量风格荣耀等级：SVG 徽记 + 等级数字，样式与描边粉丝牌统一。 */
+/** 荣耀等级：按 variant 分发到精细复刻（经典）或轻量矢量（轻量）分段组件。 */
 export function GloryLevelBadge({
   level,
   metaHeight,
-  scale = 1,
+  scale: _scale = 1,
   label,
+  variant = "classic",
 }: {
   level: number;
   metaHeight: number;
   scale?: number;
   label: string;
+  variant?: "classic" | "light";
 }) {
-  const tier = tierIndex(level);
+  const rangeIndex = level <= 20 ? 0 : level <= 40 ? 1 : level <= 60 ? 2 : 3;
+  const ClassicSvg = [
+    GloryLevelSvg1to20,
+    GloryLevelSvg21to40,
+    GloryLevelSvg41to60,
+    GloryLevelSvg61to80,
+  ][rangeIndex];
+  const LightSvg = [
+    GloryLightLevelSvg1to20,
+    GloryLightLevelSvg21to40,
+    GloryLightLevelSvg41to60,
+    GloryLightLevelSvg61to80,
+  ][rangeIndex];
+  const Svg = variant === "light" ? LightSvg : ClassicSvg;
   return (
     <span
-      className="danmaku-glory-badge"
+      className={`danmaku-glory-badge${variant === "light" ? " danmaku-glory-badge-light danmaku-glory-light-svg" : ""}`}
       role="img"
       aria-label={label}
       title={label}
-      data-tier={tier + 1}
-      style={{
-        "--badge-color": tierColor(level),
-        height: metaHeight,
-        fontSize: Math.round(11 * scale),
-      } as CSSProperties}
+      style={
+        {
+          height: metaHeight,
+          "--badge-color": gloryLevelColor(level),
+        } as CSSProperties
+      }
     >
-      <svg
-        className="danmaku-glory-emblem"
-        viewBox="0 0 14 12"
-        aria-hidden="true"
-        focusable="false"
-      >
-        {GLORY_EMBLEM_PATHS.map((path) => (
-          <path key={path} d={path} fill="currentColor" />
-        ))}
-      </svg>
-      <span className="danmaku-glory-level">{level}</span>
+      <Svg level={level} height={metaHeight} />
     </span>
   );
 }

@@ -564,12 +564,13 @@ export const MessageItemView = memo(function MessageItemView({
         {item.wealthLevel && showMedal && !hideGloryLevel ? (
           badgeStyle === "light" ? (
             <GloryLevelBadge
+              variant="light"
               level={item.wealthLevel}
               metaHeight={metaHeight}
               scale={scale}
               label={(labels?.wealthLevel ?? defaultLabels.wealthLevel)(item.wealthLevel)}
             />
-          ) : (
+          ) : item.wealthLevel >= 80 ? (
             <Image
               src={
                 resolveImageUrl?.(`wealth-level://${item.wealthLevel}`) ??
@@ -579,6 +580,14 @@ export const MessageItemView = memo(function MessageItemView({
               persistent
               className="danmaku-wealth-image"
               style={{ height: metaHeight }}
+            />
+          ) : (
+            <GloryLevelBadge
+              variant="classic"
+              level={item.wealthLevel}
+              metaHeight={metaHeight}
+              scale={scale}
+              label={(labels?.wealthLevel ?? defaultLabels.wealthLevel)(item.wealthLevel)}
             />
           )
         ) : null}

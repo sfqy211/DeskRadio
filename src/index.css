@@ -428,7 +428,6 @@ span.danmaku-contribution-rank-2 { color: #35445c; background: #dfe6ef; }
 
 /* ── 轻量徽章预设：矢量荣耀图标 + 描边粉丝牌 ──
    颜色由等级档位色与当前文字色混合，既保留等级色，又能在亮暗/背景跟随下保持对比度。 */
-.danmaku-glory-badge,
 .danmaku-medal-badge.danmaku-medal-light {
   display: inline-flex;
   align-items: center;
@@ -449,8 +448,37 @@ span.danmaku-contribution-rank-2 { color: #35445c; background: #dfe6ef; }
   text-shadow: none;
 }
 .danmaku-glory-badge {
+  display: inline-flex;
+  align-items: center;
+  height: var(--danmaku-meta-height, 18px);
   margin-right: 4px;
-  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+  line-height: 0;
+  flex: none;
+  text-shadow: none;
+}
+.danmaku-glory-badge svg {
+  display: block;
+  width: auto;
+  height: 100%;
+}
+/* 轻量荣耀徽章：档位色与当前文字色混合，描边淡底 */
+.danmaku-glory-badge-light {
+  color: color-mix(in srgb, var(--badge-color, #5963A5) 56%, var(--ink) 44%);
+}
+.danmaku-glory-light-svg .glory-light-pill,
+.danmaku-glory-badge-light .glory-light-pill {
+  fill: color-mix(in srgb, var(--badge-color, #5963A5) 12%, transparent);
+  stroke: color-mix(in srgb, var(--badge-color, #5963A5) 70%, var(--ink) 12%);
+  stroke-width: 1.5;
+}
+.danmaku-glory-light-svg .glory-light-emblem,
+.danmaku-glory-badge-light .glory-light-emblem {
+  fill: currentColor;
+}
+.danmaku-glory-light-svg .glory-light-text,
+.danmaku-glory-badge-light .glory-light-text {
+  fill: currentColor;
 }
 .danmaku-medal-badge.danmaku-medal-light {
   margin-right: 0.375rem;
@@ -459,12 +487,6 @@ span.danmaku-contribution-rank-2 { color: #35445c; background: #dfe6ef; }
 .danmaku-medal-badge.danmaku-medal-light .danmaku-medal-level {
   margin-left: 0.16em;
   font-weight: 700;
-}
-.danmaku-glory-emblem {
-  flex: none;
-  width: 1em;
-  height: 0.86em;
-  overflow: visible;
 }
 
 /* 轻量模式下的金额胶囊：描边 + 淡底，沿用档位强调色 */
