@@ -169,48 +169,45 @@ pub async fn get_emoticons(
     account_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Vec<EmoticonPackage>, String> {
-    let force = force.unwrap_or(false);
-    // 使用传入的 account_id，或从发送凭据获取，或 fallback 到主凭据
-    let account_id = account_id
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            let sending = state.sending_credential.try_lock().ok()?;
-            sending.as_ref().and_then(|c| c.dede_user_id.clone())
-        })
-        .or_else(|| {
-            let cred = state.credential.try_lock().ok()?;
-            cred.as_ref().and_then(|c| c.dede_user_id.clone())
-        })
-        .unwrap_or_default();
+    let (packages, _) = room_emoticons(
+        state.inner(),
+        room_id,
+        account_id.as_deref(),
+        force.unwrap_or(false),
+    )
+    .await?;
+    Ok(packages)
+}
 
-    // 优先使用缓存（除非强制刷新）
+/// 界面与 MCP 共用同一条路径。发送凭据只取一次，切号期间返回的旧请求
+/// 也只会写回原账号。前端传来的账号仅用于检查请求是否已过时。
+pub(crate) async fn room_emoticons(
+    state: &AppState,
+    room_id: u64,
+    expected_account: Option<&str>,
+    force: bool,
+) -> Result<(Vec<EmoticonPackage>, &'static str), String> {
+    use crate::bili::emoticons::{emoticon_sort_priority, fetch_room_emoticons};
+    use crate::emoticon_store::{load_room_packages, save_room_packages};
+
+    let credential = get_sending_credential(state).await;
+    let account_id = super::checked_sender_id(credential.as_ref(), expected_account)?;
     if !force {
-        let cached = crate::emoticon_store::load_room_packages(state.inner(), room_id, &account_id);
-        if !cached.is_empty() {
-            let mut sorted = cached;
-            sorted.sort_by_key(|pkg| crate::bili::emoticons::emoticon_sort_priority(pkg.pkg_type));
-            return Ok(sorted);
+        if let Some(id) = &account_id {
+            let mut cached = load_room_packages(state, room_id, id);
+            if !cached.is_empty() {
+                cached.sort_by_key(|pkg| emoticon_sort_priority(pkg.pkg_type));
+                return Ok((cached, "cache"));
+            }
         }
     }
 
-    // 缓存为空或强制刷新，从 API 拉取（含充电表情补全）
-    let credential = get_sending_credential(state.inner()).await;
-    let fresh_packages =
-        crate::bili::emoticons::fetch_room_emoticons(state.inner(), room_id, credential).await?;
-
-    // 清理旧的非房间专属映射（保留 pkg_type 2/3）
-    crate::emoticon_store::clear_non_room_specific_mappings(state.inner(), room_id, &account_id);
-
-    // 批量缓存所有包（单次事务）
-    crate::emoticon_store::save_packages(state.inner(), &fresh_packages)?;
-    let mut result = fresh_packages;
-
-    // 更新房间-包映射
-    crate::emoticon_store::save_room_packages(state.inner(), room_id, &account_id, &result)?;
-
-    // 按类型排序：系统表情/emoji → UP主大表情/房间通用 → 充电表情 → 装扮表情
-    result.sort_by_key(|pkg| crate::bili::emoticons::emoticon_sort_priority(pkg.pkg_type));
-    Ok(result)
+    let mut packages = fetch_room_emoticons(state, room_id, credential).await?;
+    if let Some(id) = &account_id {
+        save_room_packages(state, room_id, id, &packages)?;
+    }
+    packages.sort_by_key(|pkg| emoticon_sort_priority(pkg.pkg_type));
+    Ok((packages, "network"))
 }
 
 /// 清理所有表情缓存

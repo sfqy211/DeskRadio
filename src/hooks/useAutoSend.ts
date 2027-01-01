@@ -20,7 +20,7 @@ interface AutoSendStoppedPayload {
   reason?: string;
 }
 
-export function useAutoSend(roomId: number | null) {
+export function useAutoSend(roomId: number | null, sendingAccountId: string | null) {
   const { t: translate } = useDesktopTranslation("desktop");
   const [isRunning, setIsRunning] = useState(false);
   const [lastSentMessage, setLastSentMessage] = useState<string | null>(null);
@@ -51,7 +51,7 @@ export function useAutoSend(roomId: number | null) {
       setStopReason(null);
 
       try {
-        await tauriCommands.danmaku.startAutoSend(roomId, entries, intervalMs, timeLimitSecs);
+        await tauriCommands.danmaku.startAutoSend(roomId, entries, intervalMs, timeLimitSecs, sendingAccountId ?? undefined);
         setIsRunning(true);
       } catch (error) {
         const message = error instanceof Error ? error.message : desktopI18n.t("desktop:autoSendErrors.startFailed");
@@ -60,7 +60,7 @@ export function useAutoSend(roomId: number | null) {
         throw error;
       }
     },
-    [roomId]
+    [roomId, sendingAccountId]
   );
 
   const stop = useCallback(async () => {

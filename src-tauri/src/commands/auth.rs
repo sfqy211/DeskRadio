@@ -376,6 +376,12 @@ pub async fn remove_account(
 
     if is_active {
         deactivate_current(&state).await;
+    } else {
+        let mut sending = state.sending_credential.lock().await;
+        if sending.as_ref().and_then(|c| c.dede_user_id.as_ref()) == Some(&account_id) {
+            *sending = None;
+            let _ = app.emit("sending-account-switched", Option::<String>::None);
+        }
     }
 
     if let Err(e) = credential_store::remove_cookie(&app, &account_id) { warn!("移除账号 Cookie 持久化失败: {e}"); }
@@ -484,7 +490,13 @@ pub async fn switch_account(
     let _ = tray::refresh_tray(&app);
 
     let expires_at = state.account_metas.lock().unwrap().get(&account_id).and_then(|m| m.expires_at);
-    Ok(build_credential_from_login(&login_status, &cred, expires_at))
+    let credential = build_credential_from_login(&login_status, &cred, expires_at);
+    // 账号页、托盘与 MCP 都会走这里；切换主账号会同时清除发送账号覆盖。
+    let _ = app.emit("account-switched", serde_json::json!({
+        "accountId": account_id,
+        "credential": credential,
+    }));
+    Ok(credential)
 }
 
 /// 获取所有已登录的账号列表
@@ -518,6 +530,7 @@ pub async fn list_accounts(state: State<'_, AppState>) -> Result<Vec<Credential>
 /// 切换发送弹幕使用的账号（不断开 WS / 音频流）
 #[tauri::command]
 pub async fn switch_sending_account(
+    app: tauri::AppHandle,
     account_id: String,
     state: State<'_, AppState>,
 ) -> Result<Credential, String> {
@@ -542,6 +555,7 @@ pub async fn switch_sending_account(
     {
         let mut sending = state.sending_credential.lock().await;
         *sending = Some(cred.clone());
+        let _ = app.emit("sending-account-switched", &account_id);
     }
 
     log::info!("已切换发送账号为: {account_id}");

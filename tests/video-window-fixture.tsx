@@ -18,6 +18,8 @@ let sendError = false;
 let cursor = { x: 30, y: 20 };
 let stealthEnabled = false;
 const stealthVisible = () => !stealthEnabled || (cursor.x >= 0 && cursor.x < innerWidth && cursor.y >= 0 && cursor.y < innerHeight);
+let sender = parameters.get("sender");
+const emoteUnique = "upower_[UPOWER_42_晚安]";
 let emoteGate: Promise<void> | null = null;
 let releaseEmotes = () => {};
 let failAudio: (() => void) | undefined;
@@ -86,9 +88,17 @@ mockIPC(async (command, args: any) => {
     case "get_stt_model_download_status": return null;
     case "get_x_asr_hotword_info": return { characters: [..."上舰铃鹿卷"], builtin: ["上舰"] };
     case "get_emoticons":
-      if (emoteGate) await emoteGate;
-      return [{pkgId: args.roomId, pkgType: 2, pkgName: "包-" + args.roomId + "-" + args.accountId, emoticons: []}];
-    case "get_favorite_emoticons": return [];
+      if (emoteGate && (!sender || args.accountId === "second")) await emoteGate;
+      return [{
+        pkgId: args.roomId, pkgType: 4, pkgName: "包-" + args.roomId + "-" + args.accountId,
+        emoticons: [{
+          emoticonUnique: emoteUnique, descript: "晚安", url: "data:,test",
+          perm: args.accountId === "test" ? 1 : 0, unlockShowText: "专属",
+          emoticonOptions: { sender: args.accountId },
+        }],
+      }];
+    case "get_favorite_emoticons": return [{ emoticonUnique: emoteUnique, url: "data:,old" }];
+    case "send_emoticon": return { code: 0, message: "ok" };
     case "get_rooms_live_status": return { 1: { isLive: true }, 2: { isLive: true } };
     case "set_danmaku_input_only":
       await emit("danmaku-input-only", args.enabled); return args.enabled;
@@ -122,7 +132,11 @@ mockIPC(async (command, args: any) => {
       return { id: `sent-${calls.length}`, progress: args.progress, content: args.message };
     case "load_selections": return saved;
     case "save_selections": Object.assign(saved, args.entries); return;
-    case "get_sending_account_id": return "test";
+    case "get_sending_account_id": return sender;
+    case "switch_sending_account":
+      sender = args.accountId;
+      await emit("sending-account-switched", sender);
+      return { accountId: sender };
     case "set_video_input_only": return args.enabled;
     case "set_danmaku_glass_clip": return true;
     case "set_danmaku_glass": return args.enabled;
@@ -152,7 +166,10 @@ function FixtureTheme({ children }: { children: import("react").ReactNode }) {
   useTheme();
   return children;
 }
-useAuthStore.setState({ activeAccountId: "test", accounts: [{ accountId: "test", username: "测试账号" } as any] });
+useAuthStore.setState({ activeAccountId: "test", accounts: [
+  { accountId: "test", username: "测试账号" } as any,
+  ...(sender ? [{ accountId: "second", username: "第二账号" } as any] : []),
+] });
 await import("../src/index.css");
 await import("@danmaku-kit/ui/styles.css");
 const root = createRoot(document.getElementById("root")!);

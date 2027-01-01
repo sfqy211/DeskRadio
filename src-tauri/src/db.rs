@@ -13,13 +13,14 @@ pub fn open_database(app: &tauri::AppHandle) -> Result<Connection, String> {
 
     // 文件名保持 bilidanmu.db：AppData 目录由 identifier 决定，改名后继续读取旧数据。
     let db_path = app_data_dir.join("bilidanmu.db");
-    let connection = Connection::open(db_path).map_err(|error| format!("打开 SQLite 数据库失败: {error}"))?;
+    let connection =
+        Connection::open(db_path).map_err(|error| format!("打开 SQLite 数据库失败: {error}"))?;
 
     initialize_database(&connection)?;
     Ok(connection)
 }
 
-fn initialize_database(connection: &Connection) -> Result<(), String> {
+pub(crate) fn initialize_database(connection: &Connection) -> Result<(), String> {
     connection
         .execute_batch(
             r#"
@@ -53,39 +54,6 @@ fn initialize_database(connection: &Connection) -> Result<(), String> {
               model_name TEXT NOT NULL,
               notes TEXT,
               is_current INTEGER NOT NULL DEFAULT 0
-            );
-
-            CREATE TABLE IF NOT EXISTS emoticon_packages (
-              pkg_id INTEGER PRIMARY KEY,
-              pkg_name TEXT NOT NULL,
-              pkg_type INTEGER,
-              current_cover TEXT,
-              updated_at INTEGER NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS room_emoticon_packages (
-              room_id INTEGER NOT NULL,
-              account_id TEXT NOT NULL DEFAULT '',
-              pkg_id INTEGER NOT NULL,
-              PRIMARY KEY (room_id, account_id, pkg_id),
-              FOREIGN KEY(pkg_id) REFERENCES emoticon_packages(pkg_id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS emoticons (
-              emoticon_unique TEXT PRIMARY KEY,
-              pkg_id INTEGER NOT NULL,
-              emoji TEXT,
-              descript TEXT,
-              url TEXT NOT NULL,
-              perm INTEGER,
-              emoticon_id INTEGER,
-              height INTEGER,
-              width INTEGER,
-              is_dynamic INTEGER,
-              unlock_show_text TEXT,
-              emoticon_options TEXT,
-              updated_at INTEGER NOT NULL,
-              FOREIGN KEY(pkg_id) REFERENCES emoticon_packages(pkg_id) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS favorite_emoticons (
@@ -140,25 +108,60 @@ fn initialize_database(connection: &Connection) -> Result<(), String> {
     // 值由开播状态轮询在观察到新场次时回填，B 站接口对未开播房间不提供该信息。
     let _ = connection.execute_batch("ALTER TABLE rooms ADD COLUMN last_live_start INTEGER");
 
-    // 迁移: 修正充电表情识别条件后，清理旧版房间映射、表情包与表情缓存一次，
-    // 消除误映射为合成 pkg_id 的装扮表情脏数据（保留 favorite_emoticons 与 image_cache 不受影响）。
-    let cache_ver: Option<String> = connection
-        .query_row(
-            "SELECT value FROM app_metadata WHERE key = 'emoticonCacheVersion'",
-            [],
-            |row| row.get(0),
-        )
-        .ok();
-    if cache_ver.as_deref() != Some("3") {
-        let _ = connection.execute_batch(
-            "DELETE FROM room_emoticon_packages; \
-             DELETE FROM emoticon_packages; \
-             INSERT INTO app_metadata (key, value) VALUES ('emoticonCacheVersion', '3') \
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
-        );
-    }
+    initialize_emoticon_cache(connection).map_err(|error| format!("初始化表情缓存失败: {error}"))
+}
 
-    Ok(())
+// 旧缓存只有房间到包的映射区分账号，权限已无法归属。只淘汰这三张缓存表，
+// 保留收藏及图片。新表独立命名，旧版客户端重新打开同一数据库也不会写入新缓存。
+fn initialize_emoticon_cache(connection: &Connection) -> rusqlite::Result<()> {
+    let tx = connection.unchecked_transaction()?;
+    let migrate: bool = tx.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM app_metadata
+         WHERE key = 'emoticonCacheVersion' AND CAST(value AS INTEGER) >= 4)",
+        [],
+        |row| row.get(0),
+    )?;
+    if migrate {
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS room_emoticon_packages;
+             DROP TABLE IF EXISTS emoticons;
+             DROP TABLE IF EXISTS emoticon_packages;
+             INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('emoticonCacheVersion', '4');",
+        )?;
+    }
+    tx.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS cached_emoticon_packages (
+          id INTEGER PRIMARY KEY,
+          room_id INTEGER NOT NULL,
+          account_id TEXT NOT NULL,
+          pkg_id INTEGER NOT NULL,
+          pkg_name TEXT NOT NULL,
+          pkg_type INTEGER,
+          current_cover TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_emoticon_scope
+          ON cached_emoticon_packages(room_id, account_id);
+
+        CREATE TABLE IF NOT EXISTS cached_emoticons (
+          package_id INTEGER NOT NULL REFERENCES cached_emoticon_packages(id) ON DELETE CASCADE,
+          emoticon_unique TEXT,
+          emoji TEXT,
+          descript TEXT,
+          url TEXT NOT NULL,
+          perm INTEGER,
+          emoticon_id INTEGER,
+          height INTEGER,
+          width INTEGER,
+          is_dynamic INTEGER,
+          unlock_show_text TEXT,
+          emoticon_options TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_emoticon_package ON cached_emoticons(package_id);
+        CREATE INDEX IF NOT EXISTS idx_emoticon_url ON cached_emoticons(url);
+        "#,
+    )?;
+    tx.commit()
 }
 
 pub fn with_connection<T, F>(state: &AppState, handler: F) -> Result<T, String>
@@ -182,29 +185,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migrates_emoticon_cache_v2_to_v3_preserving_favorites_and_images() {
+    fn migrates_shared_emoticon_cache_preserving_favorites_and_images() {
         let conn = Connection::open_in_memory().expect("open in-memory db");
         initialize_database(&conn).expect("initial schema setup");
 
         conn.execute_batch(
             r#"
-            INSERT INTO app_metadata (key, value) VALUES ('emoticonCacheVersion', '2')
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value;
-            INSERT INTO emoticon_packages (pkg_id, pkg_name, pkg_type, current_cover, updated_at)
-                VALUES (900171354633400, '装扮表情', 4, NULL, 100);
-            INSERT INTO room_emoticon_packages (room_id, account_id, pkg_id)
-                VALUES (1713546334, '182587768', 900171354633400);
-            INSERT INTO emoticons (emoticon_unique, pkg_id, emoji, descript, url, perm, emoticon_id, height, width, is_dynamic, unlock_show_text, emoticon_options, updated_at)
-                VALUES ('upower_[doge_金箍]', 900171354633400, '金箍', '金箍', 'https://i0.hdslb.com/a.png', 1, 1, 162, 162, 0, NULL, NULL, 100);
+            DROP TABLE cached_emoticons;
+            DROP TABLE cached_emoticon_packages;
+            UPDATE app_metadata SET value = '3' WHERE key = 'emoticonCacheVersion';
+            CREATE TABLE emoticon_packages (pkg_id INTEGER PRIMARY KEY);
+            CREATE TABLE room_emoticon_packages (
+              room_id INTEGER, account_id TEXT, pkg_id INTEGER REFERENCES emoticon_packages(pkg_id)
+            );
+            CREATE TABLE emoticons (
+              emoticon_unique TEXT PRIMARY KEY, pkg_id INTEGER REFERENCES emoticon_packages(pkg_id), perm INTEGER
+            );
+            INSERT INTO emoticon_packages VALUES (123);
+            INSERT INTO room_emoticon_packages VALUES (42, 'a', 123), (42, 'b', 123);
+            INSERT INTO emoticons VALUES ('upower_[UPOWER_1_hi]', 123, 0);
             INSERT INTO favorite_emoticons (account_id, emoticon_unique, url, descript, emoji, pkg_id, sort_order, created_at)
                 VALUES ('182587768', 'official_331', 'https://i0.hdslb.com/fav.png', '啊', '啊', 1, 0, 100);
             INSERT INTO image_cache (url, data_url, updated_at)
                 VALUES ('https://i0.hdslb.com/fav.png', 'data:image/png;base64,AA==', 100);
             "#,
         )
-        .expect("seed v2 cache");
+        .expect("seed v3 cache");
 
-        initialize_database(&conn).expect("run migration to v3");
+        initialize_database(&conn).expect("run migration to v4");
 
         let ver: String = conn
             .query_row(
@@ -213,15 +221,26 @@ mod tests {
                 |row| row.get(0),
             )
             .expect("query cache version");
-        assert_eq!(ver, "3");
+        assert_eq!(ver, "4");
 
         let count = |table: &str| -> i64 {
-            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
-                .expect("count rows")
+            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .expect("count rows")
         };
-        assert_eq!(count("room_emoticon_packages"), 0);
-        assert_eq!(count("emoticon_packages"), 0);
-        assert_eq!(count("emoticons"), 0);
+        for legacy in ["room_emoticon_packages", "emoticon_packages", "emoticons"] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = ?1)",
+                    [legacy],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(!exists);
+        }
+        assert_eq!(count("cached_emoticon_packages"), 0);
+        assert_eq!(count("cached_emoticons"), 0);
         assert_eq!(count("favorite_emoticons"), 1);
         assert_eq!(count("image_cache"), 1);
     }

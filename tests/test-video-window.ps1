@@ -1,4 +1,4 @@
-param([string]$Origin = 'http://localhost:3000')
+param([string]$Origin = 'http://localhost:3000', [switch]$EmotesOnly)
 $ErrorActionPreference = 'Stop'
 $session = 'video-window-regression'
 $fixturePath = (Join-Path $PSScriptRoot 'video-window.html').Replace('\', '/')
@@ -386,7 +386,54 @@ assert(document.querySelector('.danmaku-window-titlebar button[aria-label="取�
 '@
 }
 
+function Test-EmoticonPermissions {
+    Invoke-Browser open "$fixtureUrl`?surface=live&sender=second"
+    Invoke-Browser set viewport 460 640
+    Invoke-Browser wait 'textarea[aria-label="发送直播弹幕"]'
+    Assert-Page @'
+await settle();
+button('展开功能栏').click(); await settle();
+const titled = title => [...document.querySelectorAll('button')].find(b => b.title === title);
+const switchTo = async (from, to) => {
+  titled(from).click(); await settle();
+  const item = [...document.querySelectorAll('button')].find(b => b.textContent.includes(to));
+  assert(item, '可选择发送账号 ' + to);
+  item.click(); await settle();
+};
+titled('表情').click(); await settle();
+assert(titled('包-1001-second') && titled('晚安 (专属)').disabled, '重建窗口按发送账号恢复权限');
+titled('收藏').click(); await settle();
+assert(titled('晚安 (专属)').disabled, '收藏不能绕开当前账号权限');
+titled('晚安 (专属)').click(); await settle();
+assert(!videoTest.calls.some(c => c.command === 'send_emoticon'), '锁定表情不触发发送');
+videoTest.delayEmotes();
+button('刷新表情').click(); await settle();
+assert(videoTest.calls.some(c => c.command === 'get_emoticons' && c.args.force && c.args.accountId === 'second'), '手动刷新绑定当前发送账号');
+await switchTo('第二账号', '测试账号');
+videoTest.unblockEmotes(); await settle(); await settle();
+assert(titled('包-1001-test') && !titled('包-1001-second') && !titled('晚安').disabled, '切换后旧请求不会锁定有权限的账号');
+await switchTo('测试账号', '第二账号');
+assert(titled('晚安 (专属)').disabled, '切回时锁定权限保持独立');
+await videoTest.emit('account-switched', { accountId: 'test' }); await settle();
+assert(titled('测试账号') && !titled('晚安').disabled, '切换主账号时清除发送覆盖');
+assert(videoTest.calls.filter(c => c.command === 'get_sending_account_id').length === 1, '同一窗口只初始化一次发送账号');
+titled('晚安').click(); await settle();
+const sent = videoTest.calls.find(c => c.command === 'send_emoticon');
+assert(sent?.args.accountId === 'test' && JSON.parse(sent.args.emoticonOptions).sender === 'test', '收藏发送使用当前账号与当前包参数');
+titled('自动发送').click(); await settle();
+[...document.querySelectorAll('[role=tab]')].find(b => b.textContent === '表情').click(); await settle();
+titled('晚安').click(); await settle();
+assert(!button('开始').disabled, '可选择已解锁的自动发送表情');
+await switchTo('测试账号', '第二账号');
+assert(titled('晚安').disabled && button('开始').disabled, '切号后清空自动发送选择并禁用无权限表情');
+assert(!videoTest.calls.some(c => c.command === 'start_auto_send'), '不自动启动发送');
+'@
+    Write-Output '表情权限与切号回归通过'
+}
+
 try {
+    Test-EmoticonPermissions
+    if ($EmotesOnly) { return }
     Invoke-Browser open $fixtureUrl
     Invoke-Browser set viewport 440 680
     Invoke-Browser wait 'main.video-danmaku-window'
@@ -530,7 +577,8 @@ await new Promise((resolve) => setTimeout(resolve, 300));
 assert(document.body.textContent.includes('直播消息接入回归'), '直播弹幕栏继续接收事件');
 const { settings, patchSettings } = videoTest.settingsStore.getState();
 videoTest.setBackground([16, 58, 88]);
-patchSettings({appearance: {...settings.appearance, autoThemeFromBackground: true, danmakuWindow: {...settings.appearance.danmakuWindow, accentMode: 'custom', accentColor: '#5DC08D'}}});
+// 下方榜一配色断言针对经典徽章，独立于用户默认的徽章样式。
+patchSettings({appearance: {...settings.appearance, badgeStyle: 'classic', autoThemeFromBackground: true, danmakuWindow: {...settings.appearance.danmakuWindow, accentMode: 'custom', accentColor: '#5DC08D'}}});
 await settle(); await settle();
 const liveWindow = document.querySelector('.danmaku-bg-main');
 const cool = getComputedStyle(liveWindow).getPropertyValue('--app-page');
@@ -544,12 +592,12 @@ const editor = liveWindow.querySelector('textarea');
 const field = editor.closest('.danmaku-compose-field');
 const fieldStyle = getComputedStyle(field);
 assert(getComputedStyle(editor).color === getComputedStyle(message).color, '直播输入区与深底弹幕共用浅字');
-assert(getComputedStyle(editor).caretColor === getComputedStyle(editor).color && fieldStyle.boxShadow.includes('inset'), '玻璃输入区保留细内描边和可见光标');
+assert(getComputedStyle(editor).caretColor === getComputedStyle(editor).color && fieldStyle.boxShadow === 'none' && fieldStyle.borderRadius === '0px', '全宽玻璃输入区无描边圆角且保留可见光标');
 const alpha = getComputedStyle(field).backgroundColor.match(/(?:, |\/ )([\d.]+)\)$/);
 assert(alpha && Number(alpha[1]) < 0.1, '输入框轻覆色保留背景');
-const idleRing = fieldStyle.boxShadow;
+const idleFill = fieldStyle.backgroundColor;
 editor.focus(); await settle();
-assert(fieldStyle.boxShadow !== idleRing && document.activeElement === editor, '聚焦显示边框反馈');
+assert(fieldStyle.backgroundColor !== idleFill && document.activeElement === editor, '全宽输入框聚焦显示背景反馈');
 editor.blur();
 assert(getComputedStyle(row).backgroundImage === 'none' && getComputedStyle(message).textShadow.includes('0, 0, 0'), '白字配黑边，不裁剪字形');
 const rank = row.querySelector('.danmaku-contribution-rank-1');

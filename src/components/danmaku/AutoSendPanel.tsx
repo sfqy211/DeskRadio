@@ -1,5 +1,5 @@
 import { useTranslation as useDesktopTranslation } from "@/i18n";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { Play, Square, Star, X, Loader2, Circle } from "lucide-react";
 import {
   PanelButton,
@@ -35,6 +35,7 @@ interface AutoSendPanelProps {
   stopReason: string | null;
   error: string | null;
   emoticonPackages: EmoticonPackage[];
+  emoteSessionKey: string;
   onStart: (entries: AutoSendEntry[], intervalMs: number, timeLimitSecs?: number) => Promise<void>;
   onStop: () => void;
   like: AutoLikeProps;
@@ -112,7 +113,8 @@ function EmotionTabContent({
     return result;
   }, [selectedMap]);
 
-  useEffect(() => {
+  // 切房或切换发送账号后，在绘制前清除上一组表情，避免沿用旧权限。
+  useLayoutEffect(() => {
     onEntriesChange(selectedEntries);
   }, [selectedEntries, onEntriesChange]);
 
@@ -392,7 +394,7 @@ export function AutoSendPanel(props: AutoSendPanelProps) {
       {activeTab === "text" ? (
         <TextTabContent isRunning={isRunning} onEntriesChange={onEntriesChange} />
       ) : activeTab === "emotion" ? (
-        <EmotionTabContent isRunning={isRunning} emoticonPackages={emoticonPackages} onEntriesChange={onEntriesChange} />
+        <EmotionTabContent key={props.emoteSessionKey} isRunning={isRunning} emoticonPackages={emoticonPackages} onEntriesChange={onEntriesChange} />
       ) : (
         /* 点赞 Tab */
         <div className="space-y-3">

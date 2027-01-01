@@ -307,21 +307,12 @@ fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
             let app_clone = app.clone();
             tauri::async_runtime::spawn(async move {
                 let state = app_clone.state::<AppState>();
-                let uid = account_id.clone();
-                match crate::commands::auth::switch_account(
+                if let Err(e) = crate::commands::auth::switch_account(
                     app_clone.clone(),
                     account_id,
                     state,
                 ).await {
-                    Ok(credential) => {
-                        let _ = app_clone.emit("account-switched", serde_json::json!({
-                            "accountId": uid,
-                            "credential": credential,
-                        }));
-                    }
-                    Err(e) => {
-                        let _ = app_clone.emit("account-switch-error", e);
-                    }
+                    let _ = app_clone.emit("account-switch-error", e);
                 }
             });
         }

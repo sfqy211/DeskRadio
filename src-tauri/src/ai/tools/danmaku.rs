@@ -48,31 +48,12 @@ pub async fn get_emoticons(
     raw: &serde_json::Value,
 ) -> Result<serde_json::Value, ToolError> {
     let room_id = resolve_room(raw, state)?;
-    let account_id = super::active_account_id(state).unwrap_or_default();
-
-    // 先看本地缓存，避免每次调用都打接口
-    let cached = crate::emoticon_store::load_room_packages(state, room_id, &account_id);
-    if !cached.is_empty() {
-        let mut sorted = cached;
-        sorted.sort_by_key(|pkg| crate::bili::emoticons::emoticon_sort_priority(pkg.pkg_type));
-        return Ok(serde_json::json!({
-            "roomId": room_id,
-            "source": "cache",
-            "packages": sorted,
-        }));
-    }
-
-    let credential = crate::commands::get_sending_credential(state).await;
-    let mut packages = crate::bili::emoticons::fetch_room_emoticons(state, room_id, credential)
+    let (packages, source) = crate::commands::room::room_emoticons(state, room_id, None, false)
         .await
         .map_err(classify_business_error)?;
-    let _ = crate::emoticon_store::save_packages(state, &packages);
-    let _ = crate::emoticon_store::save_room_packages(state, room_id, &account_id, &packages);
-    packages.sort_by_key(|pkg| crate::bili::emoticons::emoticon_sort_priority(pkg.pkg_type));
-
     Ok(serde_json::json!({
         "roomId": room_id,
-        "source": "network",
+        "source": source,
         "packages": packages,
     }))
 }
@@ -413,6 +394,7 @@ pub async fn auto_send_start(
         app.clone(),
         room_id,
         entries,
+        None,
         interval_ms,
         time_limit_secs,
         app.state::<AppState>(),

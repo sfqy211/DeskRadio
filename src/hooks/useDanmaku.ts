@@ -29,11 +29,11 @@ export function useDanmaku() {
   );
 
   const sendEmoticon = useCallback(
-    async (roomId: number, emoticonUnique: string, emoticonOptions?: string) => {
+    async (roomId: number, accountId: string, emoticonUnique: string, emoticonOptions?: string) => {
       setSending(true);
       try {
         const result = await tauriCommands.danmaku.sendEmoticon(roomId, emoticonUnique, {
-          emoticonOptions
+          accountId, emoticonOptions
         });
         incrementSentCount();
         setLastError(null);

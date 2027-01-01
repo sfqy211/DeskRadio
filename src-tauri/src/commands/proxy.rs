@@ -151,7 +151,7 @@ pub async fn clear_image_cache(state: State<'_, AppState>) -> Result<(), String>
             .execute(
                 "DELETE FROM image_cache \
                  WHERE url NOT LIKE 'wealth-level://%' \
-                 AND NOT EXISTS (SELECT 1 FROM emoticons e WHERE e.url = image_cache.url)",
+                 AND NOT EXISTS (SELECT 1 FROM cached_emoticons e WHERE e.url = image_cache.url)",
                 [],
             )
             .map_err(|e| format!("清理图片缓存失败: {e}"))?;
@@ -168,7 +168,7 @@ pub async fn get_cache_stats(state: State<'_, AppState>) -> Result<serde_json::V
             .query_row(
                 "SELECT COUNT(*) FROM image_cache i \
                  WHERE i.url NOT LIKE 'wealth-level://%' \
-                 AND NOT EXISTS (SELECT 1 FROM emoticons e WHERE e.url = i.url)",
+                 AND NOT EXISTS (SELECT 1 FROM cached_emoticons e WHERE e.url = i.url)",
                 [],
                 |row| row.get(0),
             )
@@ -177,7 +177,7 @@ pub async fn get_cache_stats(state: State<'_, AppState>) -> Result<serde_json::V
             .query_row(
                 "SELECT COALESCE(SUM(LENGTH(i.data_url)), 0) FROM image_cache i \
                  WHERE i.url NOT LIKE 'wealth-level://%' \
-                 AND NOT EXISTS (SELECT 1 FROM emoticons e WHERE e.url = i.url)",
+                 AND NOT EXISTS (SELECT 1 FROM cached_emoticons e WHERE e.url = i.url)",
                 [],
                 |row| row.get(0),
             )
@@ -185,15 +185,15 @@ pub async fn get_cache_stats(state: State<'_, AppState>) -> Result<serde_json::V
 
         // 表情缓存统计（元数据 + 图片）
         let emoticon_pkg_count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM emoticon_packages", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM cached_emoticon_packages", [], |row| row.get(0))
             .unwrap_or(0);
         let emoticon_count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM emoticons", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM cached_emoticons", [], |row| row.get(0))
             .unwrap_or(0);
         let emoticon_image_size: i64 = connection
             .query_row(
                 "SELECT COALESCE(SUM(LENGTH(i.data_url)), 0) FROM image_cache i \
-                 WHERE EXISTS (SELECT 1 FROM emoticons e WHERE e.url = i.url)",
+                 WHERE EXISTS (SELECT 1 FROM cached_emoticons e WHERE e.url = i.url)",
                 [],
                 |row| row.get(0),
             )

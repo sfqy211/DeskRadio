@@ -19,7 +19,7 @@ const EMPTY_FAVORITES: Emoticon[] = [];
 export function useLiveEmoticons(roomId: number | null, accountId: string | null, open: boolean) {
   const { t } = useTranslation("desktop");
   const client = useQueryClient();
-  const enabled = open && !!roomId;
+  const enabled = open && !!roomId && !!accountId;
   const forceRef = useRef(false);
   const packages = useQuery({
     queryKey: ["live-emotes", roomId, accountId],
@@ -48,15 +48,18 @@ export function useLiveEmoticons(roomId: number | null, accountId: string | null
 
   const { cachedEmotUrls, emoticonPackages, favoriteUniques, hasCustomOrder } = useMemo(() => {
     const urls = new Set<string>();
-    const allowed = new Set<string>();
+    // 收藏记录只决定顺序和成员，权限、解锁提示和发送参数一律取当前房间的表情。
+    const byUnique = new Map<string, Emoticon>();
     for (const pkg of available) {
       for (const emote of pkg.emoticons) {
         if (emote.url) urls.add(emote.url);
-        if (emote.emoticonUnique) allowed.add(emote.emoticonUnique);
+        if (emote.emoticonUnique) byUnique.set(emote.emoticonUnique, emote);
       }
     }
-    const filtered = saved.filter(item => item.emoticonUnique && allowed.has(item.emoticonUnique));
-    for (const item of filtered) if (item.url) urls.add(item.url);
+    const filtered = saved.flatMap(item => {
+      const current = item.emoticonUnique && byUnique.get(item.emoticonUnique);
+      return current ? [current] : [];
+    });
     const favoritePkg: EmoticonPackage = {
       pkgId: -1, pkgType: -1, pkgName: t("liveWindow.favorites"),
       currentCover: filtered[0]?.url, emoticons: filtered,

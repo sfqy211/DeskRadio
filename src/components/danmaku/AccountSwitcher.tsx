@@ -1,5 +1,5 @@
 import { useTranslation as useDesktopTranslation } from "@/i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Check, Radio, Users } from "lucide-react";
 import { PanelListRow, PanelShell } from "@/components/ui/DanmakuPanel";
 import { usePanelDismiss } from "@/hooks/usePanelDismiss";
@@ -9,28 +9,15 @@ import { tauriCommands } from "@/lib/tauri";
 interface AccountSwitcherProps {
   /** 观看账号 ID（弹幕/音频来源，来自 auth store 的 activeAccountId） */
   viewingAccountId: string | null;
+  sendingAccountId: string | null;
 }
 
-export function AccountSwitcher({ viewingAccountId }: AccountSwitcherProps) {
+export function AccountSwitcher({ viewingAccountId, sendingAccountId }: AccountSwitcherProps) {
   const { t: translate } = useDesktopTranslation("desktop");
-  const { accounts, setActiveAccount, isAnonymous } = useAuthStore();
-  const [sendingAccountId, setSendingAccountId] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const { accounts, isAnonymous } = useAuthStore();
   const containerRef = useRef<HTMLDivElement>(null);
-  // 打开窗口时的观看账号，auth store 初始化后固定不变
-  const viewingAccountIdRef = useRef(viewingAccountId);
-  useEffect(() => {
-    if (!viewingAccountIdRef.current && viewingAccountId) {
-      viewingAccountIdRef.current = viewingAccountId;
-    }
-  }, [viewingAccountId]);
-
-  // 获取当前发送账号 ID
-  useEffect(() => {
-    void tauriCommands.auth.getSendingAccountId().then((id) => {
-      setSendingAccountId(id);
-    });
-  }, []);
+  const switching = useRef(false);
+  const [open, setOpen] = useState(false);
 
   usePanelDismiss({
     open,
@@ -41,20 +28,21 @@ export function AccountSwitcher({ viewingAccountId }: AccountSwitcherProps) {
   // 切换发送账号
   const handleSelect = useCallback(
     async (accountId: string) => {
-      if (accountId === sendingAccountId) {
+      if (switching.current || accountId === sendingAccountId) {
         setOpen(false);
         return;
       }
       try {
-        const credential = await tauriCommands.auth.switchSendingAccount(accountId);
-        setSendingAccountId(accountId);
-        setActiveAccount(accountId, credential);
+        switching.current = true;
+        await tauriCommands.auth.switchSendingAccount(accountId);
         setOpen(false);
       } catch (err) {
         console.error("切换发送账号失败:", err);
+      } finally {
+        switching.current = false;
       }
     },
-    [sendingAccountId, setActiveAccount],
+    [sendingAccountId],
   );
 
   // 匿名模式下只显示"匿名模式"标签，不显示下拉
@@ -70,8 +58,7 @@ export function AccountSwitcher({ viewingAccountId }: AccountSwitcherProps) {
   if (accounts.length <= 1) return null;
 
   // 未手动切换时显示观看账号，切换后显示发送账号
-  const effectiveSendingId = sendingAccountId ?? viewingAccountIdRef.current;
-  const sendingAccount = accounts.find((a) => a.accountId === effectiveSendingId);
+  const sendingAccount = accounts.find((a) => a.accountId === sendingAccountId);
   const displayName = sendingAccount?.username ?? translate("sender.switch");
 
   return (
@@ -98,8 +85,8 @@ export function AccountSwitcher({ viewingAccountId }: AccountSwitcherProps) {
         >
           <div className="panel-list">
             {accounts.map((account) => {
-              const isSelected = account.accountId === effectiveSendingId;
-              const isViewing = account.accountId === viewingAccountIdRef.current;
+              const isSelected = account.accountId === sendingAccountId;
+              const isViewing = account.accountId === viewingAccountId;
 
               return (
                 <PanelListRow

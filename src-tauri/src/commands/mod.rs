@@ -42,3 +42,45 @@ pub async fn get_sending_credential(state: &AppState) -> Option<BiliCredential> 
     }
     state.credential.lock().await.clone()
 }
+
+/// 未知身份不能共用空字符串缓存，也不能借用请求参数替代实际发送账号。
+fn checked_sender_id(
+    credential: Option<&BiliCredential>,
+    expected: Option<&str>,
+) -> Result<Option<String>, String> {
+    let sender = credential
+        .and_then(|c| c.dede_user_id.as_deref())
+        .filter(|id| !id.is_empty());
+    if let Some(id) = expected.filter(|id| !id.is_empty()) {
+        if Some(id) != sender {
+            return Err("发送账号已切换，请重新打开表情面板".to_string());
+        }
+    }
+    Ok(sender.map(str::to_owned))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sender_snapshot_is_authoritative_for_ui_and_mcp() {
+        let sender = BiliCredential {
+            dede_user_id: Some("42".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            checked_sender_id(Some(&sender), None).unwrap().as_deref(),
+            Some("42")
+        );
+        assert_eq!(
+            checked_sender_id(Some(&sender), Some("42"))
+                .unwrap()
+                .as_deref(),
+            Some("42")
+        );
+        assert!(checked_sender_id(Some(&sender), Some("7")).is_err());
+        assert!(checked_sender_id(None, Some("42")).is_err());
+        assert!(checked_sender_id(None, None).unwrap().is_none());
+    }
+}

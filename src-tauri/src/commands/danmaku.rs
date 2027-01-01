@@ -26,6 +26,7 @@ pub async fn send_danmaku(
 pub async fn send_emoticon(
     room_id: u64,
     emoticon_unique: String,
+    account_id: Option<String>,
     emoticon_options: Option<String>,
     color: Option<u32>,
     mode: Option<u32>,
@@ -33,6 +34,7 @@ pub async fn send_emoticon(
     state: State<'_, AppState>,
 ) -> Result<BiliResponse, String> {
     let credential = get_sending_credential(state.inner()).await;
+    super::checked_sender_id(credential.as_ref(), account_id.as_deref())?;
     let api = build_api_client(credential, &state);
     let emoticon_options = emoticon_options.unwrap_or_else(|| {
         serde_json::json!({
@@ -68,6 +70,7 @@ pub async fn start_auto_send(
     app: tauri::AppHandle,
     room_id: u64,
     entries: Vec<AutoSendEntry>,
+    account_id: Option<String>,
     interval_ms: u64,
     time_limit_secs: Option<u64>,
     state: State<'_, AppState>,
@@ -82,6 +85,11 @@ pub async fn start_auto_send(
 
     let interval_ms = interval_ms.max(300);
     let credential = get_sending_credential(state.inner()).await;
+    let emote_sender = if entries.iter().any(|entry| entry.dm_type == 1) {
+        super::checked_sender_id(credential.as_ref(), account_id.as_deref())?
+    } else {
+        None
+    };
     let api = build_api_client(credential, &state);
 
     let mut auto_sender = state.auto_sender.lock().await;
@@ -116,6 +124,17 @@ pub async fn start_auto_send(
                         "auto-send-stopped",
                         serde_json::json!({"reason": "time_limit"}),
                     );
+                    return;
+                }
+            }
+
+            // 循环任务持有启动时的凭据，切换发送账号后不得继续使用旧账号的表情。
+            if let Some(expected) = emote_sender.as_deref() {
+                let state = app.state::<AppState>();
+                let current = get_sending_credential(&state).await;
+                if current.as_ref().and_then(|c| c.dede_user_id.as_deref()) != Some(expected) {
+                    state.auto_sender.lock().await.shutdown_tx = None;
+                    let _ = app.emit("auto-send-stopped", serde_json::json!({"reason": "account_changed"}));
                     return;
                 }
             }

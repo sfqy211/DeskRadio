@@ -9,7 +9,7 @@
 //!    构造标准充电表情包并标注解锁状态（`perm`）。
 //!
 //! 所有充电表情包都会规范化为按房间隔离的确定性 `pkg_id`（`UPOWER_PKG_ID_BASE + room_id * 100 + slot`）
-//! 且 `pkg_type = Some(4)`，避免在 SQLite `emoticon_packages(pkg_id PRIMARY KEY)` 中跨房间互相覆盖。
+//! 且 `pkg_type = Some(4)`，供界面识别；权限由缓存按房间和发送账号单独保存。
 
 use crate::bili::api::BiliApiClient;
 use crate::bili::credential::BiliCredential;

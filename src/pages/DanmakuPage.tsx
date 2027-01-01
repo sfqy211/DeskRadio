@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ChevronUp, ClipboardList, Expand, Gift, Keyboard, Loader2, Send, Settings, ShieldBan, Smile, Zap } from "lucide-react";
+import { useSendingAccountId } from "@/hooks/useSendingAccountId";
 import { AccountSwitcher } from "@/components/danmaku/AccountSwitcher";
 import { RoomSwitcher } from "@/components/danmaku/RoomSwitcher";
 import { AutoSendPanel } from "@/components/danmaku/AutoSendPanel";
@@ -164,7 +165,8 @@ export function DanmakuPage() {
   const { activeAccountId, isAnonymous, displayTitle, anchorId, exit } = useLiveSession(roomId);
   const { audioRef, audio, captionsEnabled, captionModelId, playbackSession } = useLivePlayback(roomId);
   const [captionHost, setCaptionHost] = useState<HTMLDivElement | null>(null);
-  const emotes = useLiveEmoticons(roomId, activeAccountId, emoticonPickerOpen);
+  const sendingAccountId = useSendingAccountId();
+  const emotes = useLiveEmoticons(roomId, sendingAccountId, emoticonPickerOpen || autoSendOpen);
   const { cachedEmotUrls, emoticonPackages } = emotes;
   const { send, sendEmoticon, sendGift, sending } = useDanmaku();
 
@@ -217,7 +219,7 @@ export function DanmakuPage() {
     stopReason,
     start: startAutoSend,
     stop: stopAutoSend
-  } = useAutoSend(roomId);
+  } = useAutoSend(roomId, sendingAccountId);
 
   const {
     isRunning: likeIsRunning,
@@ -242,7 +244,7 @@ export function DanmakuPage() {
   const [sendErrorKey, setSendErrorKey] = useState(0);
   const [fullscreenInputActive, setFullscreenInputActive] = useState(false);
   const sendButton = useRef<HTMLButtonElement>(null);
-  const fullscreenSessionKey = `${roomId ?? ""}:${activeAccountId ?? ""}`;
+  const composeSessionKey = `${roomId ?? ""}:${sendingAccountId ?? ""}`;
 
   const handleSend = async (draft = message) => {
     if (!roomId || !draft.trim()) return;
@@ -274,12 +276,17 @@ export function DanmakuPage() {
 
   const handleSendEmoticon = useCallback(
     async (emoticon: Emoticon) => {
-      if (!roomId || !emoticon.emoticonUnique || (emoticon.perm ?? 1) === 0) return;
+      if (!roomId || !sendingAccountId || !emoticon.emoticonUnique || (emoticon.perm ?? 1) === 0) return;
 
-      await sendEmoticon(roomId, emoticon.emoticonUnique, serializeEmoticonOptions(emoticon));
-      setActivePanel(null);
+      try {
+        await sendEmoticon(roomId, sendingAccountId, emoticon.emoticonUnique, serializeEmoticonOptions(emoticon));
+        setActivePanel(null);
+      } catch {
+        setSendError(useDanmakuStore.getState().lastError ?? translate("liveWindow.sendEmoteFailed"));
+        setSendErrorKey((k) => k + 1);
+      }
     },
-    [roomId, sendEmoticon]
+    [roomId, sendingAccountId, sendEmoticon, translate]
   );
 
   const bgAlpha = opacity / 100;
@@ -309,7 +316,7 @@ export function DanmakuPage() {
             {askingAi ? <AiQuestionInput key={roomId} roomId={roomId ?? 0} compact /> : (
               <DanmakuInput value={message} onChange={setMessage} onSend={(draft) => void handleSend(draft)} maxLength={40}
                 history={sendHistoryItems}
-                fullscreenSessionKey={fullscreenSessionKey} onFullscreenInputActiveChange={setFullscreenInputActive}
+                fullscreenSessionKey={composeSessionKey} onFullscreenInputActiveChange={setFullscreenInputActive}
                 aria-label={t("sendLive")} disabled={isAnonymous}
                 style={{ "--field-ring-a": inputOnlyRingAlpha } as React.CSSProperties}
                 className="min-w-0 flex-1 rounded bg-transparent px-2 py-1.5 text-sm outline-none ring-1 ring-inset ring-[rgb(148_163_184_/_var(--field-ring-a))] focus:ring-brand/70"
@@ -404,7 +411,7 @@ export function DanmakuPage() {
             >
               <Gift className="h-3.5 w-3.5" />
             </button>
-            <AccountSwitcher viewingAccountId={activeAccountId} />
+            <AccountSwitcher viewingAccountId={activeAccountId} sendingAccountId={sendingAccountId} />
             <button
               type="button"
               onClick={() => togglePanel(PANEL.FILTER)}
@@ -467,7 +474,7 @@ export function DanmakuPage() {
             </button>
             <DanmakuInput multiline value={message} onChange={setMessage} onSend={(draft) => void handleSend(draft)} maxLength={40}
               history={sendHistoryItems}
-              fullscreenSessionKey={fullscreenSessionKey} onFullscreenInputActiveChange={setFullscreenInputActive}
+              fullscreenSessionKey={composeSessionKey} onFullscreenInputActiveChange={setFullscreenInputActive}
               fullscreenSubmit={{ button: sendButton, label: translate("liveWindow.send") }}
               aria-label={t("sendLive")} disabled={isAnonymous}
               placeholder={isAnonymous ? translate("liveWindow.anonymousCannotSend") : translate("liveWindow.input")}
@@ -519,7 +526,7 @@ export function DanmakuPage() {
         {emoticonPickerOpen && (
           <EmoticonPickerPanel
             roomId={roomId ?? 0}
-            accountId={activeAccountId}
+            accountId={sendingAccountId}
             loading={emotes.loading}
             error={emotes.error}
             packages={emoticonPackages}
@@ -550,6 +557,7 @@ export function DanmakuPage() {
 
         {autoSendOpen && (
           <AutoSendPanel
+            emoteSessionKey={composeSessionKey}
             isRunning={autoSendRunning}
             lastSentMessage={lastSentMessage}
             lastIndex={lastIndex}
