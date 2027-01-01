@@ -28,27 +28,21 @@ export function useLivePlayback(roomId: number | null) {
     setMuted: audioSetMuted,
     toggleMute: audioToggleMute,
   } = useAudioPlayer(roomId, audioSettings.defaultVolume / 100, audioSettings.muted);
+  const canStop = audioPlaying || audioConnecting || bufferingCaptions;
   // 全局快捷键的音频动作：播放器状态在 webview 内，由 Rust 经事件转发到这里执行
   // playAudio/stopAudio 是 AI/MCP 的确定性控制（与 toggleAudio 的翻转语义区分开）
   useTauriEvent<string>("global-shortcut-action", (action) => {
     if (action === "toggleAudio") {
-      if (audioPlaying || bufferingCaptions) void audioStop();
+      if (canStop) void audioStop();
       else void audioPlay();
     } else if (action === "playAudio") {
-      if (!audioPlaying && !audioConnecting) void audioPlay();
+      if (!canStop) void audioPlay();
     } else if (action === "stopAudio") {
-      if (audioPlaying || bufferingCaptions) void audioStop();
+      if (canStop) void audioStop();
     } else if (action === "toggleMute") {
       audioToggleMute();
     }
   });
-
-  // 自动播放音频
-  useEffect(() => {
-    if (roomId && audioSettings.autoPlay) {
-      void audioPlay();
-    }
-  }, [roomId, audioSettings.autoPlay, audioPlay]);
 
   // 未开播时自动播放失败会停在错误态；收到"开播了"系统行且开着自动播放则自动续播
   const lastLiveMarkerRef = useRef(0);
@@ -67,11 +61,12 @@ export function useLivePlayback(roomId: number | null) {
     playbackSession,
     audio: {
       playing: audioPlaying, loading: audioConnecting || bufferingCaptions,
-      cancelLoadingLabel: bufferingCaptions ? desktop("audioSettings.buffering") : undefined,
+      cancelLoadingLabel: bufferingCaptions ? desktop("audioSettings.buffering")
+        : audioConnecting ? t("stopAudio") : undefined,
       disabled: !roomId, error: audioError,
       volume: audioVolume * 100, muted: audioMuted,
       playLabel: t("playAudio"), pauseLabel: t("stopAudio"),
-      onTogglePlay: () => { void (audioPlaying || bufferingCaptions ? audioStop() : audioPlay()); },
+      onTogglePlay: () => { void (canStop ? audioStop() : audioPlay()); },
       onToggleMute: () => {
         if (audioMuted) {
           audioSetMuted(false);

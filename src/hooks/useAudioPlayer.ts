@@ -1,5 +1,5 @@
 import { i18n as desktopI18n } from "@/i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Mpegts from "mpegts.js";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import type { SttTranscript } from "@/types/bilibili";
@@ -99,7 +99,9 @@ function waitForCaptionBuffer(
 export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8, defaultMuted = false) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playerRef = useRef<Mpegts.Player | null>(null);
-  const releasePlayback = useRef<(() => void) | null>(null);
+  const releasePlayback = useRef<((stopCaptions: boolean) => void) | null>(null);
+  const pendingClear = useRef(Promise.resolve());
+  const listening = useRef(false);
   const [bufferingCaptions, setBufferingCaptions] = useState(false);
   const firstCaption = useRef(false);
   useTauriEvent<SttTranscript>("stt-transcript", (line) => {
@@ -200,9 +202,9 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8, defau
     return () => { cancelled = true; };
   }, [outputDeviceId, outputDeviceLostAction]);
 
-  const destroyPlayer = useCallback(() => {
+  const destroyPlayer = useCallback((stopCaptions = true) => {
     generation.current++;
-    releasePlayback.current?.();
+    releasePlayback.current?.(stopCaptions);
     releasePlayback.current = null;
     setBufferingCaptions(false);
     // 取消待处理的重连
@@ -213,44 +215,36 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8, defau
 
     const player = playerRef.current;
     if (player) {
+      playerRef.current = null;
+      const audio = audioRef.current;
+      audio?.pause();
       try {
-        player.pause();
-        player.unload();
-        // 防御：portal 卸载顺序极端情况下 audio 元素可能已不可用
-        if (audioRef.current) {
-          player.detachMediaElement();
-        }
+        // mpegts.destroy 会卸载并解绑媒体元素。
         player.destroy();
       } catch {
-        // 播放器销毁时可能已处于异常状态
+        // 即使 MSE 在销毁时抛错，也要丢弃旧房间的媒体缓冲。
+        if (audio) {
+          audio.removeAttribute("src");
+          audio.srcObject = null;
+          audio.load();
+        }
       }
-      playerRef.current = null;
     }
-    setState((prev) => ({ ...prev, isPlaying: false, isConnecting: false }));
+    setState((prev) => ({ ...prev, isPlaying: false, isConnecting: false, error: null }));
   }, []);
 
-  // 通知 Rust 端清除 CDN 流 URL 并销毁前端播放器
-  const destroyPlayerAndClearStream = useCallback(async () => {
-    destroyedRef.current = true;
-    destroyPlayer();
-
-    try {
-      await tauriCommands.room.clearAudioStream();
-    } catch {
-      // 忽略清理错误
-    }
-  }, [destroyPlayer]);
-
-  // 房间切换时：先清 Rust 端 CDN 连接，再销毁前端
-  useEffect(() => {
+  // 在绘制新房间前停掉旧播放器。切房和关窗由后端清流、停字幕，
+  // 避免旧房间的异步清理命令晚到，误伤新流。
+  useLayoutEffect(() => {
     destroyedRef.current = false;
     reconnectDelayRef.current = RECONNECT_DELAY_MS;
     hasPlayedRef.current = false;
 
     return () => {
-      void destroyPlayerAndClearStream();
+      destroyedRef.current = true;
+      destroyPlayer(false);
     };
-  }, [roomId, destroyPlayerAndClearStream]);
+  }, [roomId, destroyPlayer]);
 
   // 统一的重连调度：房间在线期间无限指数退避，切房/退出（destroyed）后停止
   const scheduleReconnect = useCallback(
@@ -279,17 +273,15 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8, defau
       if (!isCurrent()) return;
       const reason = error instanceof Error ? error.message : desktopI18n.t("desktop:audio.loadFailed");
       if (!hasPlayedRef.current || /未开播|缺少流信息/.test(reason)) {
+        listening.current = false;
         destroyPlayer();
         setState((prev) => ({ ...prev, error: reason }));
         return;
       }
       scheduleReconnect(desktopI18n.t("desktop:audio.loadFailedDetail", { value: reason }));
     };
-    try {
-      await tauriCommands.room.clearAudioStream();
-    } catch {
-      // ignore
-    }
+    // getAudioStreamUrl 在后端原子地作废上一次请求，只需等显式停止完成。
+    await pendingClear.current;
 
     if (!isCurrent()) return;
     destroyedRef.current = false;
@@ -301,11 +293,13 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8, defau
 
       const audio = audioRef.current;
       if (!audio) {
+        listening.current = false;
         setState((prev) => ({ ...prev, isConnecting: false, error: desktopI18n.t("desktop:audio.notReady") }));
         return;
       }
 
       if (!Mpegts.isSupported()) {
+        listening.current = false;
         setState((prev) => ({ ...prev, isConnecting: false, error: desktopI18n.t("desktop:audio.mse") }));
         return;
       }
@@ -431,6 +425,7 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8, defau
         }
         reconnectDelayRef.current = RECONNECT_DELAY_MS;
         hasPlayedRef.current = true;
+        listening.current = true;
         setState((prev) => ({ ...prev, isPlaying: true, isConnecting: false }));
       };
 
@@ -441,12 +436,12 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8, defau
           void applyCaptionMode(captionsEnabled(next)).catch(onFailure);
         }
       });
-      releasePlayback.current = () => {
+      releasePlayback.current = (stopCaptions) => {
         if (tailTimer !== undefined) clearTimeout(tailTimer);
         mode?.abort();
         unsubscribe();
         setDanmakuPlayback(null);
-        if (syncing) void tauriCommands.stt.stop().catch(() => {});
+        if (syncing && stopCaptions) void tauriCommands.stt.stop().catch(() => {});
       };
       await applyCaptionMode(captionsEnabled(useSettingsStore.getState()));
     } catch (error) {
@@ -455,6 +450,16 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8, defau
   }, [roomId, destroyPlayer, scheduleReconnect]);
 
   playRef.current = play;
+
+  // 自动播放控制首次进入；手动开始收听后连续切房也保持收听，直到显式停止。
+  const autoPlay = useSettingsStore((store) => store.settings.audio.autoPlay);
+  const previousRoom = useRef(roomId);
+  useEffect(() => {
+    const switched = previousRoom.current !== roomId;
+    previousRoom.current = roomId;
+    if (!roomId) listening.current = false;
+    else if (autoPlay || (switched && listening.current)) void play();
+  }, [roomId, autoPlay, play]);
 
   // 停滞看门狗：兜住不报错的死流（隐藏窗口节流、缓冲耗尽、CDN 静默断开）
   useEffect(() => {
@@ -475,13 +480,13 @@ export function useAudioPlayer(roomId: number | null, defaultVolume = 0.8, defau
     return () => clearInterval(timer);
   }, [scheduleReconnect]);
 
-  const stop = useCallback(async () => {
+  const stop = useCallback(() => {
+    listening.current = false;
     destroyPlayer();
-    try {
-      await tauriCommands.room.clearAudioStream();
-    } catch {
-      // 忽略清理错误
-    }
+    pendingClear.current = pendingClear.current
+      .then(() => tauriCommands.room.clearAudioStream())
+      .catch(() => {});
+    return pendingClear.current;
   }, [destroyPlayer]);
 
   // 设备插拔：继续播放策略下重新应用输出设备；

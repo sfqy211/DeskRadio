@@ -26,9 +26,8 @@ export function useLiveSession(roomId: number | null) {
   // 常驻弹幕窗口不销毁：托盘/页内切换直播间时原地切路由，
   // 所有按 roomId 挂钩的副作用（弹幕流/表情/音频/AI/STT）自动重置
   useTauriEvent<number>("room-switched", (payload) => {
-    if (payload !== roomId) {
-      navigate(`/danmaku/${payload}`);
-    }
+    // 连续 A → B → A 时不能用上次渲染的 roomId 过滤最后一次切换。
+    navigate(`/danmaku/${payload}`, { replace: true, flushSync: true });
   });
 
   const activeAccountId = useAuthStore((state) => state.activeAccountId);

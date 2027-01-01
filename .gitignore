@@ -37,6 +37,7 @@ promo/
 /tests/*
 !/tests/README.md
 !/tests/check-locales.mjs
+!/tests/test-live-audio.cjs
 !/tests/test-video-window.ps1
 !/tests/video-window.html
 !/tests/video-window-fixture.tsx

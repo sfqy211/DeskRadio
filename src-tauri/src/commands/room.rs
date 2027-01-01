@@ -257,16 +257,24 @@ async fn apply_room_switch_bookkeeping(
         .and_then(|v| v.as_u64());
 
     if previous != Some(room_id) {
-        // 先排空旧房间的字幕管线，再让常驻弹幕窗切到新房间。
-        crate::commands::stt::stop_stt_pipeline(state).await?;
         let mut entries = serde_json::Map::new();
         entries.insert("currentRoomId".to_string(), serde_json::json!(room_id));
         crate::selections_store::save_values(state, &entries).map_err(|e| e.to_string())?;
-        let _ = tray::refresh_tray(app);
     }
 
-    // 从选房页进入上次保存的房间时，选择值虽然未变，弹幕窗口仍需切换路由。
+    // 持久化的选择不一定是正在播放的房间。先作废旧流，通知窗口立即停播、
+    // 拉取新流。只让新字幕管线等待旧识别器退出，避免阻塞音频切换。
+    let changed = select_audio_room(state, Some(room_id)).await?;
+    let mut stt = state.stt_manager.lock().await;
     let _ = app.emit("room-switched", room_id);
+    if previous != Some(room_id) {
+        let _ = tray::refresh_tray(app);
+    }
+    if changed {
+        if let Some(mut manager) = stt.take() {
+            manager.stop().await?;
+        }
+    }
     Ok(())
 }
 
@@ -759,6 +767,7 @@ async fn close_danmaku_with_exit_target(
         crate::window_shell::ensure_main_window(app).await?;
     }
     destroy_live_window(&window)?;
+    select_audio_room(state, None).await?;
     crate::commands::stt::stop_stt_pipeline(state).await?;
     if return_to_main {
         show_main_window(app);
@@ -780,6 +789,7 @@ pub(crate) async fn close_live_window_from_tray(app: &tauri::AppHandle) -> Resul
     let _guard = state.danmaku_exit_target.lock().await;
     if let Some(window) = app.get_webview_window(DANMAKU_WINDOW_LABEL) {
         destroy_live_window(&window)?;
+        select_audio_room(state.inner(), None).await?;
         crate::commands::websocket::disconnect_danmaku_stream(app.state()).await?;
         crate::commands::stt::stop_stt_pipeline(state.inner()).await?;
     }
@@ -812,6 +822,7 @@ pub(crate) async fn open_startup_danmaku_window(
     if tray::is_quitting(app) || app.get_webview_window(DANMAKU_WINDOW_LABEL).is_some() {
         return Ok(false);
     }
+    select_audio_room(state.inner(), Some(room_id)).await?;
     create_danmaku_window(app, room_id, state.inner()).await?;
     *exit_target = target;
     hide_main_window(app);
@@ -881,30 +892,87 @@ pub async fn room_entry_action(
     }
 }
 
+/// /live-audio 只有一个上游槽位。房间号防止旧窗口请求，序号区分折返切房和重连。
+#[derive(Default)]
+pub(crate) struct LiveAudioSlot {
+    room: Option<u64>,
+    revision: u64,
+}
+
+impl LiveAudioSlot {
+    fn select(&mut self, room: Option<u64>) -> bool {
+        if self.room == room {
+            return false;
+        }
+        self.room = room;
+        self.invalidate();
+        true
+    }
+
+    fn invalidate(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn begin(&mut self, room_id: u64) -> Result<u64, String> {
+        if self.room != Some(room_id) {
+            return Err("直播间已切换".into());
+        }
+        self.invalidate();
+        Ok(self.revision)
+    }
+
+    async fn publish(
+        &self,
+        request: u64,
+        proxy: &crate::proxy::stream_proxy::StreamProxyServer,
+        url: String,
+    ) -> Result<String, String> {
+        if self.revision != request {
+            return Err("音频请求已过期".into());
+        }
+        proxy.set_stream_url(url).await?;
+        Ok(format!("{}?session={request}", proxy.proxy_url().await?))
+    }
+}
+
+async fn select_audio_room(state: &AppState, room: Option<u64>) -> Result<bool, String> {
+    let mut slot = state.live_audio.lock().await;
+    if !slot.select(room) {
+        return Ok(false);
+    }
+    state.stream_proxy.clear_stream_url().await?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn get_audio_stream_url(
     room_id: u64,
     state: State<'_, AppState>,
 ) -> Result<StreamInfo, String> {
+    let request = {
+        let mut slot = state.live_audio.lock().await;
+        let request = slot.begin(room_id)?;
+        state.stream_proxy.clear_stream_url().await?;
+        request
+    };
     let credential = state.credential.lock().await.clone();
     let api = build_api_client(credential, &state);
 
     let mut stream_info = api.get_room_play_info(room_id, true).await?;
 
-    // 将流 URL 注册到本地代理服务器
-    state
-        .stream_proxy
-        .set_stream_url(stream_info.stream_url.clone())
+    // 网络请求不持锁。验证与写入共用同一把锁，防止旧响应覆盖新流。
+    let slot = state.live_audio.lock().await;
+    stream_info.proxy_url = slot
+        .publish(request, &state.stream_proxy, stream_info.stream_url.clone())
         .await?;
-
-    // 填充代理 URL
-    stream_info.proxy_url = state.stream_proxy.proxy_url().await?;
 
     Ok(stream_info)
 }
 
 #[tauri::command]
 pub async fn clear_audio_stream(state: State<'_, AppState>) -> Result<(), String> {
+    let mut slot = state.live_audio.lock().await;
+    slot.invalidate();
     state.stream_proxy.clear_stream_url().await
 }
 
@@ -1024,4 +1092,48 @@ pub async fn update_favorite_order(
 #[tauri::command]
 pub fn is_mock_enabled() -> bool {
     crate::bili::mock::is_enabled()
+}
+
+#[cfg(test)]
+mod audio_tests {
+    use super::LiveAudioSlot;
+    use crate::proxy::stream_proxy::StreamProxyServer;
+
+    #[tokio::test]
+    async fn only_latest_room_can_publish_even_after_switching_back() {
+        let proxy = StreamProxyServer::new(reqwest::Client::new());
+        let mut slot = LiveAudioSlot::default();
+        slot.select(Some(1));
+        let first = slot.begin(1).unwrap();
+        slot.select(Some(2));
+        let second = slot.begin(2).unwrap();
+        assert!(slot.begin(1).is_err());
+        let url = slot.publish(second, &proxy, "room2".into()).await.unwrap();
+        assert!(slot.publish(first, &proxy, "late".into()).await.is_err());
+
+        slot.select(Some(1));
+        let latest = slot.begin(1).unwrap();
+        assert!(!slot.select(Some(1)));
+        let new_url = slot.publish(latest, &proxy, "room1".into()).await.unwrap();
+        assert_ne!(url, new_url);
+        for old in [first, second] {
+            assert!(slot.publish(old, &proxy, "late".into()).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn reconnect_stop_and_exit_invalidate_pending_audio() {
+        let proxy = StreamProxyServer::new(reqwest::Client::new());
+        let mut slot = LiveAudioSlot::default();
+        slot.select(Some(1));
+        let first = slot.begin(1).unwrap();
+        let retry = slot.begin(1).unwrap();
+        assert!(slot.publish(first, &proxy, "late".into()).await.is_err());
+        slot.invalidate();
+        assert!(slot.publish(retry, &proxy, "stopped".into()).await.is_err());
+        let last = slot.begin(1).unwrap();
+        slot.select(None);
+        assert!(slot.publish(last, &proxy, "closed".into()).await.is_err());
+        assert!(slot.begin(1).is_err());
+    }
 }

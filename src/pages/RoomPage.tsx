@@ -560,7 +560,6 @@ export function RoomPage() {
           <button
             onClick={() => {
               setCurrentRoomId(room.id);
-              void tauriCommands.selections.save({ currentRoomId: room.roomId });
               void tauriCommands.room.openDanmaku(room.roomId);
             }}
             className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition hover:bg-brand/10 hover:text-brand dark:text-slate-400 dark:hover:bg-brand/15 dark:hover:text-brand"
@@ -639,7 +638,6 @@ export function RoomPage() {
           <button
             onClick={() => {
               setCurrentRoomId(room.id);
-              void tauriCommands.selections.save({ currentRoomId: room.roomId });
               void tauriCommands.room.openDanmaku(room.roomId);
             }}
             className="cover-card-button"

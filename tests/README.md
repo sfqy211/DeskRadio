@@ -145,6 +145,8 @@ cargo test --lib bili::mock
 
 ## 6. 直播与视频弹幕窗口回归
 
+运行 `node --test tests/test-live-audio.cjs` 可单独验证直播音频切房，无需启动浏览器或连接真实直播间。测试覆盖手动收听后切房、连续折返、旧请求晚到、连接中取消、自动播放与字幕缓冲中切房。后端代理的过期请求和退房清理由 `cargo test --lib --locked audio_tests` 覆盖。
+
 先运行 `npm run dev:renderer`，再执行 `./tests/test-video-window.ps1`。脚本需要已安装的 `agent-browser`，使用 `video-window.html` 和 `video-window-fixture.tsx` 在本地模拟 IPC，覆盖时间轴联动、连续粗调与精调、长视频精调范围、松开提交与取消、分段加载、发送与失败重试、输入法回车、旧设置补全、窗口模式、分 P 切换和主窗口控制桥。先完成共享包构建，再运行浏览器回归，避免构建触发热更新打断断言。
 
 用 `./tests/test-video-window.ps1 -EmotesOnly` 可单独检查发送账号恢复、切号时旧请求晚到、同一充电表情的解锁状态、收藏发送参数和自动发送选择。测试使用模拟 IPC，不会发送真实弹幕。SQLite 的账号与房间隔离、刷新回滚和旧缓存升级由 `cargo test --lib --locked` 覆盖。

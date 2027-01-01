@@ -66,6 +66,7 @@ pub struct AppState {
     pub send_queue: Arc<TokioMutex<Option<send_queue::SendQueue>>>,
     pub proxy_client: reqwest::Client,
     pub stream_proxy: Arc<StreamProxyServer>,
+    live_audio: TokioMutex<commands::room::LiveAudioSlot>,
     pub stt_manager: Arc<TokioMutex<Option<stt::SttManager>>>,
     /// 独立 2s CED 声学活动状态（不依赖 STT 开关）
     pub singing_state: Arc<StdMutex<stt::SingingTracker>>,
@@ -206,6 +207,7 @@ pub fn run() {
             send_queue: Arc::new(TokioMutex::new(None)),
             proxy_client: proxy_client.clone(),
             stream_proxy: Arc::new(StreamProxyServer::new(proxy_client)),
+            live_audio: TokioMutex::default(),
             stt_manager: Arc::new(TokioMutex::new(None)),
             singing_state: Arc::new(StdMutex::new(stt::SingingTracker::new())),
             audio_hub: Arc::new(TokioMutex::new(None)),
